@@ -1573,6 +1573,18 @@ var Annotations = map[string]string{
 
 	"[sig-network-edge][OCPFeatureGate:GatewayAPIController][Feature:Router][apigroup:gateway.networking.k8s.io] [OCPFeatureGate:GatewayAPIWithoutOLM] Ensure istiod Deployment contains the correct label": " [Suite:openshift/conformance/parallel]",
 
+	"[sig-network-edge][OCPFeatureGate:GatewayAPIManagementMode][Feature:Router][apigroup:operator.openshift.io][Serial] should block takeover when non-compliant CRDs exist - bundle-version mismatch": " [Suite:openshift/conformance/serial]",
+
+	"[sig-network-edge][OCPFeatureGate:GatewayAPIManagementMode][Feature:Router][apigroup:operator.openshift.io][Serial] should block takeover when unknown Gateway API CRDs exist": " [Suite:openshift/conformance/serial]",
+
+	"[sig-network-edge][OCPFeatureGate:GatewayAPIManagementMode][Feature:Router][apigroup:operator.openshift.io][Serial] should have default Managed state with CRDs, VAP, and Istio installed": " [Suite:openshift/conformance/serial]",
+
+	"[sig-network-edge][OCPFeatureGate:GatewayAPIManagementMode][Feature:Router][apigroup:operator.openshift.io][Serial] should report correct metrics for management mode": " [Suite:openshift/conformance/serial]",
+
+	"[sig-network-edge][OCPFeatureGate:GatewayAPIManagementMode][Feature:Router][apigroup:operator.openshift.io][Serial] should transition from Managed to Unmanaged and preserve Gateway resources": " [Suite:openshift/conformance/serial]",
+
+	"[sig-network-edge][OCPFeatureGate:GatewayAPIManagementMode][Feature:Router][apigroup:operator.openshift.io][Serial] should transition from Unmanaged to Managed and deploy working Gateway with real workload": " [Suite:openshift/conformance/serial]",
+
 	"[sig-network] Internal connectivity for TCP and UDP on ports 9000-9999 is allowed [Serial:Self]": " [Suite:openshift/conformance/parallel]",
 
 	"[sig-network] ServiceCIDR should be blocked": " [Suite:openshift/conformance/parallel]",
