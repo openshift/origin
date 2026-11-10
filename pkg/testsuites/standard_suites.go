@@ -605,8 +605,9 @@ var staticSuites = []ginkgo.TestSuite{
 		Node isolation test suite. Tests in this suite require exclusive access to a single
 		worker node (custom MCP, kubelet config changes, drain operations) but do not perform
 		cluster-wide configuration changes or full worker pool rollouts. A dedicated 3-node
-		worker pool is provisioned at the start of the suite and tests run in parallel across
-		pool nodes using the NodeResource scheduler.
+		worker pool is provisioned at the start of the suite, or the cluster's existing workers
+		are reused where no pool can be provisioned (bare metal), and tests run in parallel
+		across pool nodes using the NodeResource scheduler.
 		`),
 		Qualifiers: []string{
 			`name.contains("[Suite:openshift/nodes/isolated")`,

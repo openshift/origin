@@ -566,10 +566,11 @@ func executeNodeResourceTests(
 		defer teardownNodeResourcePool(context.Background(), restConfig, pool)
 	}
 	if err != nil {
-		if errors.Is(err, errMachineAPIUnavailable) {
-			// e.g. Single Node OpenShift — no Machine API to clone from.
-			logrus.Infof("Machine API is not available on this cluster; skipping %d NodeResource test(s)", len(tests))
-			markTestsSkipped(tests, "Machine API is not available on this cluster; NodeResource tests require a dedicated worker node pool")
+		if errors.Is(err, errNoUsableWorkers) {
+			// e.g. Single Node OpenShift (no Machine API to clone from), or bare
+			// metal where every host is already claimed by an existing Machine.
+			logrus.Infof("Skipping %d NodeResource test(s): %v", len(tests), err)
+			markTestsSkipped(tests, err.Error())
 			return
 		}
 		logrus.Errorf("Failed to provision dedicated NodeResource worker pool: %v", err)
