@@ -696,7 +696,7 @@ var staticSuites = []ginkgo.TestSuite{
 			`name.contains("[APIServer_Disruptive]")`,
 		},
 		Parallelism:                1,
-		TestTimeout:                90 * time.Hour,
+		TestTimeout:                90 * time.Minute,
 		ClusterStabilityDuringTest: ginkgo.Disruptive,
 	},
 }

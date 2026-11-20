@@ -30,8 +30,11 @@ func appendSuiteNames(specs et.ExtensionTestSpecs) {
 		}
 		isSerial := strings.Contains(spec.Name, "[Serial]") || spec.Labels.Has("[Serial]")
 		isConformance := strings.Contains(spec.Name, "[Conformance]") || spec.Labels.Has("[Conformance]")
+		isAPIServerDisruptive := strings.Contains(spec.Name, "[APIServer_Disruptive]") || spec.Labels.Has("[APIServer_Disruptive]")
 		var suite string
 		switch {
+		case isAPIServerDisruptive:
+			suite = " [Suite:openshift/apiserver-isolated]"
 		case isSerial && isConformance:
 			suite = " [Suite:openshift/conformance/serial/minimal]"
 		case isSerial:
