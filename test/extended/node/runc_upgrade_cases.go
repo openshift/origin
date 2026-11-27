@@ -160,31 +160,6 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node][OCPFeatureGate:OS
 			o.Expect(rhelMajor).To(o.Equal("9"), "node should remain on RHCOS 9 after recovery")
 			o.Expect(waitForRuncRuntimeOnNode(ctx, oc, nodeName, 2*time.Minute)).To(o.Succeed(),
 				"node should keep runc as default runtime after recovery")
-
-			if clusterDefaultStream == streamRHEL10 {
-				g.By("Recovering pool to cluster default RHCOS 10 with crun after removing runc config")
-				node, err := oc.AdminKubeClient().CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
-				o.Expect(err).NotTo(o.HaveOccurred())
-				priorRenderedConfig := node.Annotations["machineconfiguration.openshift.io/currentConfig"]
-				o.Expect(priorRenderedConfig).NotTo(o.BeEmpty(), "node should have a stable rendered config before CRC removal")
-
-				o.Expect(deleteContainerRuntimeConfig(ctx, mcClient, runcGuardCRCName)).To(o.Succeed())
-				o.Expect(waitForPoolConfigRollout(ctx, oc, mcClient, runcRHCOS10GuardPool, nodeName, priorRenderedConfig, 30*time.Minute)).To(o.Succeed(),
-					"pool should re-render and roll out on the node without runc ContainerRuntimeConfig before moving to rhel-10")
-				o.Expect(waitForRuncRemovedFromNode(ctx, oc, nodeName, 15*time.Minute)).To(o.Succeed(),
-					"CRC removal should drop the runc CRI-O drop-in before moving to rhel-10")
-
-				g.By("Moving pool to cluster default RHCOS 10 stream")
-				o.Expect(setPoolOSImageStream(ctx, mcClient, runcRHCOS10GuardPool, streamRHEL10)).To(o.Succeed())
-				o.Expect(waitForNodeRHELMajorVersion(ctx, oc, nodeName, "10", 45*time.Minute)).To(o.Succeed(),
-					"node should reboot onto RHCOS 10 after rhel-10 stream change without runc")
-				o.Expect(WaitForMCP(ctx, mcClient, runcRHCOS10GuardPool, 30*time.Minute)).To(o.Succeed())
-
-				g.By("Verifying node rolled out to RHCOS 10 with crun")
-				o.Expect(assertNodeReadyAndNotRollingOut(ctx, oc, nodeName)).To(o.Succeed())
-				o.Expect(waitForCrunRuntimeOnNode(ctx, oc, nodeName, 2*time.Minute)).To(o.Succeed(),
-					"node should use crun after runc config is removed")
-			}
 		})
 
 	g.It("allows RHCOS 9 to 10 osImageStream upgrade when default runtime is crun",
@@ -237,6 +212,27 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node][OCPFeatureGate:OS
 	g.It("blocks RHCOS 9 to 10 upgrade when MachineConfig osImageURL targets RHEL 10 and ContainerRuntimeConfig sets runc default runtime",
 		g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=runc_upgrade"),
 		ote.Informing(), func(ctx context.Context) {
+			// Pinning a rhel-10-default node to RHCOS 9 is a RHEL 10 -> 9 downgrade, which is
+			// unsupported (OCPBUGS-129614). MCO rejects it for osImageStream but not yet for an
+			// osImageURL override (OCPBUGS-148087): the node reboots into RHEL 9 and never
+			// returns, so the spec times out and the node is lost for the remaining NodeResource specs.
+			if clusterDefaultStream != streamRHEL9 {
+				g.Skip(fmt.Sprintf("cluster default OS stream is %q; pinning a node to RHCOS 9 there is an unsupported RHEL 10 -> 9 downgrade that loses the node", clusterDefaultStream))
+			}
+
+			// The custom pool inherits the worker pool's stream, so a day-2 rhel-10 worker
+			// pool leaves the selected node on RHCOS 10 and the rhel-9 osImageURL pin below
+			// is an unsupported 10 -> 9 downgrade MCO does not reject (OCPBUGS-148087): the
+			// node reboots into RHEL 9 and never returns. Skip unless the selected worker is
+			// verifiably on RHCOS 9.
+			guardNode, err := GetNodeResource(ctx, oc, "runc_upgrade")
+			o.Expect(err).NotTo(o.HaveOccurred(), "need the NodeResource worker to check its RHCOS major version")
+			guardMajor, err := nodeRHELMajorVersion(ctx, oc, guardNode)
+			o.Expect(err).NotTo(o.HaveOccurred(), "could not determine the RHCOS major version of the selected worker")
+			if guardMajor != "9" {
+				g.Skip(fmt.Sprintf("selected worker %s is on RHCOS %s; pinning it to rhel-9 via osImageURL would lose the node (OCPBUGS-148087)", guardNode, guardMajor))
+			}
+
 			// This pool intentionally never sets spec.osImageStream (setting it alongside an
 			// osImageURL override is a separate, mutually-exclusive configuration error -- see
 			// assertMCPHasNoOSImageStream below), so it inherits its default stream from the
@@ -254,7 +250,9 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node][OCPFeatureGate:OS
 			// osImageURL directly at the rhel-10 stream image would be indistinguishable from
 			// that default and silently fall through to the pre-existing osImageStream-based
 			// guard instead, which would not actually exercise this guard. To guarantee a
-			// genuine override on any cluster, the RHEL 10 image is re-imported into an
+			// genuine override regardless of the default (today the spec only runs on
+			// rhel-9-default clusters, see the skip above, where it is not strictly
+			// needed), the RHEL 10 image is re-imported into an
 			// in-cluster ImageStream (importOSImageToInternalRegistry) and that mirrored pull
 			// spec -- textually distinct from the upstream OSImageStream pull spec, but the
 			// identical image by digest -- is used as the osImageURL instead.
