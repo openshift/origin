@@ -36,6 +36,11 @@ type testSuiteRunnerImpl struct {
 
 // RunOneTest runs a test, mutates the testCase with result, and reports the result
 func (r *testSuiteRunnerImpl) RunOneTest(ctx context.Context, test *testCase) {
+	if test.isOrderedGroup() {
+		r.runOneOrderedGroup(ctx, test)
+		return
+	}
+
 	// this construct is a little odd, but the defer statements that ensure we run at the end have the variables
 	// assigned/resolved at the time defer statement is created, which means that pointer must remain consistent.
 	// however, we can change the values of the content, so we assign the content lower down to have a cleaner set of
@@ -61,6 +66,37 @@ func (r *testSuiteRunnerImpl) RunOneTest(ctx context.Context, test *testCase) {
 
 	testRunResult.testRunResult = r.commandContext.RunTestInNewProcess(ctx, test)
 	mutateTestCaseWithResults(test, testRunResult)
+}
+
+// runOneOrderedGroup runs all members of a group unit in a single process and reports each member
+// as an individual test, using the start and end times of its result.
+func (r *testSuiteRunnerImpl) runOneOrderedGroup(ctx context.Context, group *testCase) {
+	// The group counts as failed if any of its members failed, so that maybeAbortOnFailureFn behaves.
+	groupResult := &testRunResultHandle{testRunResult: &testRunResult{name: group.name, testState: TestSucceeded}}
+	defer r.maybeAbortOnFailureFn(groupResult)
+
+	results := r.commandContext.RunOrderedGroupInNewProcess(ctx, group)
+	for i, member := range group.members {
+		result := results[i]
+		handle := &testRunResultHandle{testRunResult: result}
+
+		r.testOutput.monitorRecorder.AddIntervals(monitorapi.NewInterval(monitorapi.SourceE2ETest, monitorapi.Info).
+			Locator(monitorapi.NewLocator().E2ETest(member.name)).
+			Message(monitorapi.NewMessage().HumanMessage("started").Reason(monitorapi.E2ETestStarted)).
+			Build(result.start, result.start))
+		r.testSuiteProgress.LogTestStart(r.testOutput.out, member.name)
+
+		mutateTestCaseWithResults(member, handle)
+
+		recordTestResultInMonitorAt(handle, r.testOutput.monitorRecorder, result.end)
+		r.testSuiteProgress.TestEnded(member.name, handle)
+		recordTestResultInLogWithoutOverlap(handle, r.testOutput.testOutputLock, r.testOutput.out, r.testOutput.includeSuccessfulOutput)
+
+		if isTestFailed(result.testState) {
+			groupResult.testState = result.testState
+		}
+	}
+	mutateTestCaseWithResults(group, groupResult)
 }
 
 func mutateTestCaseWithResults(test *testCase, testRunResult *testRunResultHandle) {
@@ -205,12 +241,20 @@ func (c *commandContext) commandString(test *testCase) string {
 		fmt.Fprintf(buf, "%s=%q ", parts[0], parts[1])
 	}
 
-	testName := test.rawName
-	if testName == "" {
-		testName = test.name
+	names := []string{test.rawName}
+	if test.isOrderedGroup() {
+		names = names[:0]
+		for _, m := range test.members {
+			names = append(names, m.rawName)
+		}
+	} else if test.rawName == "" {
+		names[0] = test.name
 	}
 
-	fmt.Fprintf(buf, "%s %s %q", os.Args[0], "run-test", testName)
+	fmt.Fprintf(buf, "%s %s", os.Args[0], "run-test")
+	for _, name := range names {
+		fmt.Fprintf(buf, " %q", name)
+	}
 	return buf.String()
 }
 
@@ -267,6 +311,10 @@ func recordTestResultInLog(testRunResult *testRunResultHandle, out io.Writer, in
 }
 
 func recordTestResultInMonitor(testRunResult *testRunResultHandle, monitorRecorder monitorapi.Recorder) {
+	recordTestResultInMonitorAt(testRunResult, monitorRecorder, time.Now())
+}
+
+func recordTestResultInMonitorAt(testRunResult *testRunResultHandle, monitorRecorder monitorapi.Recorder, at time.Time) {
 	if testRunResult == nil {
 		fmt.Fprintln(os.Stderr, "testRunResult is nil")
 		return
@@ -307,7 +355,7 @@ func recordTestResultInMonitor(testRunResult *testRunResultHandle, monitorRecord
 	// links the start/stop intervals and has the duration for the test run in e2etest.go.
 	monitorRecorder.AddIntervals(monitorapi.NewInterval(monitorapi.SourceE2ETest, eventLevel).
 		Locator(monitorapi.NewLocator().E2ETest(testRunResult.name)).
-		Message(msg.HumanMessage("finished").Reason(monitorapi.E2ETestFinished)).BuildNow())
+		Message(msg.HumanMessage("finished").Reason(monitorapi.E2ETestFinished)).Build(at, at))
 }
 
 // RunTestInNewProcess runs a test case in a different process and returns a result
@@ -332,10 +380,7 @@ func (c *commandContext) RunTestInNewProcess(ctx context.Context, test *testCase
 		ret.testOutputBytes = []byte("test has no binary configured; this should not be possible")
 	}
 
-	timeout := c.timeout
-	if test.testTimeout > 0 {
-		timeout = test.testTimeout
-	}
+	timeout := c.effectiveTimeout(test)
 
 	results := test.binary.RunTests(ctx, timeout, testEnv, test.name)
 	if len(results) != 1 {
@@ -347,20 +392,94 @@ func (c *commandContext) RunTestInNewProcess(ctx context.Context, test *testCase
 		return ret
 	}
 
-	switch results[0].Result {
+	applyExtensionResult(ret, results[0])
+	return ret
+}
+
+// effectiveTimeout returns the timeout of a test. For a group unit it is the sum of the timeouts
+// of its members, since they run one after another in a single process.
+func (c *commandContext) effectiveTimeout(test *testCase) time.Duration {
+	if test.isOrderedGroup() {
+		var total time.Duration
+		for _, m := range test.members {
+			total += c.effectiveTimeout(m)
+		}
+		return total
+	}
+	if test.testTimeout > 0 {
+		return test.testTimeout
+	}
+	return c.timeout
+}
+
+// RunOrderedGroupInNewProcess runs all members of a group unit in a single process. It returns
+// one result per member, in the order of the members. Members without a result are failed.
+func (c *commandContext) RunOrderedGroupInNewProcess(ctx context.Context, group *testCase) []*testRunResult {
+	rets := make([]*testRunResult, len(group.members))
+	for i, m := range group.members {
+		rets[i] = &testRunResult{name: m.name, testState: TestUnknown}
+	}
+
+	if group.skipped {
+		for _, ret := range rets {
+			ret.testState = TestSkipped
+		}
+		return rets
+	}
+
+	start := time.Now()
+	for _, ret := range rets {
+		ret.start = start
+	}
+
+	if group.binary == nil {
+		for _, ret := range rets {
+			ret.testState = TestFailed
+			ret.testOutputBytes = []byte("test has no binary configured; this should not be possible")
+		}
+		return rets
+	}
+
+	names := make([]string, 0, len(group.members))
+	for _, m := range group.members {
+		names = append(names, m.name)
+	}
+
+	testEnv := append(os.Environ(), updateEnvVars(c.env)...)
+	results := group.binary.RunTests(ctx, c.effectiveTimeout(group), testEnv, names...)
+
+	byName := make(map[string]*extensions.ExtensionTestResult, len(results))
+	for _, result := range results {
+		byName[result.Name] = result
+	}
+	for _, ret := range rets {
+		result, ok := byName[ret.name]
+		if !ok {
+			ret.testState = TestFailed
+			ret.end = time.Now()
+			ret.testOutputBytes = []byte("no result from external binary")
+			continue
+		}
+		applyExtensionResult(ret, result)
+	}
+	return rets
+}
+
+// applyExtensionResult maps the result reported by an extension binary onto ret.
+func applyExtensionResult(ret *testRunResult, result *extensions.ExtensionTestResult) {
+	switch result.Result {
 	case extensiontests.ResultFailed:
 		ret.testState = TestFailed
-		ret.testOutputBytes = []byte(fmt.Sprintf("%s\n%s", results[0].Output, results[0].Error))
+		ret.testOutputBytes = []byte(fmt.Sprintf("%s\n%s", result.Output, result.Error))
 	case extensiontests.ResultPassed:
 		ret.testState = TestSucceeded
 	case extensiontests.ResultSkipped:
 		ret.testState = TestSkipped
-		ret.testOutputBytes = []byte(results[0].Output)
+		ret.testOutputBytes = []byte(result.Output)
 	}
-	ret.start = extensions.Time(results[0].StartTime)
-	ret.end = extensions.Time(results[0].EndTime)
-	ret.extensionTestResult = results[0]
-	return ret
+	ret.start = extensions.Time(result.StartTime)
+	ret.end = extensions.Time(result.EndTime)
+	ret.extensionTestResult = result
 }
 
 func updateEnvVars(envs []string) []string {

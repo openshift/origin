@@ -1,0 +1,214 @@
+package ginkgo
+
+import (
+	"reflect"
+	"slices"
+	"testing"
+
+	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
+	"github.com/openshift-eng/openshift-tests-extension/pkg/util/sets"
+
+	"github.com/openshift/origin/pkg/test/extensions"
+)
+
+func groupMember(binary *extensions.TestBinary, name, groupID string, iso extensiontests.Isolation) *testCase {
+	spec := &extensiontests.ExtensionTestSpec{Name: name, Labels: sets.New[string]()}
+	spec.Resources.Isolation = iso
+	if groupID != "" {
+		spec.OrderedGroup = &extensiontests.OrderedGroup{ID: groupID, Name: "[sig-a] Group"}
+	}
+	return &testCase{
+		name:    name,
+		rawName: name,
+		binary:  binary,
+		spec:    &extensions.ExtensionTestSpec{ExtensionTestSpec: spec, Binary: binary},
+	}
+}
+
+func names(tests []*testCase) []string {
+	var out []string
+	for _, t := range tests {
+		out = append(out, t.name)
+	}
+	return out
+}
+
+func TestCollapseAndExpandOrderedGroups(t *testing.T) {
+	binA, binB := &extensions.TestBinary{}, &extensions.TestBinary{}
+	none := extensiontests.Isolation{}
+
+	tests := []struct {
+		name      string
+		input     func() []*testCase
+		collapsed []string
+		members   map[string][]string
+	}{
+		{
+			name: "ungrouped tests are untouched",
+			input: func() []*testCase {
+				return []*testCase{groupMember(binA, "a", "", none), groupMember(binA, "b", "", none)}
+			},
+			collapsed: []string{"a", "b"},
+		},
+		{
+			name: "members collapse at the first member position with tag union",
+			input: func() []*testCase {
+				return []*testCase{
+					groupMember(binA, "x", "", none),
+					groupMember(binA, "[sig-a] Group step 1 [Serial]", "g1", none),
+					groupMember(binA, "y", "", none),
+					groupMember(binA, "[sig-a] Group step 2 [Disruptive][Serial]", "g1", none),
+				}
+			},
+			collapsed: []string{"x", "[sig-a] Group[Serial][Disruptive]", "y"},
+			members: map[string][]string{
+				"[sig-a] Group[Serial][Disruptive]": {"[sig-a] Group step 1 [Serial]", "[sig-a] Group step 2 [Disruptive][Serial]"},
+			},
+		},
+		{
+			name: "partial groups only contain the remaining members",
+			input: func() []*testCase {
+				return []*testCase{groupMember(binA, "[sig-a] Group step 2", "g1", none)}
+			},
+			collapsed: []string{"[sig-a] Group"},
+			members:   map[string][]string{"[sig-a] Group": {"[sig-a] Group step 2"}},
+		},
+		{
+			name: "same id in different binaries stays separate",
+			input: func() []*testCase {
+				return []*testCase{groupMember(binA, "a1", "g1", none), groupMember(binB, "b1", "g1", none)}
+			},
+			collapsed: []string{"[sig-a] Group", "[sig-a] Group"},
+		},
+		{
+			name: "NodeResource members are not collapsed",
+			input: func() []*testCase {
+				m := groupMember(binA, "n1", "g1", none)
+				m.spec.Labels.Insert(NodeResourceLabel)
+				return []*testCase{m, groupMember(binA, "n2", "g1", none)}
+			},
+			collapsed: []string{"n1", "n2"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := tt.input()
+			collapsed := collapseOrderedGroups(input)
+			if got := names(collapsed); !reflect.DeepEqual(got, tt.collapsed) {
+				t.Fatalf("collapsed = %v, want %v", got, tt.collapsed)
+			}
+			for _, c := range collapsed {
+				if want, ok := tt.members[c.name]; ok && c.isOrderedGroup() {
+					got := names(c.members)
+					if !reflect.DeepEqual(got, want) {
+						t.Errorf("members of %q = %v, want %v", c.name, got, want)
+					}
+				}
+			}
+			// expansion keeps members together, so only the set of tests is comparable
+			got, want := names(expandOrderedGroups(collapsed)), names(input)
+			slices.Sort(got)
+			slices.Sort(want)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("expanded = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestOrderedGroupUnitIsolationAndTimeout(t *testing.T) {
+	bin := &extensions.TestBinary{}
+	m1 := groupMember(bin, "m1 [Serial]", "g", extensiontests.Isolation{Conflict: []string{"a"}, Taint: []string{"t"}})
+	m2 := groupMember(bin, "m2", "g", extensiontests.Isolation{Conflict: []string{"a", "b"}, Toleration: []string{"t"}})
+	m1.testTimeout = 5
+	unit := collapseOrderedGroups([]*testCase{m1, m2})[0]
+
+	iso := unit.spec.Resources.Isolation
+	if !reflect.DeepEqual(iso.Conflict, []string{"a", "b"}) || !reflect.DeepEqual(iso.Taint, []string{"t"}) || !reflect.DeepEqual(iso.Toleration, []string{"t"}) {
+		t.Errorf("unexpected merged isolation: %+v", iso)
+	}
+	if !isSerialTest(unit) {
+		t.Errorf("group with a [Serial] member must be serial")
+	}
+	if got := newCommandContext(nil, 10).effectiveTimeout(unit); got != 15 {
+		t.Errorf("effective timeout = %v, want 15", got)
+	}
+	// the original member specs must not be modified
+	if len(m1.spec.Resources.Isolation.Conflict) != 1 {
+		t.Errorf("member isolation was modified")
+	}
+}
+
+func TestOrderedGroupSharding(t *testing.T) {
+	bin := &extensions.TestBinary{}
+	var tests []*testCase
+	for _, n := range []string{"s1", "s2", "s3"} {
+		tests = append(tests, groupMember(bin, n, "g", extensiontests.Isolation{}))
+	}
+	tests = collapseOrderedGroups(tests)
+	if len(tests) != 1 {
+		t.Fatalf("expected one unit, got %d", len(tests))
+	}
+	const shards = 4
+	total := 0
+	for id := 1; id <= shards; id++ {
+		selected, err := (&HashSharder{}).Shard(tests, shards, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range selected {
+			total += len(s.members)
+		}
+	}
+	if total != 3 {
+		t.Errorf("members seen across shards = %d, want 3 (all in exactly one shard)", total)
+	}
+}
+
+func TestOrderedGroupRetryAndCopyDeepCopyMembers(t *testing.T) {
+	bin := &extensions.TestBinary{}
+	unit := collapseOrderedGroups([]*testCase{
+		groupMember(bin, "m1", "g", extensiontests.Isolation{}),
+		groupMember(bin, "m2", "g", extensiontests.Isolation{}),
+	})[0]
+
+	for name, c := range map[string]*testCase{"Retry": unit.Retry(), "copyTests": copyTests([]*testCase{unit})[0]} {
+		if len(c.members) != 2 || c.members[0] == unit.members[0] {
+			t.Errorf("%s: members must be deep copied", name)
+		}
+	}
+}
+
+func TestApplyExtensionResult(t *testing.T) {
+	tests := []struct {
+		name   string
+		result extensiontests.Result
+		want   TestState
+	}{
+		{"passed", extensiontests.ResultPassed, TestSucceeded},
+		{"failed", extensiontests.ResultFailed, TestFailed},
+		{"skipped", extensiontests.ResultSkipped, TestSkipped},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ret := &testRunResult{testState: TestUnknown}
+			applyExtensionResult(ret, &extensions.ExtensionTestResult{ExtensionTestResult: &extensiontests.ExtensionTestResult{Result: tt.result}})
+			if ret.testState != tt.want {
+				t.Errorf("state = %v, want %v", ret.testState, tt.want)
+			}
+		})
+	}
+}
+
+func TestCommandStringForGroup(t *testing.T) {
+	bin := &extensions.TestBinary{}
+	unit := collapseOrderedGroups([]*testCase{
+		groupMember(bin, "m1", "g", extensiontests.Isolation{}),
+		groupMember(bin, "m2", "g", extensiontests.Isolation{}),
+	})[0]
+	got := newCommandContext(nil, 0).commandString(unit)
+	if want := ` run-test "m1" "m2"`; len(got) < len(want) || got[len(got)-len(want):] != want {
+		t.Errorf("commandString = %q, want suffix %q", got, want)
+	}
+}

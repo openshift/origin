@@ -440,7 +440,7 @@ require (
 )
 
 replace (
-	github.com/onsi/ginkgo/v2 => github.com/openshift/onsi-ginkgo/v2 v2.6.1-0.20260807173042-3ac00363bb14
+	github.com/onsi/ginkgo/v2 => github.com/tchap/onsi-ginkgo/v2 v2.0.0-20261130122446-cac83c5bcbfb
 	github.com/openshift/origin/test/shared => ./test/shared
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc => go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.53.0
 	k8s.io/api => github.com/openshift/kubernetes/staging/src/k8s.io/api v0.0.0-20261110222357-90b87c7dec80
@@ -476,3 +476,5 @@ replace (
 	k8s.io/sample-cli-plugin => github.com/openshift/kubernetes/staging/src/k8s.io/sample-cli-plugin v0.0.0-20261110222357-90b87c7dec80
 	k8s.io/sample-controller => github.com/openshift/kubernetes/staging/src/k8s.io/sample-controller v0.0.0-20261110222357-90b87c7dec80
 )
+
+replace github.com/openshift-eng/openshift-tests-extension => github.com/tchap/openshift-tests-extension v0.0.0-20261130123738-7bc1036590e7

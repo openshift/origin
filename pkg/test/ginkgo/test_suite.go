@@ -2,11 +2,15 @@ package ginkgo
 
 import (
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/onsi/ginkgo/v2/types"
+	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
+	"k8s.io/apimachinery/pkg/util/sets"
 
 	"github.com/openshift/origin/pkg/test/extensions"
 )
@@ -75,6 +79,11 @@ type testCase struct {
 	extensionTestResult *extensions.ExtensionTestResult
 
 	previous *testCase
+
+	// members is set for an ordered group unit: a synthetic test that stands for all
+	// specs of a Ginkgo OrderedGroup container, which must run in a single process.
+	// The members carry the per-test results.
+	members []*testCase
 }
 
 func (t *testCase) Retry() *testCase {
@@ -87,10 +96,151 @@ func (t *testCase) Retry() *testCase {
 		locations:     t.locations,
 		testExclusion: t.testExclusion,
 		testTimeout:   t.testTimeout,
+		members:       copyTests(t.members),
 
 		previous: t,
 	}
 	return copied
+}
+
+// isOrderedGroup returns true for a group unit created by collapseOrderedGroups.
+func (t *testCase) isOrderedGroup() bool {
+	return len(t.members) > 0
+}
+
+// specName returns the name of the spec as reported by the extension. For a group unit it is
+// the name of the first member.
+func (t *testCase) specName() string {
+	if t.isOrderedGroup() {
+		return t.members[0].name
+	}
+	return t.name
+}
+
+// isOrderedGroupMember returns true for tests that are part of an Ginkgo OrderedGroup container.
+// Retries of such tests are not supported yet, see performRetries.
+func isOrderedGroupMember(t *testCase) bool {
+	return t.spec != nil && t.spec.ExtensionTestSpec != nil && t.spec.OrderedGroup != nil
+}
+
+var tagRegexp = regexp.MustCompile(`\[[^\]]*\]`)
+
+type orderedGroupKey struct {
+	binary *extensions.TestBinary
+	id     string
+}
+
+// collapseOrderedGroups replaces all members of each OrderedGroup container with a single group
+// unit, so that they get scheduled, sharded and executed together. The unit takes the place of
+// its first member. Containers with NodeResource tests are left alone.
+func collapseOrderedGroups(tests []*testCase) []*testCase {
+	groups := map[orderedGroupKey][]*testCase{}
+	for _, t := range tests {
+		if isOrderedGroupMember(t) {
+			key := orderedGroupKey{binary: t.binary, id: t.spec.OrderedGroup.ID}
+			groups[key] = append(groups[key], t)
+		}
+	}
+
+	units := map[orderedGroupKey]*testCase{}
+	for key, members := range groups {
+		if slices.ContainsFunc(members, isNodeResourceTest) {
+			logrus.Warningf("Ordered group %q contains NodeResource tests, its tests will not run as one unit",
+				members[0].spec.OrderedGroup.Name)
+			continue
+		}
+		units[key] = newOrderedGroupUnit(members)
+	}
+
+	result := make([]*testCase, 0, len(tests))
+	for _, t := range tests {
+		if !isOrderedGroupMember(t) {
+			result = append(result, t)
+			continue
+		}
+		key := orderedGroupKey{binary: t.binary, id: t.spec.OrderedGroup.ID}
+		unit, ok := units[key]
+		switch {
+		case !ok:
+			result = append(result, t)
+		case unit.members[0] == t:
+			result = append(result, unit)
+		}
+	}
+	return result
+}
+
+func newOrderedGroupUnit(members []*testCase) *testCase {
+	first := members[0]
+
+	// Name the unit after the group followed by all tags of the members, so that name-based
+	// bucketing and Serial detection work for the unit as they would for the members.
+	name := first.spec.OrderedGroup.Name
+	seen := sets.New[string]()
+	var tags []string
+	for _, m := range members {
+		for _, tag := range tagRegexp.FindAllString(m.name, -1) {
+			if !seen.Has(tag) && !strings.Contains(name, tag) {
+				seen.Insert(tag)
+				tags = append(tags, tag)
+			}
+		}
+	}
+	name += strings.Join(tags, "")
+
+	specCopy := *first.spec.ExtensionTestSpec
+	specCopy.Name = name
+	var isolation extensiontests.Isolation
+	for _, m := range members {
+		iso := m.spec.Resources.Isolation
+		isolation.Conflict = appendUnique(isolation.Conflict, iso.Conflict...)
+		isolation.Taint = appendUnique(isolation.Taint, iso.Taint...)
+		isolation.Toleration = appendUnique(isolation.Toleration, iso.Toleration...)
+	}
+	specCopy.Resources.Isolation = isolation
+
+	return &testCase{
+		name:    name,
+		rawName: name,
+		binary:  first.binary,
+		spec:    &extensions.ExtensionTestSpec{ExtensionTestSpec: &specCopy, Binary: first.binary},
+		members: members,
+	}
+}
+
+func appendUnique(dst []string, values ...string) []string {
+	for _, v := range values {
+		if !slices.Contains(dst, v) {
+			dst = append(dst, v)
+		}
+	}
+	return dst
+}
+
+// expandOrderedGroups replaces each group unit with its members.
+func expandOrderedGroups(tests []*testCase) []*testCase {
+	result := make([]*testCase, 0, len(tests))
+	for _, t := range tests {
+		if t.isOrderedGroup() {
+			result = append(result, t.members...)
+		} else {
+			result = append(result, t)
+		}
+	}
+	return result
+}
+
+// countTests returns the number of tests, counting the members of group units.
+func countTests(tests []*testCase) int {
+	n := 0
+	for _, t := range tests {
+		if t.isOrderedGroup() {
+			n += len(t.members)
+		} else {
+			n++
+		}
+	}
+	return n
 }
 
 type ClusterStabilityDuringTest string

@@ -252,7 +252,7 @@ func runTestsUntilDone(ctx context.Context, scheduler TestScheduler, testSuiteRu
 
 // tests are currently being mutated during the run process.
 func (q *parallelByFileTestQueue) Execute(ctx context.Context, tests []*testCase, parallelism int, testOutput testOutputConfig, maybeAbortOnFailureFn testAbortFunc) {
-	testSuiteProgress := newTestSuiteProgress(len(tests))
+	testSuiteProgress := newTestSuiteProgress(countTests(tests))
 	testSuiteRunner := &testSuiteRunnerImpl{
 		commandContext:        q.commandContext,
 		testOutput:            testOutput,
@@ -313,6 +313,7 @@ func copyTests(tests []*testCase) []*testCase {
 	copied := make([]*testCase, 0, len(tests))
 	for _, t := range tests {
 		c := *t
+		c.members = copyTests(t.members)
 		copied = append(copied, &c)
 	}
 	return copied

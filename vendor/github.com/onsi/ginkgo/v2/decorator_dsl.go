@@ -64,6 +64,14 @@ You can learn more about decorators here: https://onsi.github.io/ginkgo/#decorat
 const Ordered = internal.Ordered
 
 /*
+OrderedGroup is a decorator that marks a container as an Ordered container whose specs must be run together as a single unit
+(in one process, in definition order, sharing BeforeAll/AfterAll).  It implies Ordered and must decorate the outermost Ordered container.
+Containers marked with OrderedGroup are automatically labeled "OrderedGroup".
+This is an openshift-specific extension.
+*/
+const OrderedGroup = internal.OrderedGroup
+
+/*
 ContinueOnFailure is a decorator that allows you to mark an Ordered container to continue running specs even if failures occur.  Ordinarily an ordered container will stop running specs after the first failure occurs.  Note that if a BeforeAll or a BeforeEach/JustBeforeEach annotated with OncePerOrdered fails then no specs will run as the precondition for the Ordered container will consider to be failed.
 
 ContinueOnFailure only applies to the outermost Ordered container.  Attempting to place ContinueOnFailure in a nested container will result in an error.

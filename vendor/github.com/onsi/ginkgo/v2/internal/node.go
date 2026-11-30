@@ -51,6 +51,7 @@ type Node struct {
 	MarkedPending                bool
 	MarkedSerial                 bool
 	MarkedOrdered                bool
+	MarkedOrderedGroup           bool
 	MarkedContinueOnFailure      bool
 	MarkedOncePerOrdered         bool
 	FlakeAttempts                int
@@ -75,6 +76,7 @@ type focusType bool
 type pendingType bool
 type serialType bool
 type orderedType bool
+type orderedGroupType bool
 type continueOnFailureType bool
 type honorsOrderedType bool
 type suppressProgressReporting bool
@@ -83,6 +85,7 @@ const Focus = focusType(true)
 const Pending = pendingType(true)
 const Serial = serialType(true)
 const Ordered = orderedType(true)
+const OrderedGroup = orderedGroupType(true)
 const ContinueOnFailure = continueOnFailureType(true)
 const OncePerOrdered = honorsOrderedType(true)
 const SuppressProgressReporting = suppressProgressReporting(true)
@@ -187,6 +190,8 @@ func isDecoration(arg any) bool {
 	case t == reflect.TypeOf(Serial):
 		return true
 	case t == reflect.TypeOf(Ordered):
+		return true
+	case t == reflect.TypeOf(OrderedGroup):
 		return true
 	case t == reflect.TypeOf(ContinueOnFailure):
 		return true
@@ -311,6 +316,16 @@ func NewNode(deprecationTracker *types.DeprecationTracker, nodeType types.NodeTy
 			node.MarkedOrdered = bool(arg.(orderedType))
 			if !nodeType.Is(types.NodeTypeContainer) {
 				appendError(types.GinkgoErrors.InvalidDecoratorForNodeType(node.CodeLocation, nodeType, "Ordered"))
+			}
+		case t == reflect.TypeOf(OrderedGroup):
+			// OrderedGroup implies Ordered
+			node.MarkedOrdered = bool(arg.(orderedGroupType))
+			node.MarkedOrderedGroup = bool(arg.(orderedGroupType))
+			if !labelsSeen["OrderedGroup"] {
+				node.Labels = append(node.Labels, "OrderedGroup")
+			}
+			if !nodeType.Is(types.NodeTypeContainer) {
+				appendError(types.GinkgoErrors.InvalidDecoratorForNodeType(node.CodeLocation, nodeType, "OrderedGroup"))
 			}
 		case t == reflect.TypeOf(ContinueOnFailure):
 			node.MarkedContinueOnFailure = bool(arg.(continueOnFailureType))

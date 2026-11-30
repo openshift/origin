@@ -411,6 +411,10 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 		return errors.WithMessage(err, "could not convert test specs to origin test cases")
 	}
 
+	// Run all specs of an OrderedGroup container as one unit. This must happen before shuffling
+	// and sharding so that the whole group lands in a single shard.
+	tests = collapseOrderedGroups(tests)
+
 	// We want to intentionally reduce variability
 	// in the ordering to highlight interactions between
 	// tests that lead to higher failures
@@ -453,7 +457,7 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 		return nil
 	}
 	if o.DryRun {
-		for _, test := range sortedTests(tests) {
+		for _, test := range sortedTests(expandOrderedGroups(tests)) {
 			fmt.Fprintf(o.Out, "%q\n", test.name)
 		}
 		return nil
@@ -572,7 +576,7 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 
 	// if we run a single test, always include success output
 	includeSuccess := o.IncludeSuccessOutput
-	if len(tests) == 1 && count == 1 {
+	if countTests(tests) == 1 && count == 1 {
 		includeSuccess = true
 	}
 	testOutputLock := &sync.Mutex{}
@@ -605,7 +609,7 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	}
 
 	kubeTests, openshiftTests := splitTests(primaryTests, func(t *testCase) bool {
-		return k8sTestNames[t.name]
+		return k8sTestNames[t.specName()]
 	})
 
 	storageTests, kubeTests := splitTests(kubeTests, func(t *testCase) bool {
@@ -804,6 +808,9 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 			logrus.Errorf("Unable to write pod placement data: %v", err)
 		}
 	}
+
+	// from here on, results are handled per test
+	tests = expandOrderedGroups(tests)
 
 	// calculate the effective test set we ran, excluding any incompletes
 	tests, _ = splitTests(tests, func(t *testCase) bool { return t.success || t.flake || t.failed || t.skipped })
@@ -1043,6 +1050,13 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 	for _, test := range failing {
 		if isNodeResourceTest(test) {
 			logrus.Infof("Test %s not eligible for retries (NodeResource pool already torn down)", test.name)
+			continue
+		}
+		// TODO: retry the whole group instead. Collapse the failed members back to their group
+		// unit, retry it via Retry() only if the strategy allows it for every failed blocking
+		// member, and record attempts only for the originally failed members.
+		if isOrderedGroupMember(test) {
+			logrus.Infof("Test %s not eligible for retries (member of an ordered group)", test.name)
 			continue
 		}
 		maxRetries := o.RetryStrategy.GetMaxRetries(test)

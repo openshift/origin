@@ -307,6 +307,15 @@ func (g ginkgoErrors) InvalidContinueOnFailureDecoration(cl CodeLocation) error 
 	}
 }
 
+func (g ginkgoErrors) InvalidOrderedGroupDecoration(cl CodeLocation) error {
+	return GinkgoError{
+		Heading:      "OrderedGroup not decorating an outermost Ordered Container",
+		Message:      "OrderedGroup implies Ordered and can only decorate a container that is not nested within another Ordered container.",
+		CodeLocation: cl,
+		DocLink:      "ordered-containers",
+	}
+}
+
 /* DeferCleanup errors */
 func (g ginkgoErrors) DeferCleanupInvalidFunction(cl CodeLocation) error {
 	return GinkgoError{
