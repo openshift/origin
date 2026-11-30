@@ -9,14 +9,12 @@
 - Origin also shuffles tests, so the order of `It`s is lost.
 - About 20 files use `g.Ordered`. Several of them document this limitation in comments: `test/extended/authentication/oidc.go:45,1306` and `test/extended/node/gomaxprocs.go:78`.
 
-**Goal:** add a new decorator, `g.OrderedGroup`, which implies `Ordered`. All specs of a container marked with it are:
+**End goal:** every `g.Ordered` container runs the way Ginkgo intends:
 - scheduled as one unit;
 - run in one process;
 - run in definition order, inside a single Ginkgo group, so `BeforeAll`/`AfterAll` run once.
 
-Containers that use plain `g.Ordered` keep exactly today's behaviour.
-
-Retries are out of scope for v1. The structure still has to allow retrying a whole group later, when the failed members are on the allowlist.
+**v1 goal:** get there with the smallest change that lets origin's own tests run this way on CI. Tests opt in with a new decorator, `g.OrderedGroup`, which implies `Ordered`. Containers that use plain `g.Ordered` keep exactly today's behaviour. Once opt-in has proven itself, the grouping is extended to all `Ordered` containers and the decorator is deprecated (see "Next steps").
 
 Example:
 ```go
@@ -27,129 +25,417 @@ var _ = g.Describe("[sig-auth][Serial] OIDC", g.OrderedGroup, func() {
 })
 ```
 
+---
+
+## Ginkgo primer
+
+This section explains the Ginkgo concepts the design depends on, and where to read the code to check each claim yourself.
+
+File paths below are relative to the fork (`openshift/onsi-ginkgo`). In origin, the same files are under `vendor/github.com/onsi/ginkgo/v2/`. Functions are named rather than line numbers, because line numbers drift. Upstream documentation: https://onsi.github.io/ginkgo/, especially "Ordered Containers" and "Spec Parallelization".
+
+### Nodes and the tree
+
+Everything you write in a test file becomes a **node** (`internal/node.go`, `type Node`):
+- **Containers**: `Describe`, `Context`, `When`. They only group other nodes. Their body (the `func()`) runs while the tree is built, not while tests run.
+- **Subjects**: `It` (and `Entry` of a table). These are the tests.
+- **Setup nodes**: `BeforeEach`, `AfterEach`, `JustBeforeEach`, `JustAfterEach`, `BeforeAll`, `AfterAll`, `DeferCleanup`.
+
+The nodes form a **tree** (`internal/tree.go`, `TreeNode`): a container's children are the nodes created while its body ran.
+
+**Decorators** are extra arguments to a node, such as `Ordered`, `Serial`, `Label("x")`, `FlakeAttempts(2)`. `NewNode` (`internal/node.go`) reads them into fields on the node (`MarkedOrdered`, `MarkedSerial`, `Labels`, ...). Before that it calls `UnrollInterfaceSlice`, which flattens any `[]any` argument into separate decorators. That is what makes `var OrderedGroup = []any{Ordered, Label("OrderedGroup")}` behave exactly like writing `Ordered, Label("OrderedGroup")` by hand.
+- Check: `UnrollInterfaceSlice` in `internal/node.go`, and the "markFlaky := []any{...}" example in `docs/index.md`.
+- Note: `Labels` is a slice type too, but `UnrollInterfaceSlice` special-cases it so a `Label(...)` inside the slice stays one decorator.
+
+### Phases
+
+A `Suite` (`internal/suite.go`) goes through three phases (`PhaseBuildTopLevel`, `PhaseBuildTree`, `PhaseRun`):
+1. **Build top level.** Go package initialisation evaluates `var _ = g.Describe(...)`. The top-level container node is created and stored, but its body does not run yet (`PushNode`, the `topLevelContainers = append(...)` branch).
+2. **Build tree.** `BuildTree()` pushes each top-level container, which runs its body, which creates and pushes the child nodes, recursively. This is where Ginkgo checks the rules, for example "BeforeAll must be inside an Ordered container" (`PushNode`).
+3. **Run.** Specs are generated from the tree, ordered, and executed.
+
+A suite is meant to run **once per process**. `RunSpec`/`RunSpecGroup` (`internal/suite_patch.go`) panic unless the suite is in `PhaseBuildTree`, and switch it to `PhaseRun`. OTE's `configureGinkgo` would call `BuildTree()` again for a second run, but the tree is not reset, so a second run in the same process is not something to rely on. The design keeps this rule: a `run-test` child makes exactly one Ginkgo run (one `RunSpec` or one `RunSpecGroup` call).
+
+### Node IDs
+
+Every node gets an ID from a global counter when it is created (`UniqueNodeID()` in `internal/node.go`, called from `NewNode`). Consequences:
+- IDs are unique within a process, including for two containers created by the same line of code, for example in a helper function or a loop. Code locations are not unique in those cases.
+- IDs grow in creation order. Within one container, an `It` defined later has a larger ID. Ginkgo uses this to keep specs of an Ordered container in definition order (see "Ordering" below).
+- IDs depend on the order nodes are created. That order comes from package initialisation order and from the container bodies. It is the same for every run of the same binary, unless a container body iterates over a Go map to create nodes. So IDs must never be compared across processes. The design doesn't: every process that needs IDs computes them from its own listing (see "Group ID" in section 1).
+
+### Specs
+
+A **spec** is one `It` together with everything that applies to it (`internal/spec.go`, `type Spec`). `GenerateSpecsFromTreeRoot` (`internal/tree.go`) walks the tree. For each `It`, `Spec.Nodes` is the chain of its containers plus the setup nodes that apply, in nesting order, and the `It` itself.
+
+Useful methods:
+- `Spec.Text()`: the texts of all nodes joined with spaces. This is the test name OTE starts from, before any renaming.
+- `Spec.Labels()` (`internal/spec_patch.go`): the union of the labels of **all** nodes, so labels are inherited from containers. `Node.Labels` holds only that node's own labels. The `OptedIn` check uses the node's own labels on purpose.
+- `Nodes.FirstNodeMarkedOrdered()` / `IndexOfFirstNodeMarkedOrdered()` (`internal/node.go`): the **outermost** Ordered container of the spec, because `Spec.Nodes` starts at the root.
+
+Ginkgo's `Serial` decorator and origin's `[Serial]` name tag are different things. origin schedules by the tag in the name. The decorator only matters for Ginkgo's own parallel mode. Don't mix them up when reading Ginkgo code.
+
+### Ordered containers
+
+`Ordered` on a container means (upstream docs, "Ordered Containers"):
+- its specs run in definition order, never shuffled;
+- they run as one **execution group**, one after the other, in the same process;
+- `BeforeAll`/`AfterAll` are allowed inside it, and run once for the whole group;
+- by default, after a spec fails, the remaining specs of the group are skipped. With `ContinueOnFailure` they still run.
+
+Ordered containers can be nested. Only the **outermost** one defines the group: every check in Ginkgo uses `FirstNodeMarkedOrdered()`. That is why `OrderedGroup` must decorate the outermost Ordered container, and why OTE rejects it anywhere else.
+
+### Ordering and execution groups
+
+`runSpecs` (`internal/suite.go`) receives the list of specs to run. It calls `OrderSpecs` (`internal/ordering.go`), then runs each execution group with `newGroup(suite).run(...)`.
+
+`OrderSpecs`:
+1. Sorts all specs by code location, then text, then ID (`SortableSpecs.Less`). This gives a deterministic order, which Ginkgo's parallel mode depends on. For two specs in the same Ordered container, it compares the `It` IDs instead, so they stay in definition order.
+2. Builds execution groups. The key is the ID of `FirstNodeMarkedOrdered()`, or the `It`'s own ID when the spec is not in an Ordered container. So all specs of one Ordered container end up in one group, and every other spec is a group of one.
+3. Shuffles groups, never the specs inside a group. With `RandomizeAllSpecs` (which OTE sets in `configureGinkgo`) all groups are shuffled, but still as whole groups.
+
+**This is the key fact for the design:** `OrderSpecs` only sees the specs it is given. Today `RunSpec` gives it one spec, so every group has one spec. `RunSpecGroup` gives it all members of a group, so they form one execution group again, exactly as in a normal `ginkgo` run.
+
+Check: `OrderSpecs` in `internal/ordering.go`. The upstream test `internal/ordering_test.go` covers Ordered containers.
+
+### How a group runs BeforeAll/AfterAll once
+
+`group.run` (`internal/group.go`) runs the specs of one execution group in order. For each spec, `attemptSpec` runs the setup nodes, the `It`, and the teardown nodes.
+
+**Run-once tracking.** `runOncePairsForSpec` lists the spec's `BeforeAll`/`AfterAll` nodes (and `BeforeEach`/`AfterEach` marked `OncePerOrdered`) as `runOncePair{nodeID, containerID}`. The group keeps `runOnceTracker map[runOncePair]SpecState`:
+- **Before nodes:** `attemptSpec` skips a `BeforeAll` whose pair is already recorded as passed. So it runs for the first spec and is skipped for the others.
+- **After nodes:** an `AfterAll` runs only when `isLastSpecWithPair` is true, meaning no later spec **in this group** shares the pair. It also runs early when the spec failed and no more specs will run.
+
+`runOnceTracker` lives on the `group` value, and a new `group` is created for every execution group. That is the whole reason for today's limitation: with one spec per run, every spec gets a fresh tracker, so `BeforeAll` runs every time.
+
+`isLastSpecWithPair` only looks at the specs passed to the group. So when only some members of a container are requested (partial group), `AfterAll` still runs after the last requested one. Teardown is never skipped because a member is missing.
+
+**Failures.** After a spec fails, `g.succeeded` is false. `evaluateSkipStatus` then marks every later spec as skipped with "Spec skipped because an earlier spec in an ordered container failed", unless the container has `ContinueOnFailure`.
+
+If `BeforeAll` fails, the failure is reported on the **first** spec, because that is the spec during which it ran. The later specs are skipped. So in JUnit, a broken group shows one failed test and N skipped ones, and the failure message of the first test points at the `BeforeAll`.
+
+`FlakeAttempts` retries a single spec inside the group. A `BeforeAll` that failed is re-run on the next attempt, because its pair is not recorded as passed.
+
+Check: `group.run`, `attemptSpec`, `isLastSpecWithPair` and `evaluateSkipStatus` in `internal/group.go`. The upstream tests in `internal/internal_integration/ordered_test.go` show the exact sequence of calls in many cases, including failures and `ContinueOnFailure`. The fork test `internal/internal_integration/ordered_group_test.go` does the same through `RunSpecGroup`.
+
+### Reports
+
+Each spec run produces a `types.SpecReport`: state, failure, captured output, start and end times. `runSpecs` resets `suite.report` at the start of each run and `processCurrentSpecReport` appends one `SpecReport` per spec. So after `RunSpecGroup`, `GetSuite().GetReport().SpecReports` holds exactly the reports of that run.
+
+A report doesn't point back to the `Spec` value. You identify it by `LeafNodeLocation` (the `It`'s code location) and `FullText()` (container texts plus the `It` text). Use both: two members may have the same text, for example table entries with the same description.
+
+Skipped specs have `NumAttempts == 0`. OTE's `findSpecReport` relies on this.
+
+### How Ginkgo's own parallel mode compares
+
+`ginkgo -p` starts several processes. Each one builds the same tree, computes the same `OrderSpecs` result (that is why the sort is deterministic), and asks a server for the index of the next execution group to run (`FetchNextCounter` in `runSpecs`). A whole Ordered container is always handed to one process.
+
+openshift-tests does the same thing at a coarser level: origin hands a whole group to one `run-test` child, and the child runs it as one execution group. The design does not invent new Ginkgo semantics. It restores the ones Ginkgo already has, which today's one-spec-per-run approach breaks.
+
+---
+
+### Design principles
+
+- **Keep the fork patch small and in `*_patch.go` files**, so rebasing onto upstream Ginkgo stays cheap.
+- **The fork reports facts; OTE decides what to group.** The fork describes every Ordered container and whether it opted in. Which containers get grouped is decided in OTE. Moving from opt-in to "all `Ordered`" is then an OTE change, not a fork change.
+- **The only path v1 needs is origin's `run-test -n a -n b`.** OTE's own scheduler (`run-suite`) is not used by origin. Making it group-aware comes in a later step.
+
+### v1 scope
+
 The work is three PRs, merged in order: Ginkgo fork, then OTE, then origin. A fourth PR converts pilot tests.
+
+In v1:
+- `g.OrderedGroup` decorator (opt-in only).
+- Group info in the fork and in `list` output.
+- OTE runs a whole group in-process when `run-test` is given exactly the members of one group.
+- origin schedules, shards and runs each group as one unit and reports per-test results.
+
+Not in v1 (see "Next steps"):
+- OTE `run-suite` grouping. Standalone extension suites keep running one `It` per process, as today.
+- Retrying groups. Failed members are not retried.
+- Grouping plain `g.Ordered` containers.
 
 ---
 
 ## 1. Ginkgo fork (`openshift/onsi-ginkgo`)
 
-**The decorator**
-- Add `type orderedGroupType bool` and `const OrderedGroup = orderedGroupType(true)` to `internal/node.go`, next to `Ordered` (around line 74).
-- Register it in `isDecoration`.
-- Add `MarkedOrderedGroup bool` to `Node`.
-- In `NewNode`:
-  - It is valid only on `NodeTypeContainer`. Use `InvalidDecoratorForNodeType` otherwise.
-  - Set **both** `MarkedOrdered = true` and `MarkedOrderedGroup = true`. That is how "implies Ordered" works: all existing Ordered machinery (grouping in `OrderSpecs`, BeforeAll validation, ContinueOnFailure) works unchanged.
-  - Auto-append the label `"OrderedGroup"`, the same way `Serial` adds `"Serial"` (around lines 302–305). This makes it visible in OTE `Labels` and filterable.
-- In `suite.PushNode`, validate that an `OrderedGroup` container is the **outermost** Ordered container, because Ginkgo groups by `FirstNodeMarkedOrdered()`. Otherwise, error. Add a new error to `types/errors.go` next to the Ordered errors (around lines 282–305).
-- Export it in `decorator_dsl.go`: `const OrderedGroup = internal.OrderedGroup`.
+All changes go into patch files. `node.go`, `suite.go` and `errors.go` are not touched.
 
-**Exposing group membership** (`types/types_patch.go`, `internal/spec_patch.go`)
-- Add `type OrderedGroupInfo struct { ID, Text string }`.
-- Add `OrderedGroup() (OrderedGroupInfo, bool)` to the `TestSpec` interface.
-- `Spec` implements it with `s.Nodes.FirstNodeMarkedOrdered()`. It returns ok only when that node has `MarkedOrderedGroup`.
-  - `ID` is the container's code location (`file:line`), which is unique and stable across processes of the same binary.
-  - `Text` is the concatenated container texts down to that node.
+**The decorator** (`decorator_dsl_patch.go`, new)
+
+Ginkgo already accepts a slice of decorators and flattens it (`UnrollInterfaceSlice` in `internal/node.go`; documented in `docs/index.md`, "markFlaky := []any{Label("flaky"), FlakeAttempts(3)}"). So the decorator is a decorator slice:
+
+```go
+// OrderedGroupLabel marks the outermost Ordered container of a group.
+const OrderedGroupLabel = "OrderedGroup"
+
+// OrderedGroup marks an Ordered container whose specs openshift-tests runs as one unit:
+// in one process, in definition order, sharing BeforeAll/AfterAll.
+// It must decorate the outermost Ordered container.
+var OrderedGroup = []any{Ordered, Label(OrderedGroupLabel)}
+```
+
+What this gives for free:
+- "Implies Ordered": the existing Ordered machinery (grouping in `OrderSpecs`, BeforeAll validation, ContinueOnFailure) works unchanged.
+- Using it on an `It` already fails, because `Ordered` is rejected on non-containers.
+- The label shows up in OTE `Labels` and can be filtered on.
+
+What it does not give: an error when it decorates a nested Ordered container. OTE checks that at listing time (section 2).
+
+**Exposing Ordered containers** (`types/types_patch.go`, `internal/spec_patch.go`)
+
+```go
+// OrderedContainerInfo describes the outermost Ordered container a spec belongs to.
+type OrderedContainerInfo struct {
+    // ID is the container's node ID. Unique within one suite, see "Group ID".
+    ID uint
+    // Text is the concatenated container texts down to the container.
+    Text string
+    // OptedIn is true when the container is decorated with OrderedGroup.
+    OptedIn bool
+}
+
+type TestSpec interface {
+    // OrderedContainer returns info about the outermost Ordered container of the spec,
+    // and false when the spec is not in an Ordered container.
+    OrderedContainer() (OrderedContainerInfo, bool)
+    ...
+}
+```
+
+- `Spec` implements it with `s.Nodes.IndexOfFirstNodeMarkedOrdered()`.
+- It returns info for **every** Ordered container, not only opted-in ones. That keeps the API unchanged when grouping is extended to all `Ordered` containers.
+- `OptedIn` is `slices.Contains(s.Nodes[idx].Labels, OrderedGroupLabel)`. It checks the container's own labels, not the inherited ones.
+
+**Group ID**
+
+The ID tells the orchestrator which specs belong to the same group. It is the container's `Node.ID`, which comes from a global counter when the node is created (`UniqueNodeID()`). That makes it unique within the suite, including for containers created by the same line of code (helper functions, loops, table helpers). The code location is not unique in those cases, and the text isn't either.
+
+Rule for consumers: **an ID is meaningful only within one listing of one binary.** Never persist IDs or compare them across processes, binaries or builds. Nothing needs to:
+- origin runs `list` once per binary and keys groups by `binary + ID`;
+- the `run-test` child gets member **names** and does its own listing;
+- the sharder hashes the group's name, not its ID.
+
+OTE formats the ID as a decimal string in its JSON. Node IDs start at 1, so an empty string still means "no group".
 
 **Running several specs at once** (`internal/suite_patch.go`)
 - Add `RunSpecGroup(specs []types.TestSpec, ...)` with the same parameters as `RunSpec`.
-- Refactor `RunSpec` into a one-line wrapper around it.
-- `runSpecs` already groups the specs by ordered container (`OrderSpecs`) and keeps their definition order. It then executes them through one `newGroup(...).run(...)`, so `runOnceTracker` is shared. When a spec fails, the specs after it are skipped ("earlier spec in an ordered container failed").
-- Export it via `core_dsl_patch.go` only if that is needed. `GetSuite()` already exposes the suite.
+- Make `RunSpec` a one-line wrapper around it.
+- `runSpecs` already groups the specs by Ordered container (`OrderSpecs`), keeps their definition order (also with `RandomizeAllSpecs`), and runs each group through one `newGroup(...).run(...)`. So `runOnceTracker` is shared, and after a failure the remaining specs are skipped ("earlier spec in an ordered container failed").
+- `GetSuite()` already exposes the suite, so no new DSL export is needed.
 
 **Unit tests**
-- Decorator validation: on a non-container, nested inside another Ordered container, and the implied `Ordered`.
-- `OrderedGroup()` returns ok/ID/Text, and returns false for plain `Ordered`.
-- `RunSpecGroup` over three specs with a counter in `BeforeAll`/`AfterAll` gives 1/1. A failing middle spec makes the later specs skipped.
+- `OrderedGroup` implies `Ordered` and adds the label. It is rejected on an `It`.
+- `OrderedContainer()`: returns ok/ID/Text with `OptedIn` true for `OrderedGroup` and false for plain `Ordered`. Returns false outside Ordered containers. Returns `OptedIn` false when the label is only on a nested container.
+- Two groups declared from the same helper get different IDs.
+- `RunSpecGroup` over three specs with counters in `BeforeAll`/`AfterAll` gives 1/1. A failing middle spec makes the later specs skipped.
 
 ## 2. openshift-tests-extension
 
+v1 only adds what origin's child process needs. `run-suite` is unchanged.
+
 **Types** (`pkg/extension/extensiontests/types.go`)
-- Add `OrderedGroup *OrderedGroup \`json:"orderedGroup,omitempty"\`` to `ExtensionTestSpec`, with `type OrderedGroup struct { ID, Name string }`. It shows up in `list -o jsonl`, so the orchestrator can see it.
-- Add a hook field, `RunGroup func(ctx context.Context, names []string) []*ExtensionTestResult \`json:"-"\``.
+- Add `OrderedGroup *OrderedGroup \`json:"orderedGroup,omitempty"\`` to `ExtensionTestSpec`, with `type OrderedGroup struct { ID, Name string }`. It shows up in `list -o jsonl`. `ID` is opaque and unique only within one listing of one binary (see "Group ID").
+- Add a hook, `RunGroup func(ctx context.Context, names []string) []*ExtensionTestResult \`json:"-"\``. It runs the named members of one group in-process, in a single Ginkgo run.
 
 **Ginkgo adapter** (`pkg/ginkgo/util.go`, `BuildExtensionTestSpecsFromOpenShiftGinkgoSuite`)
-- Extract the big `SpecReport` → `ExtensionTestResult` switch (currently inside `Run`) into `specReportToResult(report)`.
-- In `WalkTests`, collect `name → types.TestSpec`. For specs where `OrderedGroup()` is ok:
-  - set `OrderedGroup{ID, Name: Text}`;
-  - set a `RunGroup` closure that:
-    1. takes the same `enforceSerialExecutionForGinkgo` lock;
-    2. calls `configureGinkgo()`;
-    3. calls `GetSuite().RunSpecGroup(specs...)`;
-    4. maps each `SpecReport` in `GetReport().SpecReports` to a result by name, using `specReportToResult`.
-- `Run` and `RunParallel` stay as they are. A single grouped name run alone behaves like today.
+- Extract the `SpecReport` → `ExtensionTestResult` switch from `Run` into `specReportToResult(result, report)`.
+- In `WalkTests`, for each spec:
+  - **Validate placement.** If `spec.Labels()` contains `OrderedGroupLabel` but `OrderedContainer()` does not return `OptedIn`, the decorator sits on a nested container or on a non-Ordered node. Return an error, so the binary's `list` fails (this replaces Ginkgo's tree-construction error).
+  - If `OrderedContainer()` returns `OptedIn`:
+    - set `OrderedGroup{ID: strconv.FormatUint(info.ID, 10), Name: info.Text}`;
+    - set `RunGroup` to a closure that:
+      1. resolves the names to specs through a `name → spec` map, built when it's called (names may have been changed after listing);
+      2. takes the same `enforceSerialExecutionForGinkgo` lock and calls `configureGinkgo()`;
+      3. calls `GetSuite().RunSpecGroup(specs...)`;
+      4. matches each `SpecReport` to its member by `LeafNodeLocation` and full text (text alone breaks when two members have the same text). Converts it with `specReportToResult`, and keeps the report's start and end times.
+- `Run` and `RunParallel` stay as they are.
 
 **Running** (`pkg/extension/extensiontests/spec.go`, `ExtensionTestSpecs.Run`)
-- Partition the requested specs by `OrderedGroup.ID`. Ungrouped specs keep the current path.
-- For each group:
-  - If the whole invocation is that one group and `RunGroup != nil`, run it **in-process** with `RunGroup(ctx, names)`.
-  - Otherwise, run it in **one** child process with a new `SpawnProcessToRunTests(ctx, names, timeout)` in `pkg/ginkgo/parallel.go`. It is the multi-name variant of `SpawnProcessToRunTest` and parses JSONL into several results.
-- Groups count as one unit against `--max-concurrency`. Write the results through `ResultWriter` when the group finishes. Keep the per-result `Lifecycle` and the existing before/after hooks.
-- If only some members of a group are requested (debugging, or retries later), run just those, together.
 
-**Unit tests:** `Run` with a mix of grouped and ungrouped fake specs. Check that `RunGroup` is called once per group with the right names and that ungrouped specs are untouched.
+One new branch before the existing code:
+- If there is more than one spec, they all share one non-empty `OrderedGroup.ID`, and `RunGroup != nil`, then:
+  - run each member's `BeforeEach` hooks;
+  - call `RunGroup(ctx, names)` once;
+  - for each member, in order: report a missing result as failed, then do what the normal path does: `finalizeResult` (lifecycle, timing, result normalisation), failure counters, `AfterEach` hooks, set `res.Name`, write it through `ResultWriter`.
+  - Extract that per-result handling from the existing loop into a helper, so both paths share it.
+- Everything else goes through the unchanged path. In particular, a group with one requested member runs exactly like today, and `run-suite` spawns one child per spec as today.
+
+This is what origin's `run-test -n a -n b` child reaches. The child gets `--timeout` set to the whole group's timeout.
+
+**Unit tests**
+- `Run` with all members of one fake group calls `RunGroup` once with the names in order, writes one result per member, and fails missing ones.
+- Mixed or multi-group invocations and single specs take the existing path.
+- Adapter: a misplaced `OrderedGroup` label makes listing fail. `OrderedGroup` is set only for opted-in containers.
 
 ## 3. origin
 
 Vendor-bump the fork (`go.mod` replace at line 443) and OTE, then run `go mod tidy && go mod vendor`. Origin's `extensions.ExtensionTestSpec` embeds the OTE type, so `OrderedGroup` arrives via `ListTests` for free.
 
-**Group test case** (`pkg/test/ginkgo/test_suite.go`)
-- Add `members []*testCase` to `testCase`. A testCase with members is a **group unit**: the queue and scheduler schedule it like any other test, and the members carry the per-test results.
-- Add `collapseOrderedGroups(tests []*testCase) []*testCase`, keyed by `binary + OrderedGroup.ID`:
-  - `name` is the group `Name`, followed by the union of all `[...]` tags in the member names (`[Serial]`, `[Early]`, `[Late]`, `[sig-*]`, `[Suite:*]`, `[Disruptive]`). That way all existing name-substring bucketing (`cmd_runsuite.go:581-660`) and `isSerialTest` (`queue.go:304`) just work.
-  - `spec` is a synthetic spec with the members' `Resources.Isolation` (conflicts, taints, tolerations) merged, so `queue.go` honours the union.
-  - `testTimeout` is the sum of the members' effective timeouts.
+**Group unit** (`pkg/test/ginkgo/test_suite.go`)
+- Add `members []*testCase` to `testCase`. A testCase with members is a **group unit**: the queue and scheduler handle it like any other test, and the members hold the per-test results.
+- Add `units()`: returns `members` for a group unit and `[]*testCase{t}` otherwise. The runner works on `units()` and so needs no separate group path.
+- Add `collapseOrderedGroups(tests []*testCase) []*testCase`, keyed by `binary + OrderedGroup.ID`. The unit takes the place of its first member.
+  - `name` is the group `Name`, followed by the union of all `[...]` tags in the member names (`[Serial]`, `[Early]`, `[Late]`, `[sig-*]`, `[Suite:*]`, `[Disruptive]`). That way name-based bucketing (`cmd_runsuite.go:581-660`) and `isSerialTest` (`queue.go:304`) work unchanged.
+  - Log a warning when members disagree on scheduling tags (`[Serial]`, `[Early]`, `[Late]`, `[Disruptive]`). In particular `[Early]` and `[Late]` in one group makes the bucket depend on the order of the checks. Rule for test authors: put scheduling tags on the group container.
+  - `spec` is a copy of the first member's spec with the members' `Resources.Isolation` (conflicts, taints, tolerations) merged, so `queue.go` honours the union.
   - `binary` is shared by all members.
-- Add `expandOrderedGroups(tests)`, which replaces each group unit with its members.
-- Make `Retry()` and `copyTests` deep-copy `members`. That makes a group retry copy possible later.
-- Edge cases:
-  - If a group contains NodeResource tests, log a warning and do not collapse it in v1. Nothing does this today.
-  - Make `k8sTestNames` lookups check the first member.
+  - If a group contains NodeResource tests, log a warning and do not collapse it. Nothing does this today.
+  - If some members of a group were filtered out (suite selection, `--run`), collapse the rest and log a warning. The remaining members run without the earlier steps. That is no worse than today, but it should be visible.
+- Add `expandOrderedGroups(tests)`, which replaces each unit with its members, and `countTests(tests)`, which counts members.
+- Make `copyTests` deep-copy `members`.
+- `k8sTestNames` lookups use the first member's name.
 
 **Wiring** (`pkg/test/ginkgo/cmd_runsuite.go`)
-- Call `tests = collapseOrderedGroups(tests)` right after `extensionTestSpecsToOriginTestCases` (around line 409), after filtering and **before** shuffling and sharding. Filtered-out members simply aren't in the group. The hash sharder (`sharder.go`) then hashes the group's name, which keeps the group in one shard.
-- Call `tests = expandOrderedGroups(tests)` right after the last bucket (before "calculate the effective test set", around line 799). Summaries, retries, JUnit (`junit.go`) and extension results then see the individual tests unchanged.
-- The `len(tests) == 1 && count == 1` include-success check should count members.
+- Call `tests = collapseOrderedGroups(tests)` right after `extensionTestSpecsToOriginTestCases` (around line 409): after filtering, **before** shuffling and sharding. The hash sharder (`sharder.go`) then hashes the unit's name, which keeps the group in one shard.
+- `--dry-run` prints `expandOrderedGroups(tests)`.
+- Call `tests = expandOrderedGroups(tests)` right after the last bucket (before "calculate the effective test set", around line 799). Summaries, JUnit (`junit.go`) and extension results then see the individual tests.
+- The `len(tests) == 1 && count == 1` include-success check uses `countTests`.
 
 **Running** (`pkg/test/ginkgo/test_runner.go`)
-- In `RunTestInNewProcess`, if `len(test.members) > 0`:
-  - call `test.binary.RunTests(ctx, timeout, env, memberNames...)`. `binary.go:491` already supports several names and records missing results as failures;
-  - map each result to its member by name, using the existing per-result switch, extracted into a helper.
-- In `RunOneTest`, for a group:
-  - write the monitor "started"/"finished" intervals and progress lines per member, using each result's start and end times. Then `mutateTestCaseWithResults` runs per member;
-  - set the group unit's own state to failed if any member failed, so `maybeAbortOnFailureFn` behaves.
-  - `testSuiteProgress` counts members, not units.
 
-**Retries:** v1 does not retry groups, but leaves room for it.
-- In `performRetries` (around `cmd_runsuite.go:1036`), exclude failed members of an ordered group, the same way NodeResource tests are excluded at lines 1041–1046, and log why.
-- Isolate the exclusion in one helper, `isOrderedGroupMember(t)`, so a later change can swap it for "retry the whole group".
-- The follow-up design, written as a short comment or TODO and not built now:
-  1. Collapse the failed members back to their group unit.
-  2. Retry the unit only if `strategy.ShouldContinue` is true for **every** failed blocking member. With the "once" strategy, that means all of them are on the allowlist.
-  3. Rerun via `groupUnit.Retry()`, which reruns all members.
-  4. Record attempts only for the members that failed originally, so `DecideOutcome` stays per test.
+One path for single tests and groups, using `units()`:
+- `RunTestInNewProcess` returns one `*testRunResult` per unit:
+  - the skipped and missing-binary handling is applied to every unit;
+  - it calls `test.binary.RunTests(ctx, timeout, env, unitNames...)`. `binary.go:491` already supports several names;
+  - it maps results to units by name with `applyExtensionResult` (the existing switch, extracted). A unit without a result is failed with "no result from external binary";
+  - the timeout is `effectiveTimeout(test)`: the test's own timeout, or for a group the sum of the members' effective timeouts.
+- `RunOneTest`:
+  - for a group, logs one `started: <group name> (N tests)` line up front, so the log isn't silent for the whole run of a long group;
+  - runs the process, then for each unit and its result: records the monitor "started" and "finished" intervals at the result's start and end times, writes the progress and log lines, and calls `mutateTestCaseWithResults`;
+  - for a group, marks the unit itself failed if any member failed, so `maybeAbortOnFailureFn` behaves.
+- `newTestSuiteProgress` uses `countTests`.
+- `commandString` lists all unit names.
+
+**Retries** (`performRetries`, around `cmd_runsuite.go:1036`)
+- Do not retry failed members of an ordered group. Exclude them the same way NodeResource tests are excluded (lines 1041–1046), and log why.
+- Put the exclusion in one helper, `isOrderedGroupMember(t)`, with a TODO pointing at "Next steps".
 
 **origin unit tests** (table-driven, in `pkg/test/ginkgo/`)
 - Collapse and expand:
-  - name/tag union;
+  - name/tag union and the conflicting-tag warning;
   - isolation merge;
-  - timeout sum;
   - partial groups;
   - groups from different binaries with the same ID kept separate;
   - NodeResource fallback.
 - Sharding keeps all members of a group together.
-- `RunTestInNewProcess` for a group spreads multiple results to the members, and a missing result becomes a failure.
+- `RunTestInNewProcess`: a single test still works. A group spreads several results to its members, and a missing result becomes a failure. The group timeout is the sum.
+- `RunOneTest` for a group: per-member state, and the unit is failed when a member fails.
 - The retry exclusion.
 
 ## 4. Pilot conversion (separate PR)
 
-Convert one small test from `g.Ordered` to `g.OrderedGroup`, for example `test/extended/node/gomaxprocs.go`, and remove its "runs once per It" workaround comment. Add an example in `test/extended/operators/example.go`. Other teams opt in later by bumping OTE and the fork in their extension binaries. Until they do, nothing changes for them.
+Convert one small test from `g.Ordered` to `g.OrderedGroup`, for example `test/extended/node/gomaxprocs.go`, and remove its "runs once per It" workaround comment. Add an example in `test/extended/operators/example.go`.
+
+Other extension binaries see no change until they bump OTE and the fork and opt in.
 
 ## Verification
 
 - Fork: `go test ./internal/... ./types/...`. OTE: `go test ./...`. Origin: `go test ./pkg/test/...` and `make verify`.
-- `make openshift-tests`, then check the following:
+- `make openshift-tests`, then:
   1. `./openshift-tests list -o jsonl | jq 'select(.orderedGroup)'` shows the pilot specs with a shared ID and the `OrderedGroup` label.
-  2. `./openshift-tests run-test -n "<it1>" -n "<it2>"` against a cluster: `BeforeAll` output appears once, results come back in definition order, and with a forced failure the later specs are reported as skipped.
-  3. `./openshift-tests run openshift/conformance/serial --dry-run` (or `--run '<regex>'`) lists the members individually. A real run shows one `run-test` child with all member names, and individual JUnit entries per `It`.
-- Regression: plain `g.Ordered` tests produce the same `list` output as before, apart from the new empty field, and still run one per process.
+  2. Moving `g.OrderedGroup` to a nested container makes `list` fail with the placement error.
+  3. `./openshift-tests run-test -n "<it1>" -n "<it2>"` against a cluster: `BeforeAll` output appears once, results come back in definition order, and with a forced failure the later specs are reported as skipped.
+  4. `./openshift-tests run openshift/conformance/serial --dry-run` (or `--run '<regex>'`) lists the members individually. A real run shows one `run-test` child with all member names, and individual JUnit entries per `It`.
+- CI: a pull request job in origin that includes the pilot test shows the members as individual JUnit entries, with one `BeforeAll` in the output.
+- Regression: plain `g.Ordered` tests produce the same `list` output as before and still run one per process.
+
+---
+
+## Invariants and how to check them
+
+The approach is correct if these hold. Each one says why it holds and where to check it. The terms are explained in the "Ginkgo primer".
+
+1. **The members of one group form one Ginkgo execution group.**
+   Why: `OrderSpecs` keys groups by `FirstNodeMarkedOrdered().ID`. All members share their outermost Ordered container, and the placement check guarantees that this container is the one with `OrderedGroup`.
+   Check: `OrderSpecs` in `internal/ordering.go`. Fork test: `RunSpecGroup` with `BeforeAll`/`AfterAll` counters gives 1/1.
+
+2. **Members run in definition order, even with `RandomizeAllSpecs`.**
+   Why: `SortableSpecs.Less` compares `It` IDs for specs in the same Ordered container, and shuffling moves whole groups only.
+   Check: `internal/ordering_test.go` (the Ordered cases). Fork test: pass the members to `RunSpecGroup` in reverse order and assert they still run in definition order.
+
+3. **`BeforeAll` runs once, `AfterAll` runs once and always runs.**
+   Why: one `group` value means one `runOnceTracker`. `isLastSpecWithPair` looks only at the specs that were passed in, so a partial group still tears down after its last member. A failure triggers the `AfterAll` early.
+   Check: `attemptSpec` and `isLastSpecWithPair` in `internal/group.go`. Upstream cases in `internal/internal_integration/ordered_test.go`.
+
+4. **The group ID is unique per container and consistent within one listing.**
+   Why: it is the container's `Node.ID` from a global counter. All members of a container read the same node.
+   Check: `UniqueNodeID()` in `internal/node.go`. Fork test: two groups from the same helper get different IDs.
+   **Not** guaranteed: the same ID in another process. Nothing may depend on that. To check, search OTE and origin for every use of `OrderedGroup.ID`. Each one must work on a single listing: origin's `collapseOrderedGroups` (keyed by binary too) and the OTE `Run` branch.
+
+5. **The child runs exactly the requested members, in one Ginkgo run.**
+   Why: origin passes member names. OTE resolves them against its own listing, and the new `Run` branch calls `RunGroup` once. `RunGroup` calls `RunSpecGroup` once.
+   Check: the OTE unit test that `RunGroup` is called once. Manually: `run-test -n a -n b` shows one "Running Suite" header and `BeforeAll` output once.
+
+6. **Every member gets exactly one result.**
+   Why: OTE matches reports by `LeafNodeLocation` and full text. Members without a report are failed by OTE, and members without a result are failed again by origin.
+   Check: the unit tests for missing results in OTE and origin.
+
+7. **The group lands in one shard and one bucket, and runs in one process.**
+   Why: `collapseOrderedGroups` runs before shuffling, sharding and bucketing. After that, the unit is a single `testCase`.
+   Check: the origin sharding unit test. In a real run, there is one `run-test` child command line listing all member names.
+
+8. **The group gets enough time.**
+   Why: the timeout is the sum of the members' timeouts. It is passed to the child as `--timeout`.
+   Check: the origin `RunTestInNewProcess` timeout test.
+
+9. **Nothing changes for tests that don't opt in.**
+   Why: OTE sets `OrderedGroup` only for `OptedIn` containers, and every other code path checks `OrderedGroup`/`members` first.
+   Check: diff `list -o jsonl` output before and after, apart from the new field. Plain `g.Ordered` specs still run as one child each.
+
+**Known limits** (by design in v1):
+- If filtering removes the first members of a group, the remaining members run without the state those members would have set up. This is logged. It matches today's behaviour.
+- `[Early]`/`[Late]`/`[Serial]` tags that differ between members are merged into the unit name. A warning is logged. Put these tags on the container.
+- A failed member is not retried, and neither are the members skipped after it.
+
+### Hands-on: watching it work
+
+The quickest way to build confidence is to run the fork's integration tests and watch the call order.
+
+- `cd onsi-ginkgo && go test ./internal/internal_integration/ -ginkgo.focus "RunSpecGroup" -ginkgo.v` runs the fork's group tests (`ordered_group_test.go`). Drop the focus to run the upstream ordered tests too.
+- Node bodies are written as `rt.T("name")`, which records the name when the node runs. The tests then assert the sequence with `HaveTracked(...)`. For example `HaveTracked("BA", "A", "B", "AA")` means `BeforeAll`, `It` A, `It` B, `AfterAll`.
+- Change `RunSpecGroup` to `RunSpec` for one member, or pass a subset of members, and see how the tracked sequence changes.
+- `internal/internal_integration/ordered_test.go` contains the upstream cases for failures, `ContinueOnFailure`, `FlakeAttempts` and `OncePerOrdered`. They are the reference for what "correct" means.
+
+---
+
+## Next steps (after v1)
+
+In order. Each step can ship on its own.
+
+1. **Group retries.**
+   - Collapse failed members back to their group unit.
+   - Retry the unit only if `strategy.ShouldContinue` is true for **every** failed blocking member. With the "once" strategy, that means all of them are on the allowlist.
+   - Rerun via `Retry()`, which must then deep-copy `members`.
+   - Record attempts only for the members that failed originally, so `DecideOutcome` stays per test.
+2. **OTE `run-suite` grouping**, for extension binaries that run their own suites.
+   - Partition specs by `OrderedGroup.ID` into units. A unit counts as one against `--max-concurrency`.
+   - Add a `RunGroupParallel` hook. `extensiontests` cannot import `pkg/ginkgo`, so spawning goes through a hook, backed by a multi-name `SpawnProcessToRunTests` in `parallel.go`.
+   - Merge the members' `BeforeSpawn` env and timeouts.
+   - Export the isolation, resource-pool and timeout merging as helpers, and switch origin's `collapseOrderedGroups` to them, so the merge logic exists once.
+3. **Group all `Ordered` containers.**
+   - Add an OTE option such as `ext.GroupAllOrderedContainers()` to `BuildExtensionTestSpecsFromOpenShiftGinkgoSuite`. With it, OTE sets `OrderedGroup` for every spec where `OrderedContainer()` is ok, not only `OptedIn`. No fork change is needed.
+   - First check the ~20 files that use `g.Ordered` today, for tests that rely on per-It `BeforeAll`, `[Serial]`/`[Early]`/`[Late]` on single `It`s, or per-It timeouts.
+   - Enable the option **per binary**, starting with origin. `k8s-tests-ext` runs vendored upstream e2e tests that use `Ordered` and should only flip after its own review.
+4. **Deprecate `g.OrderedGroup`.**
+   - Change it to `// Deprecated: use Ordered.` with `var OrderedGroup = []any{Ordered}`. Existing code keeps compiling, and staticcheck (SA1019) points users at `g.Ordered`.
+   - Nesting it then becomes legal, because Ginkgo allows nested `Ordered`. That is a relaxation, so it is compatible.
+   - Drop the placement check in the OTE adapter, and remove the decorator once no binary uses it.
+
+The `orderedGroup` field in `list` output keeps its name and meaning through all of these steps.
+
+---
+
+## Changes needed on the current branches
+
+The existing branches implement an earlier draft. To match this design:
+
+- **Fork:**
+  - Replace `orderedGroupType`, `MarkedOrderedGroup`, the `NewNode` case, the `PushNode` check and `InvalidOrderedGroupDecoration` with the decorator slice in `decorator_dsl_patch.go`.
+  - Rename `OrderedGroup()` to `OrderedContainer()`, return info for all Ordered containers, and add `OptedIn`.
+- **OTE:**
+  - Remove `partitionIntoUnits`, `syntheticGroupSpec`, `runBeforeSpawnForGroup`, `RunGroupParallel`, `SpawnProcessToRunTests`, `newTestResultsFromOutput`, the `runChildProcess` refactor and the "no group-aware runner" fallback. Keep them on a branch for next step 2.
+  - Add the single-group branch in `Run`, the placement check, `FormatUint` for the ID, report matching by location, and the `name → spec` map in `RunGroup`.
+  - Fix the stale "code location" comment on `OrderedGroup.ID`.
+- **origin:**
+  - Merge `RunOrderedGroupInNewProcess` into `RunTestInNewProcess`, and `runOneOrderedGroup` into `RunOneTest`, using `units()`.
+  - Add the up-front "started" line for groups, and the conflicting-tag and partial-group warnings.
+  - Drop the `members` copy from `Retry()` until group retries land.
