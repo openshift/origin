@@ -477,4 +477,5 @@ replace (
 	k8s.io/sample-controller => github.com/openshift/kubernetes/staging/src/k8s.io/sample-controller v0.0.0-20261110222357-90b87c7dec80
 )
 
-replace github.com/openshift-eng/openshift-tests-extension => github.com/tchap/openshift-tests-extension v0.0.0-20261130123738-7bc1036590e7
+// branch: ordered-group-support
+replace github.com/openshift-eng/openshift-tests-extension => github.com/tchap/openshift-tests-extension v0.0.0-20261130144125-6b93f3ffee4c

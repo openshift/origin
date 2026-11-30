@@ -62,7 +62,11 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 
 	// Runs a set of specs of one ordered group in a single Ginkgo run, so BeforeAll/AfterAll run once and
 	// specs after a failure are skipped.
-	runGroup := func(groupSpecs []types.TestSpec) []*ext.ExtensionTestResult {
+	runGroup := func(members []groupMember) []*ext.ExtensionTestResult {
+		groupSpecs := make([]types.TestSpec, 0, len(members))
+		for _, m := range members {
+			groupSpecs = append(groupSpecs, m.spec)
+		}
 		enforceSerialExecutionForGinkgo.Lock()
 		defer enforceSerialExecutionForGinkgo.Unlock()
 
@@ -73,10 +77,10 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 
 		reports := ginkgo.GetSuite().GetReport().SpecReports
 		var results []*ext.ExtensionTestResult
-		for _, groupSpec := range groupSpecs {
+		for _, m := range members {
 			var matching types.SpecReports
 			for _, report := range reports {
-				if report.FullText() == groupSpec.Text() {
+				if report.FullText() == m.spec.Text() {
 					matching = append(matching, report)
 				}
 			}
@@ -84,7 +88,8 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 				continue // reported as missing by the caller
 			}
 			report := findSpecReport(matching)
-			result := &ext.ExtensionTestResult{Name: groupSpec.Text()}
+			// Callers may have renamed the spec since it was built, so report under its current name.
+			result := &ext.ExtensionTestResult{Name: m.test.Name}
 			specReportToResult(result, report)
 			if !report.StartTime.IsZero() {
 				result.StartTime = dbtime.Ptr(report.StartTime.UTC())
@@ -96,7 +101,7 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 		}
 		return results
 	}
-	groupSpecsByName := map[string]types.TestSpec{}
+	var groupMembers []groupMember
 
 	ginkgo.GetSuite().WalkTests(func(name string, spec types.TestSpec) {
 		var codeLocations []string
@@ -131,15 +136,19 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 		testCase.RunParallel = runParallelWithSpecEnv(testCase, name)
 		if group, ok := spec.OrderedGroup(); ok {
 			testCase.OrderedGroup = &ext.OrderedGroup{ID: group.ID, Name: group.Text}
-			groupSpecsByName[spec.Text()] = spec
+			groupMembers = append(groupMembers, groupMember{test: testCase, spec: spec})
 			testCase.RunGroup = func(ctx context.Context, names []string) []*ext.ExtensionTestResult {
-				groupSpecs := make([]types.TestSpec, 0, len(names))
+				// Match on the current name: it may differ from the Ginkgo text if the spec was renamed.
+				members := make([]groupMember, 0, len(names))
 				for _, n := range names {
-					if gs, ok := groupSpecsByName[n]; ok {
-						groupSpecs = append(groupSpecs, gs)
+					for _, m := range groupMembers {
+						if m.test.Name == n {
+							members = append(members, m)
+							break
+						}
 					}
 				}
-				return runGroup(groupSpecs)
+				return runGroup(members)
 			}
 			testCase.RunGroupParallel = func(ctx context.Context, names []string, env map[string]string, timeout time.Duration) []*ext.ExtensionTestResult {
 				return SpawnProcessToRunTests(ctx, names, timeout, env)
@@ -162,6 +171,12 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 	}
 
 	return specs, nil
+}
+
+// groupMember pairs an extension spec with the Ginkgo spec it runs.
+type groupMember struct {
+	test *ext.ExtensionTestSpec
+	spec types.TestSpec
 }
 
 // specReportToResult fills result from a Ginkgo spec report.
