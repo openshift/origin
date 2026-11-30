@@ -18,8 +18,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
-	appsclientv1 "k8s.io/client-go/kubernetes/typed/apps/v1"
-	coreclientv1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
 
 	operatorv1 "github.com/openshift/api/operator/v1"
@@ -31,7 +29,11 @@ import (
 	operator "github.com/openshift/origin/test/extended/util/operator"
 )
 
-var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authentication\"][OCPFeatureGate:AuthenticationComponentProxy][Serial]", func() {
+// OrderedGroup runs all specs in one process, so the authentication proxy and Keycloak are deployed
+// once for the whole group instead of once per spec. Everything the specs change on the cluster
+// (authentication/cluster, oauth/cluster, users) is still restored after each spec.
+// ContinueOnFailure keeps a failing spec from hiding the results of the remaining ones.
+var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authentication\"][OCPFeatureGate:AuthenticationComponentProxy][Serial]", g.OrderedGroup, g.ContinueOnFailure, func() {
 	oc := exutil.NewCLIWithoutNamespace("component-proxy")
 
 	var (
@@ -39,18 +41,54 @@ var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authen
 		authProxyComponent     authproxy.AuthenticationProxyComponent
 		kcSetup                *keycloakProxySetup
 		oauthServerProxyConfig authproxy.ProxyConfig
-		cleanups               []removalFunc
 
-		appsV1 appsclientv1.AppsV1Interface
-		coreV1 coreclientv1.CoreV1Interface
+		// groupCleanups remove what BeforeAll deployed, cleanups what a single spec created.
+		groupCleanups []removalFunc
+		cleanups      []removalFunc
 	)
+
+	g.BeforeAll(func() {
+		groupCtx := context.Background()
+		appsV1 := oc.AdminKubeClient().AppsV1()
+		coreV1 := oc.AdminKubeClient().CoreV1()
+
+		g.By("Getting the actual oauth-server proxy configuration")
+		var err error
+		oauthServerProxyConfig, err = authproxy.DeploymentProxyConfig(groupCtx,
+			"openshift-authentication", "oauth-openshift", "oauth-openshift",
+			v1.ConfigMapKeySelector{
+				LocalObjectReference: v1.LocalObjectReference{Name: componentProxyCAConfigMapName},
+				Key:                  "ca-bundle.crt",
+			}, appsV1, coreV1)
+		o.Expect(err).NotTo(o.HaveOccurred(), "failed to capture the OAuth server proxy configuration")
+
+		g.By("Deploying authentication forward proxy")
+		authProxyComponent, err = authproxy.DeployAuthProxyComponent(groupCtx, oc)
+		groupCleanups = append(groupCleanups, func(ctx context.Context) error {
+			return authProxyComponent.Delete(ctx, 5*time.Minute)
+		})
+		o.Expect(err).NotTo(o.HaveOccurred())
+
+		g.By("Deploying Keycloak (without registering IdP yet)")
+		var kcCleanups []removalFunc
+		kcSetup, kcCleanups, err = deployKeycloakForProxy(groupCtx, oc)
+		groupCleanups = append(groupCleanups, kcCleanups...)
+		o.Expect(err).NotTo(o.HaveOccurred())
+
+		g.GinkgoWriter.Printf("Authentication Components Proxy: %q\n", authProxyComponent)
+		g.GinkgoWriter.Printf("Keycloak issuer URL: %q\n", kcSetup.issuerURL)
+		g.GinkgoWriter.Printf("Keycloak namespace: %q\n", kcSetup.namespace)
+	})
+
+	g.AfterAll(func() {
+		groupCtx := context.Background()
+		cleanupErr := removeResources(groupCtx, groupCleanups...)
+		o.Expect(cleanupErr).NotTo(o.HaveOccurred())
+	})
 
 	g.BeforeEach(func() {
 		ctx = context.Background()
 		cleanups = nil
-
-		appsV1 = oc.AdminKubeClient().AppsV1()
-		coreV1 = oc.AdminKubeClient().CoreV1()
 
 		g.By("Saving auth state for restore after test")
 		originalProxy, authRestore, err := saveAndRestoreAuthState(ctx, oc)
@@ -62,28 +100,6 @@ var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authen
 			g.Fail("authentication/cluster spec.proxy is already set, so an earlier test did not restore it")
 		}
 
-		g.By("Getting the actual oauth-server proxy configuration")
-		oauthServerProxyConfig, err = authproxy.DeploymentProxyConfig(ctx,
-			"openshift-authentication", "oauth-openshift", "oauth-openshift",
-			v1.ConfigMapKeySelector{
-				LocalObjectReference: v1.LocalObjectReference{Name: componentProxyCAConfigMapName},
-				Key:                  "ca-bundle.crt",
-			}, appsV1, coreV1)
-		o.Expect(err).NotTo(o.HaveOccurred(), "failed to capture the OAuth server proxy configuration")
-
-		g.By("Deploying authentication forward proxy")
-		authProxyComponent, err = authproxy.DeployAuthProxyComponent(ctx, oc)
-		cleanups = append(cleanups, func(ctx context.Context) error {
-			return authProxyComponent.Delete(ctx, 5*time.Minute)
-		})
-		o.Expect(err).NotTo(o.HaveOccurred())
-
-		g.By("Deploying Keycloak (without registering IdP yet)")
-		var kcCleanups []removalFunc
-		kcSetup, kcCleanups, err = deployKeycloakForProxy(ctx, oc)
-		cleanups = append(cleanups, kcCleanups...)
-		o.Expect(err).NotTo(o.HaveOccurred())
-
 		g.By("Waiting for operators to be stable before test")
 		err = operator.WaitForOperatorsToSettle(ctx, oc.AdminConfigClient(), 10)
 		o.Expect(err).NotTo(o.HaveOccurred())
@@ -91,10 +107,6 @@ var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authen
 		g.By("Waiting for OAuth server deployment to be stable before test")
 		err = verifyOAuthServerDeploymentProxyConfig(ctx, oc, oauthServerProxyConfig)
 		o.Expect(err).NotTo(o.HaveOccurred())
-
-		g.GinkgoWriter.Printf("Authentication Components Proxy: %q\n", authProxyComponent)
-		g.GinkgoWriter.Printf("Keycloak issuer URL: %q\n", kcSetup.issuerURL)
-		g.GinkgoWriter.Printf("Keycloak namespace: %q\n", kcSetup.namespace)
 	})
 
 	g.AfterEach(func() {
