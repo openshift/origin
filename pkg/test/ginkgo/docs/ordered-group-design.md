@@ -1,4 +1,4 @@
-# Make `g.OrderedGroup` containers run as one unit in openshift-tests
+# Make `g.OrderedGroup()` containers run as one unit in openshift-tests
 
 ## Context
 
@@ -14,11 +14,11 @@
 - run in one process;
 - run in definition order, inside a single Ginkgo group, so `BeforeAll`/`AfterAll` run once.
 
-**v1 goal:** get there with the smallest change that lets origin's own tests run this way on CI. Tests opt in with a new decorator, `g.OrderedGroup`, which implies `Ordered`. Containers that use plain `g.Ordered` keep exactly today's behaviour. Once opt-in has proven itself, the grouping is extended to all `Ordered` containers and the decorator is deprecated (see "Next steps").
+**v1 goal:** get there with the smallest change that lets origin's own tests run this way on CI. Tests opt in with a new decorator, `g.OrderedGroup()`, which implies `Ordered`. Containers that use plain `g.Ordered` keep exactly today's behaviour. Once opt-in has proven itself, the grouping is extended to all `Ordered` containers and the decorator is deprecated (see "Next steps").
 
 Example:
 ```go
-var _ = g.Describe("[sig-auth][Serial] OIDC", g.OrderedGroup, func() {
+var _ = g.Describe("[sig-auth][Serial] OIDC", g.OrderedGroup(), func() {
     g.BeforeAll(func() { /* runs once */ })
     g.It("step 1", ...)
     g.It("step 2", ...)   // sees step 1's state
@@ -42,7 +42,7 @@ Everything you write in a test file becomes a **node** (`internal/node.go`, `typ
 
 The nodes form a **tree** (`internal/tree.go`, `TreeNode`): a container's children are the nodes created while its body ran.
 
-**Decorators** are extra arguments to a node, such as `Ordered`, `Serial`, `Label("x")`, `FlakeAttempts(2)`. `NewNode` (`internal/node.go`) reads them into fields on the node (`MarkedOrdered`, `MarkedSerial`, `Labels`, ...). Before that it calls `UnrollInterfaceSlice`, which flattens any `[]any` argument into separate decorators. That is what makes `var OrderedGroup = []any{Ordered, Label("OrderedGroup")}` behave exactly like writing `Ordered, Label("OrderedGroup")` by hand.
+**Decorators** are extra arguments to a node, such as `Ordered`, `Serial`, `Label("x")`, `FlakeAttempts(2)`. `NewNode` (`internal/node.go`) reads them into fields on the node (`MarkedOrdered`, `MarkedSerial`, `Labels`, ...). Before that it calls `UnrollInterfaceSlice`, which flattens any `[]any` argument into separate decorators. That is what makes `g.OrderedGroup()`, which returns `[]any{Ordered, Label("OrderedGroup")}`, behave exactly like writing `Ordered, Label("OrderedGroup")` by hand.
 - Check: `UnrollInterfaceSlice` in `internal/node.go`, and the "markFlaky := []any{...}" example in `docs/index.md`.
 - Note: `Labels` is a slice type too, but `UnrollInterfaceSlice` special-cases it so a `Label(...)` inside the slice stays one decorator.
 
@@ -143,7 +143,7 @@ openshift-tests does the same thing at a coarser level: origin hands a whole gro
 The work is three PRs, merged in order: Ginkgo fork, then OTE, then origin. A fourth PR converts pilot tests.
 
 In v1:
-- `g.OrderedGroup` decorator (opt-in only).
+- `g.OrderedGroup()` decorator (opt-in only).
 - Group info in the fork and in `list` output.
 - OTE runs a whole group in-process when `run-test` is given exactly the members of one group.
 - origin schedules, shards and runs each group as one unit and reports per-test results.
@@ -161,7 +161,7 @@ All changes go into patch files. `node.go`, `suite.go` and `errors.go` are not t
 
 **The decorator** (`decorator_dsl_patch.go`, new)
 
-Ginkgo already accepts a slice of decorators and flattens it (`UnrollInterfaceSlice` in `internal/node.go`; documented in `docs/index.md`, "markFlaky := []any{Label("flaky"), FlakeAttempts(3)}"). So the decorator is a decorator slice:
+Ginkgo already accepts a slice of decorators and flattens it (`UnrollInterfaceSlice` in `internal/node.go`; documented in `docs/index.md`, "markFlaky := []any{Label("flaky"), FlakeAttempts(3)}"). So the decorator is a function that returns a decorator slice:
 
 ```go
 // OrderedGroupLabel marks the outermost Ordered container of a group.
@@ -169,9 +169,15 @@ const OrderedGroupLabel = "OrderedGroup"
 
 // OrderedGroup marks an Ordered container whose specs openshift-tests runs as one unit:
 // in one process, in definition order, sharing BeforeAll/AfterAll.
-// It must decorate the outermost Ordered container.
-var OrderedGroup = []any{Ordered, Label(OrderedGroupLabel)}
+// It must decorate the outermost Ordered container. Note the call: g.OrderedGroup(), not g.OrderedGroup.
+func OrderedGroup() []any { return []any{Ordered, Label(OrderedGroupLabel)} }
 ```
+
+Why a function and not `var OrderedGroup = []any{...}`:
+- A package-level slice variable can be changed by any package that imports Ginkgo, for example `g.OrderedGroup = nil` or `g.OrderedGroup[0] = g.Serial`. That would change every container in the binary. A function returns a new slice on each call, so nothing is shared and nothing can be changed globally.
+- It matches upstream: decorators that build a value are functions (`Label(...)`, `FlakeAttempts(n)`, `SpecTimeout(d)`). Only plain flags like `Ordered` are constants, and Go has no constant slices.
+
+Forgetting the parentheses (`g.Describe("x", g.OrderedGroup, func() {...})`) fails loudly, not silently. `NewNode` treats every function argument of a container as its body. `func() []any` returns a value, so Ginkgo reports `InvalidBodyTypeForContainer` while building the tree, and `list` fails. The message doesn't mention OrderedGroup, which is why the doc comment spells out the call.
 
 What this gives for free:
 - "Implies Ordered": the existing Ordered machinery (grouping in `OrderSpecs`, BeforeAll validation, ContinueOnFailure) works unchanged.
@@ -223,7 +229,9 @@ OTE formats the ID as a decimal string in its JSON. Node IDs start at 1, so an e
 - `GetSuite()` already exposes the suite, so no new DSL export is needed.
 
 **Unit tests**
-- `OrderedGroup` implies `Ordered` and adds the label. It is rejected on an `It`.
+- `OrderedGroup()` implies `Ordered` and adds the label. It is rejected on an `It`.
+- Each call returns a new slice: changing the result of one call does not affect the next.
+- Passing `OrderedGroup` without calling it fails tree construction with `InvalidBodyTypeForContainer`.
 - `OrderedContainer()`: returns ok/ID/Text with `OptedIn` true for `OrderedGroup` and false for plain `Ordered`. Returns false outside Ordered containers. Returns `OptedIn` false when the label is only on a nested container.
 - Two groups declared from the same helper get different IDs.
 - `RunSpecGroup` over three specs with counters in `BeforeAll`/`AfterAll` gives 1/1. A failing middle spec makes the later specs skipped.
@@ -323,7 +331,7 @@ One path for single tests and groups, using `units()`:
 
 ## 4. Pilot conversion (separate PR)
 
-Convert one small test from `g.Ordered` to `g.OrderedGroup`, for example `test/extended/node/gomaxprocs.go`, and remove its "runs once per It" workaround comment. Add an example in `test/extended/operators/example.go`.
+Convert one small test from `g.Ordered` to `g.OrderedGroup()`, for example `test/extended/node/gomaxprocs.go`, and remove its "runs once per It" workaround comment. Add an example in `test/extended/operators/example.go`.
 
 Other extension binaries see no change until they bump OTE and the fork and opt in.
 
@@ -332,7 +340,7 @@ Other extension binaries see no change until they bump OTE and the fork and opt 
 - Fork: `go test ./internal/... ./types/...`. OTE: `go test ./...`. Origin: `go test ./pkg/test/...` and `make verify`.
 - `make openshift-tests`, then:
   1. `./openshift-tests list -o jsonl | jq 'select(.orderedGroup)'` shows the pilot specs with a shared ID and the `OrderedGroup` label.
-  2. Moving `g.OrderedGroup` to a nested container makes `list` fail with the placement error.
+  2. Moving `g.OrderedGroup()` to a nested container makes `list` fail with the placement error.
   3. `./openshift-tests run-test -n "<it1>" -n "<it2>"` against a cluster: `BeforeAll` output appears once, results come back in definition order, and with a forced failure the later specs are reported as skipped.
   4. `./openshift-tests run openshift/conformance/serial --dry-run` (or `--run '<regex>'`) lists the members individually. A real run shows one `run-test` child with all member names, and individual JUnit entries per `It`.
 - CI: a pull request job in origin that includes the pilot test shows the members as individual JUnit entries, with one `BeforeAll` in the output.
@@ -415,8 +423,9 @@ In order. Each step can ship on its own.
    - Add an OTE option such as `ext.GroupAllOrderedContainers()` to `BuildExtensionTestSpecsFromOpenShiftGinkgoSuite`. With it, OTE sets `OrderedGroup` for every spec where `OrderedContainer()` is ok, not only `OptedIn`. No fork change is needed.
    - First check the ~20 files that use `g.Ordered` today, for tests that rely on per-It `BeforeAll`, `[Serial]`/`[Early]`/`[Late]` on single `It`s, or per-It timeouts.
    - Enable the option **per binary**, starting with origin. `k8s-tests-ext` runs vendored upstream e2e tests that use `Ordered` and should only flip after its own review.
-4. **Deprecate `g.OrderedGroup`.**
-   - Change it to `// Deprecated: use Ordered.` with `var OrderedGroup = []any{Ordered}`. Existing code keeps compiling, and staticcheck (SA1019) points users at `g.Ordered`.
+4. **Deprecate `g.OrderedGroup()`.**
+   - Change it to `// Deprecated: use Ordered.` with `func OrderedGroup() []any { return []any{Ordered} }`. Existing code keeps compiling, and staticcheck (SA1019) flags every call.
+   - Migrating is a search and replace: `g.OrderedGroup()` becomes `g.Ordered`.
    - Nesting it then becomes legal, because Ginkgo allows nested `Ordered`. That is a relaxation, so it is compatible.
    - Drop the placement check in the OTE adapter, and remove the decorator once no binary uses it.
 
@@ -429,8 +438,8 @@ The `orderedGroup` field in `list` output keeps its name and meaning through all
 The existing branches implement an earlier draft. To match this design:
 
 - **Fork:**
-  - Replace `orderedGroupType`, `MarkedOrderedGroup`, the `NewNode` case, the `PushNode` check and `InvalidOrderedGroupDecoration` with the decorator slice in `decorator_dsl_patch.go`.
-  - Rename `OrderedGroup()` to `OrderedContainer()`, return info for all Ordered containers, and add `OptedIn`.
+  - Replace `orderedGroupType`, `MarkedOrderedGroup`, the `NewNode` case, the `PushNode` check and `InvalidOrderedGroupDecoration` with the `OrderedGroup()` function in `decorator_dsl_patch.go`.
+  - Rename `TestSpec.OrderedGroup()` to `TestSpec.OrderedContainer()`, return info for all Ordered containers, and add `OptedIn`.
 - **OTE:**
   - Remove `partitionIntoUnits`, `syntheticGroupSpec`, `runBeforeSpawnForGroup`, `RunGroupParallel`, `SpawnProcessToRunTests`, `newTestResultsFromOutput`, the `runChildProcess` refactor and the "no group-aware runner" fallback. Keep them on a branch for next step 2.
   - Add the single-group branch in `Run`, the placement check, `FormatUint` for the ID, report matching by location, and the `name → spec` map in `RunGroup`.
