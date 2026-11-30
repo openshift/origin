@@ -78,16 +78,11 @@ type ExtensionTestSpec struct {
 	// a single process in definition order, and share BeforeAll/AfterAll state.
 	OrderedGroup *OrderedGroup `json:"orderedGroup,omitempty"`
 
-	// RunGroup invokes all the named specs of one ordered group in-process, in a single run, so that state
+	// RunGroup invokes the named specs of one ordered group in-process, in a single run, so that state
 	// shared by the group (e.g. BeforeAll) is set up once. It must not call back into `ote-binary run-test`.
-	// It returns one result per name that produced one.
+	// It returns one result per name that produced one. It is used when the whole invocation (e.g.
+	// `run-test -n a -n b`) consists of members of the same group.
 	RunGroup func(ctx context.Context, names []string) []*ExtensionTestResult `json:"-"`
-
-	// RunGroupParallel runs the named specs of one ordered group together in a single child process,
-	// usually by exec-ing `ote-binary run-test` with several names. Like RunParallel, custom implementations
-	// must set SpawnedChildEnv to "1" in the child's environment. env and timeout are the merged values
-	// of the group's members after BeforeSpawn hooks ran.
-	RunGroupParallel func(ctx context.Context, names []string, env map[string]string, timeout time.Duration) []*ExtensionTestResult `json:"-"`
 
 	// Timeout is the maximum duration for this test. If set, it overrides the default 90-minute
 	// timeout used by SpawnProcessToRunTest. This is typically populated from Suite.TestTimeout.
@@ -108,7 +103,8 @@ type ExtensionTestSpec struct {
 
 // OrderedGroup identifies the ordered container a spec belongs to.
 type OrderedGroup struct {
-	// ID uniquely identifies the group within an extension binary (the container's code location).
+	// ID identifies the group. It is opaque and only unique within one listing of one binary: never
+	// persist it or compare it across processes, binaries or builds.
 	ID string `json:"id"`
 	// Name is the full text of the group's container.
 	Name string `json:"name"`

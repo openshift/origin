@@ -2,8 +2,11 @@ package ginkgo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -60,13 +63,15 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 		return nil, fmt.Errorf("couldn't get current working directory: %w", err)
 	}
 
-	// Runs a set of specs of one ordered group in a single Ginkgo run, so BeforeAll/AfterAll run once and
-	// specs after a failure are skipped.
+	// runGroup runs the given members of one ordered group in a single Ginkgo run, so BeforeAll/AfterAll
+	// run once and specs after a failure are skipped. Members that got no report are left out of the
+	// result, and are failed by the caller.
 	runGroup := func(members []groupMember) []*ext.ExtensionTestResult {
 		groupSpecs := make([]types.TestSpec, 0, len(members))
 		for _, m := range members {
 			groupSpecs = append(groupSpecs, m.spec)
 		}
+
 		enforceSerialExecutionForGinkgo.Lock()
 		defer enforceSerialExecutionForGinkgo.Unlock()
 
@@ -76,18 +81,24 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 			*reporterConfig)
 
 		reports := ginkgo.GetSuite().GetReport().SpecReports
+		used := make([]bool, len(reports))
 		var results []*ext.ExtensionTestResult
 		for _, m := range members {
-			var matching types.SpecReports
-			for _, report := range reports {
-				if report.FullText() == m.spec.Text() {
-					matching = append(matching, report)
+			// Match on the leaf location and the full text: text alone is ambiguous for members with the same
+			// text, e.g. table entries. Each report is used once.
+			idx := -1
+			for i, report := range reports {
+				if !used[i] && report.LeafNodeLocation.String() == m.leafLocation && report.FullText() == m.spec.Text() {
+					idx = i
+					break
 				}
 			}
-			if len(matching) == 0 {
-				continue // reported as missing by the caller
+			if idx < 0 {
+				continue
 			}
-			report := findSpecReport(matching)
+			used[idx] = true
+			report := reports[idx]
+
 			// Callers may have renamed the spec since it was built, so report under its current name.
 			result := &ext.ExtensionTestResult{Name: m.test.Name}
 			specReportToResult(result, report)
@@ -102,6 +113,7 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 		return results
 	}
 	var groupMembers []groupMember
+	var walkErrs []error
 
 	ginkgo.GetSuite().WalkTests(func(name string, spec types.TestSpec) {
 		var codeLocations []string
@@ -134,28 +146,34 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 			},
 		}
 		testCase.RunParallel = runParallelWithSpecEnv(testCase, name)
-		if group, ok := spec.OrderedGroup(); ok {
-			testCase.OrderedGroup = &ext.OrderedGroup{ID: group.ID, Name: group.Text}
-			groupMembers = append(groupMembers, groupMember{test: testCase, spec: spec})
+		if err := validateOrderedGroupPlacement(spec); err != nil {
+			walkErrs = append(walkErrs, err)
+		}
+		if container, ok := spec.OrderedContainer(); ok && container.OptedIn {
+			testCase.OrderedGroup = &ext.OrderedGroup{ID: strconv.FormatUint(uint64(container.ID), 10), Name: container.Text}
+			locations := spec.CodeLocations()
+			groupMembers = append(groupMembers, groupMember{test: testCase, spec: spec, leafLocation: locations[len(locations)-1].String()})
 			testCase.RunGroup = func(ctx context.Context, names []string) []*ext.ExtensionTestResult {
-				// Match on the current name: it may differ from the Ginkgo text if the spec was renamed.
+				// Resolve names now: they may have been changed after listing.
+				byName := make(map[string]groupMember, len(groupMembers))
+				for _, m := range groupMembers {
+					byName[m.test.Name] = m
+				}
 				members := make([]groupMember, 0, len(names))
 				for _, n := range names {
-					for _, m := range groupMembers {
-						if m.test.Name == n {
-							members = append(members, m)
-							break
-						}
+					if m, ok := byName[n]; ok {
+						members = append(members, m)
 					}
 				}
 				return runGroup(members)
 			}
-			testCase.RunGroupParallel = func(ctx context.Context, names []string, env map[string]string, timeout time.Duration) []*ext.ExtensionTestResult {
-				return SpawnProcessToRunTests(ctx, names, timeout, env)
-			}
 		}
 		specs = append(specs, testCase)
 	})
+
+	if err := errors.Join(walkErrs...); err != nil {
+		return nil, err
+	}
 
 	// Default select function is to exclude vendored specs.  When relying on Kubernetes test framework for its helpers,
 	// it also unfortunately ends up importing *all* Gingko specs.  This is unsafe: it would potentially override the
@@ -173,10 +191,24 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 	return specs, nil
 }
 
+// validateOrderedGroupPlacement fails when the spec carries the OrderedGroup label but its outermost Ordered
+// container is not the one decorated with it. The label is inherited by nested specs, so this means it sits on a
+// nested Ordered container or on a node that is not Ordered; either way it would silently not group.
+func validateOrderedGroupPlacement(spec types.TestSpec) error {
+	if container, ok := spec.OrderedContainer(); ok && container.OptedIn {
+		return nil
+	}
+	if slices.Contains(spec.Labels(), ginkgo.OrderedGroupLabel) {
+		return fmt.Errorf("%q: g.OrderedGroup() must decorate the outermost Ordered container", spec.Text())
+	}
+	return nil
+}
+
 // groupMember pairs an extension spec with the Ginkgo spec it runs.
 type groupMember struct {
-	test *ext.ExtensionTestSpec
-	spec types.TestSpec
+	test         *ext.ExtensionTestSpec
+	spec         types.TestSpec
+	leafLocation string // code location of the It, used to match the spec report
 }
 
 // specReportToResult fills result from a Ginkgo spec report.

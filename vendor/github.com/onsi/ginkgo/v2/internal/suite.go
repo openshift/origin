@@ -184,13 +184,6 @@ func (suite *Suite) PushNode(node Node) error {
 		}
 	}
 
-	if node.MarkedOrderedGroup {
-		firstOrderedNode := suite.tree.AncestorNodeChain().FirstNodeMarkedOrdered()
-		if !firstOrderedNode.IsZero() {
-			return types.GinkgoErrors.InvalidOrderedGroupDecoration(node.CodeLocation)
-		}
-	}
-
 	if node.MarkedContinueOnFailure {
 		firstOrderedNode := suite.tree.AncestorNodeChain().FirstNodeMarkedOrdered()
 		if !firstOrderedNode.IsZero() {

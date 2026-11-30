@@ -34,66 +34,6 @@ func SpawnProcessToRunTest(ctx context.Context, testName string, timeout time.Du
 }
 
 func spawnProcess(ctx context.Context, testName string, timeout time.Duration, env map[string]string) *extensiontests.ExtensionTestResult {
-	child := runChildProcess(ctx, []string{testName}, timeout, env)
-	if child.failed() {
-		return newTestResult(testName, extensiontests.ResultFailed, child.start, child.end, child.stdout, child.stderr)
-	}
-
-	subcommandResult, parseErr := newTestResultFromOutput(child.stdout)
-	if parseErr == nil {
-		// even if we have a cmdErr, if we were able to parse the result, trust the output.
-		return handleSubprocessResult(subcommandResult, testName, child.start, child.end, child.stdout, child.stderr)
-	}
-
-	fmt.Fprintf(child.stderr, "Command Error: %v\n", child.cmdErr)
-	fmt.Fprintf(child.stderr, "Deserialization Error: %v\n", parseErr)
-	return newTestResult(testName, extensiontests.ResultFailed, child.start, child.end, child.stdout, child.stderr)
-}
-
-// SpawnProcessToRunTests runs several tests together in ONE child process (`run-test` with several
-// names) and returns the results it reported. It is used for ordered groups, whose members must share a
-// process. If the child cannot be started, or its output cannot be parsed, every name gets a failed
-// result. Names the child did not report on are absent from the returned slice.
-func SpawnProcessToRunTests(ctx context.Context, testNames []string, timeout time.Duration, env map[string]string) []*extensiontests.ExtensionTestResult {
-	child := runChildProcess(ctx, testNames, timeout, env)
-	failAll := func() []*extensiontests.ExtensionTestResult {
-		results := make([]*extensiontests.ExtensionTestResult, 0, len(testNames))
-		for _, name := range testNames {
-			results = append(results, newTestResult(name, extensiontests.ResultFailed, child.start, child.end, child.stdout, child.stderr))
-		}
-		return results
-	}
-	if child.failed() {
-		return failAll()
-	}
-
-	parsed, parseErr := newTestResultsFromOutput(child.stdout)
-	if parseErr != nil {
-		fmt.Fprintf(child.stderr, "Command Error: %v\n", child.cmdErr)
-		fmt.Fprintf(child.stderr, "Deserialization Error: %v\n", parseErr)
-		return failAll()
-	}
-
-	results := make([]*extensiontests.ExtensionTestResult, 0, len(parsed))
-	for _, res := range parsed {
-		results = append(results, handleSubprocessResult(res, res.Name, child.start, child.end, child.stdout, child.stderr))
-	}
-	return results
-}
-
-// childProcess is the outcome of running `run-test` in a child process.
-type childProcess struct {
-	stdout, stderr *bytes.Buffer
-	start, end     time.Time
-	cmdErr         error
-	setupErr       bool // the child never ran; details are in stderr
-}
-
-func (c *childProcess) failed() bool { return c.setupErr }
-
-// runChildProcess execs `run-test` for the given names and waits for it, interrupting it once the timeout
-// (plus grace period) has passed.
-func runChildProcess(ctx context.Context, testNames []string, timeout time.Duration, env map[string]string) *childProcess {
 	parentTimeout := timeout + parentGracePeriod
 	// longerCtx is used to backstop the process, but leave termination up to us if possible to allow a double interrupt
 	longerCtx, longerCancel := context.WithTimeout(ctx, parentTimeout+15*time.Minute)
@@ -101,32 +41,24 @@ func runChildProcess(ctx context.Context, testNames []string, timeout time.Durat
 	timeoutCtx, shorterCancel := context.WithTimeout(longerCtx, parentTimeout)
 	defer shorterCancel()
 
-	child := &childProcess{stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}, start: time.Now()}
+	stdout := &bytes.Buffer{}
+	stderr := &bytes.Buffer{}
 
-	args := []string{"run-test", "--output=json", fmt.Sprintf("--timeout=%s", timeout)}
-	if len(testNames) == 1 {
-		args = append(args, testNames[0])
-	} else {
-		for _, name := range testNames {
-			args = append(args, "-n", name)
-		}
-	}
-	command := exec.CommandContext(longerCtx, os.Args[0], args...)
-	command.Stdout = child.stdout
-	command.Stderr = child.stderr
+	start := time.Now()
+	command := exec.CommandContext(longerCtx, os.Args[0], "run-test", "--output=json", fmt.Sprintf("--timeout=%s", timeout), testName)
+	command.Stdout = stdout
+	command.Stderr = stderr
 	mergedEnv, err := mergeEnv(os.Environ(), envWithSpawnedChildMarker(env))
 	if err != nil {
-		fmt.Fprintf(child.stderr, "Invalid child environment: %v\n", err)
-		child.end, child.setupErr = time.Now(), true
-		return child
+		fmt.Fprintf(stderr, "Invalid child environment: %v\n", err)
+		return newTestResult(testName, extensiontests.ResultFailed, start, time.Now(), stdout, stderr)
 	}
 	command.Env = mergedEnv
 
 	err = command.Start()
 	if err != nil {
-		fmt.Fprintf(child.stderr, "Command Start Error: %v\n", err)
-		child.end, child.setupErr = time.Now(), true
-		return child
+		fmt.Fprintf(stderr, "Command Start Error: %v\n", err)
+		return newTestResult(testName, extensiontests.ResultFailed, start, time.Now(), stdout, stderr)
 	}
 
 	go func() {
@@ -149,9 +81,18 @@ func runChildProcess(ctx context.Context, testNames []string, timeout time.Durat
 		}
 	}()
 
-	child.cmdErr = command.Wait()
-	child.end = time.Now()
-	return child
+	cmdErr := command.Wait()
+	end := time.Now()
+
+	subcommandResult, parseErr := newTestResultFromOutput(stdout)
+	if parseErr == nil {
+		// even if we have a cmdErr, if we were able to parse the result, trust the output.
+		return handleSubprocessResult(subcommandResult, testName, start, end, stdout, stderr)
+	}
+
+	fmt.Fprintf(stderr, "Command Error: %v\n", cmdErr)
+	fmt.Fprintf(stderr, "Deserialization Error: %v\n", parseErr)
+	return newTestResult(testName, extensiontests.ResultFailed, start, end, stdout, stderr)
 }
 
 // handleSubprocessResult validates the result type from a parsed subprocess output.
@@ -194,29 +135,6 @@ func newTestResultFromOutput(stdout *bytes.Buffer) (*extensiontests.ExtensionTes
 	}
 
 	return ret, nil
-}
-
-// newTestResultsFromOutput parses the output of a `run-test` child that ran several tests.
-func newTestResultsFromOutput(stdout *bytes.Buffer) ([]*extensiontests.ExtensionTestResult, error) {
-	if len(stdout.Bytes()) == 0 {
-		return nil, errors.New("no output from command")
-	}
-
-	jsonData, err := extractJSON(stdout.Bytes())
-	if err != nil {
-		return nil, err
-	}
-
-	var retArray []*extensiontests.ExtensionTestResult
-	if arrayErr := json.Unmarshal(jsonData, &retArray); arrayErr == nil {
-		return retArray, nil
-	}
-
-	ret := &extensiontests.ExtensionTestResult{}
-	if singleErr := json.Unmarshal(jsonData, ret); singleErr != nil {
-		return nil, singleErr
-	}
-	return []*extensiontests.ExtensionTestResult{ret}, nil
 }
 
 // extractJSON finds the first JSON object or array in output, skipping any non-JSON

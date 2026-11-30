@@ -212,22 +212,19 @@ func (specs ExtensionTestSpecs) Run(ctx context.Context, w ResultWriter, maxConc
 	// we need to run it in process.
 	runSingleSpec := len(specs) == 1
 
+	// If the invocation consists of several members of one ordered group (origin's `run-test -n a -n b`),
+	// the group runs together in this process, in a single run. Anything else goes through the scheduler.
+	runGroup := specs.sharedRunGroup()
+
 	// Create scheduler before BeforeAll hooks so validation errors don't leave
 	// setup side effects without cleanup.
-	// Specs of one ordered group are scheduled as a single unit and run together in one process.
-	units := partitionIntoUnits(specs)
-	unitBySpec := make(map[*ExtensionTestSpec]*runUnit, len(units))
-	schedulable := make([]*ExtensionTestSpec, 0, len(units))
-	for _, unit := range units {
-		unitBySpec[unit.spec] = unit
-		schedulable = append(schedulable, unit.spec)
-	}
-	// When the whole invocation is one group (e.g. a spawned `run-test -n a -n b`), it runs in-process.
-	groupInProcess := len(units) == 1 && units[0].isGroup()
-
-	scheduler, err := NewScheduler(schedulable, opts...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create scheduler: %w", err)
+	var scheduler Scheduler
+	if runGroup == nil {
+		var err error
+		scheduler, err = NewScheduler(specs, opts...)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create scheduler: %w", err)
+		}
 	}
 
 	// Execute beforeAll
@@ -237,10 +234,37 @@ func (specs ExtensionTestSpecs) Run(ctx context.Context, w ResultWriter, maxConc
 		}
 	}
 
+	resultChan := make(chan *ExtensionTestResult, len(specs))
+
+	// handleResult does the per-result bookkeeping shared by all execution paths.
+	handleResult := func(spec *ExtensionTestSpec, res *ExtensionTestResult) {
+		if res.Result == ResultFailed {
+			if res.Lifecycle.IsTerminal() {
+				terminalFailures.Add(1)
+			} else {
+				nonTerminalFailures.Add(1)
+			}
+		}
+
+		for _, afterEachTask := range spec.afterEach {
+			afterEachTask.Run(res)
+		}
+
+		// We can't assume the runner will set the name of a test; it may not know it. Even if
+		// it does, we may want to modify it (e.g. k8s-tests for annotations currently).
+		res.Name = spec.Name
+		w.Write(res)
+		resultChan <- res
+	}
+
 	// Start consumers
 	var wg sync.WaitGroup
-	resultChan := make(chan *ExtensionTestResult, len(specs))
-	for i := 0; i < maxConcurrent; i++ {
+	consumers := maxConcurrent
+	if runGroup != nil {
+		runOrderedGroup(ctx, specs, runGroup, handleResult)
+		consumers = 0 // nothing left for the scheduler
+	}
+	for i := 0; i < consumers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -253,30 +277,6 @@ func (specs ExtensionTestSpecs) Run(ctx context.Context, w ResultWriter, maxConc
 
 				func() {
 					defer scheduler.MarkTestComplete(spec)
-
-					recordResult := func(member *ExtensionTestSpec, res *ExtensionTestResult) {
-						if res.Result == ResultFailed {
-							if res.Lifecycle.IsTerminal() {
-								terminalFailures.Add(1)
-							} else {
-								nonTerminalFailures.Add(1)
-							}
-						}
-						for _, afterEachTask := range member.afterEach {
-							afterEachTask.Run(res)
-						}
-						// We can't assume the runner will set the name of a test; it may not know it. Even if
-						// it does, we may want to modify it (e.g. k8s-tests for annotations currently).
-						res.Name = member.Name
-						w.Write(res)
-						resultChan <- res
-					}
-
-					if unit := unitBySpec[spec]; unit.isGroup() {
-						// BeforeEach/AfterEach/BeforeSpawn hooks run per member inside runGroup.
-						runGroup(ctx, unit.members, groupInProcess, recordResult)
-						return
-					}
 
 					// BeforeSpawn runs only when this invocation will use RunParallel.
 					// Single-spec run-test children execute Run in-process and skip it,
@@ -302,8 +302,7 @@ func (specs ExtensionTestSpecs) Run(ctx context.Context, w ResultWriter, maxConc
 						beforeEachTask.Run(snapshot)
 					}
 
-					res := runSpec(ctx, spec, runSingleSpec)
-					recordResult(spec, res)
+					handleResult(spec, runSpec(ctx, spec, runSingleSpec))
 				}()
 			}
 		}()
@@ -662,19 +661,20 @@ func runSpec(ctx context.Context, spec *ExtensionTestSpec, runSingleSpec bool) *
 	} else {
 		res = spec.RunParallel(ctx)
 	}
+	duration := time.Since(startTime)
+	endTime := startTime.Add(duration).UTC()
 	if res == nil {
 		// this shouldn't happen
 		panic(fmt.Sprintf("test produced no result: %s", spec.Name))
 	}
-	finalizeResult(res, spec, startTime, time.Now().UTC())
+
+	finalizeResult(res, spec, startTime, endTime)
 	return res
 }
 
-// finalizeResult fills in lifecycle and timing information the runner may have left out and normalizes
-// the result type.
+// finalizeResult sets the lifecycle, fills in the timing the runner did not populate, and normalizes the
+// result type.
 func finalizeResult(res *ExtensionTestResult, spec *ExtensionTestSpec, startTime, endTime time.Time) {
-	duration := endTime.Sub(startTime)
-
 	res.Lifecycle = spec.Lifecycle
 
 	// If the runner doesn't populate this info, we should set it
@@ -685,7 +685,7 @@ func finalizeResult(res *ExtensionTestResult, spec *ExtensionTestSpec, startTime
 		res.EndTime = dbtime.Ptr(endTime)
 	}
 	if res.Duration == 0 {
-		res.Duration = duration.Milliseconds()
+		res.Duration = endTime.Sub(startTime).Milliseconds()
 	}
 
 	// Normalize unknown result types to ResultFailed so the scheduler's failure
@@ -700,5 +700,52 @@ func finalizeResult(res *ExtensionTestResult, spec *ExtensionTestSpec, startTime
 			res.Error = fmt.Sprintf("test produced unknown result type %q; normalized to failed", res.Result)
 		}
 		res.Result = ResultFailed
+	}
+}
+
+// sharedRunGroup returns the RunGroup hook to use when there is more than one spec and all of them are
+// members of the same ordered group, and nil otherwise.
+func (specs ExtensionTestSpecs) sharedRunGroup() func(ctx context.Context, names []string) []*ExtensionTestResult {
+	if len(specs) < 2 || specs[0].RunGroup == nil || specs[0].OrderedGroup == nil || specs[0].OrderedGroup.ID == "" {
+		return nil
+	}
+	for _, spec := range specs {
+		if spec.OrderedGroup == nil || spec.OrderedGroup.ID != specs[0].OrderedGroup.ID {
+			return nil
+		}
+	}
+	return specs[0].RunGroup
+}
+
+// runOrderedGroup runs the members with a single RunGroup call. BeforeEach hooks run for every member
+// first. A member without a result is reported as failed.
+func runOrderedGroup(ctx context.Context, specs ExtensionTestSpecs, runGroup func(context.Context, []string) []*ExtensionTestResult, handleResult func(*ExtensionTestSpec, *ExtensionTestResult)) {
+	for _, spec := range specs {
+		for _, beforeEachTask := range spec.beforeEach {
+			snapshot := *spec
+			snapshot.Env = maps.Clone(spec.Env)
+			beforeEachTask.Run(snapshot)
+		}
+	}
+
+	startTime := time.Now().UTC()
+	byName := map[string]*ExtensionTestResult{}
+	for _, res := range runGroup(ctx, specs.Names()) {
+		if res != nil {
+			byName[res.Name] = res
+		}
+	}
+	endTime := time.Now().UTC()
+
+	for _, spec := range specs {
+		res, ok := byName[spec.Name]
+		if !ok {
+			res = &ExtensionTestResult{
+				Result: ResultFailed,
+				Error:  fmt.Sprintf("ordered group %q produced no result for test %q", spec.OrderedGroup.Name, spec.Name),
+			}
+		}
+		finalizeResult(res, spec, startTime, endTime)
+		handleResult(spec, res)
 	}
 }

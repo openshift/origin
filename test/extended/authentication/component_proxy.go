@@ -33,7 +33,7 @@ import (
 // once for the whole group instead of once per spec. Everything the specs change on the cluster
 // (authentication/cluster, oauth/cluster, users) is still restored after each spec.
 // ContinueOnFailure keeps a failing spec from hiding the results of the remaining ones.
-var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authentication\"][OCPFeatureGate:AuthenticationComponentProxy][Serial]", g.OrderedGroup, g.ContinueOnFailure, func() {
+var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authentication\"][OCPFeatureGate:AuthenticationComponentProxy][Serial]", g.OrderedGroup(), g.ContinueOnFailure, func() {
 	oc := exutil.NewCLIWithoutNamespace("component-proxy")
 
 	var (

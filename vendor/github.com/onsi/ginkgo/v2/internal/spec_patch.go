@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2/types"
@@ -23,10 +24,10 @@ func (s Spec) Labels() []string {
 	return labels
 }
 
-func (s Spec) OrderedGroup() (types.OrderedGroupInfo, bool) {
+func (s Spec) OrderedContainer() (types.OrderedContainerInfo, bool) {
 	idx := s.Nodes.IndexOfFirstNodeMarkedOrdered()
-	if idx < 0 || !s.Nodes[idx].MarkedOrderedGroup {
-		return types.OrderedGroupInfo{}, false
+	if idx < 0 {
+		return types.OrderedContainerInfo{}, false
 	}
 	var texts []string
 	for _, n := range s.Nodes[:idx+1] {
@@ -34,8 +35,12 @@ func (s Spec) OrderedGroup() (types.OrderedGroupInfo, bool) {
 			texts = append(texts, n.Text)
 		}
 	}
-	return types.OrderedGroupInfo{
-		ID:   s.Nodes[idx].CodeLocation.String(),
-		Text: strings.Join(texts, " "),
+	return types.OrderedContainerInfo{
+		ID:      s.Nodes[idx].ID,
+		Text:    strings.Join(texts, " "),
+		OptedIn: slices.Contains(s.Nodes[idx].Labels, orderedGroupLabel),
 	}, true
 }
+
+// orderedGroupLabel must match ginkgo.OrderedGroupLabel (the root package imports internal, so it can't be shared).
+const orderedGroupLabel = "OrderedGroup"
