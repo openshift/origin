@@ -27,6 +27,105 @@ var _ = g.Describe("[sig-auth][Serial] OIDC", g.OrderedGroup(), func() {
 
 ---
 
+## The three repositories and how they fit together
+
+Three repositories are involved. Changes have to be merged in dependency order: fork, then OTE, then origin.
+
+| Repository | What it is | What it hosts |
+|---|---|---|
+| `onsi/ginkgo` (upstream) → `openshift/onsi-ginkgo` (fork) | The Ginkgo test framework. The fork has a branch per Ginkgo release (for example `v2.32.0-openshift-5.1`) that carries OpenShift patches on top of upstream. | The DSL (`Describe`, `It`, `Ordered`, ...), tree building, ordering and execution. The fork adds an API for running individual specs instead of the whole suite: `Suite.WalkTests`, `RunSpec`, `GetReport`, `ClearBeforeAndAfterSuiteNodes`, the `TestSpec` interface. Patches live in `*_patch.go` files so rebasing onto upstream stays cheap. |
+| `openshift-eng/openshift-tests-extension` (OTE) | A library for building **extension binaries**: test binaries that a component ships in its payload image, and that origin can list and run. | The JSON contract (`list -o jsonl`, `run-test -o jsonl`, `info`). The CLI commands that implement it (`pkg/cmd`: `list`, `run-test`, `run-suite`, `info`, `images`). The test model (`pkg/extension/extensiontests`: `ExtensionTestSpec`, `ExtensionTestResult`, `ExtensionTestSpecs.Run`, a scheduler for `run-suite`). The Ginkgo adapter (`pkg/ginkgo`: `BuildExtensionTestSpecsFromOpenShiftGinkgoSuite`, which turns each Ginkgo spec into an `ExtensionTestSpec` with a `Run` func). |
+| `openshift/origin` | Builds the `openshift-tests` binary. | Two roles: **(1)** an extension binary itself, for origin's own tests in `test/extended/` (`InitializeOpenShiftTestsExtensionFramework` in `pkg/test/extensions/binary.go`); **(2)** the **orchestrator**: `openshift-tests run <suite>` collects every extension binary, lists their tests, filters, shards and schedules them, runs each test in a child process, and writes monitor intervals, JUnit and retry statistics (`pkg/test/ginkgo/`). |
+
+### Build-time dependencies
+
+Every extension binary is a Go program that imports OTE and, through it, Ginkgo. Because the fork keeps the upstream module path, consumers select it with a `replace` line in `go.mod`:
+
+```
+replace github.com/onsi/ginkgo/v2 => github.com/openshift/onsi-ginkgo/v2 <pseudo-version>
+```
+
+```
+   onsi/ginkgo (upstream)
+          │ rebased onto, plus *_patch.go
+          ▼
+   openshift/onsi-ginkgo (fork) ◄───────────── replace line in every go.mod below
+          ▲            ▲                    ▲
+          │ imports    │ imports            │ imports
+          │            │                    │
+   openshift-tests-extension (OTE) ◄─────── imports ─── component repos, e.g.
+          ▲   library + CLI + Ginkgo adapter            cluster-kube-apiserver-operator,
+          │                                             openshift/kubernetes (k8s-tests-ext)
+          │ imports (vendored)                                   │
+          │                                                      │ build
+   openshift/origin ──── build ──► openshift-tests               ▼
+                                   (orchestrator + origin's   <component>-tests-ext
+                                    own tests)                 (shipped gzipped in the
+                                                                component's payload image)
+```
+
+origin vendors both OTE and the fork (`vendor/github.com/openshift-eng/openshift-tests-extension`, `vendor/github.com/onsi/ginkgo/v2`). Component repos pin their own versions. So in one release payload, different extension binaries can be built with different OTE and fork versions.
+
+### Run time
+
+origin and the extension binaries share no Go code at run time. They talk only through the CLI and JSON contract defined by OTE.
+
+```
+openshift-tests run openshift/conformance/parallel                  (parent process, origin)
+│
+├─ ExtractAllTestBinaries: pull the *-tests-ext.gz binaries out of the release payload images.
+│  The list is extensionBinaries in pkg/test/extensions/binary.go; its first entry is
+│  os.Args[0], meaning openshift-tests itself, for origin's own tests.
+│
+├─ for each binary:  <binary> info            → component, suites
+│                    <binary> list -o jsonl   → one ExtensionTestSpec per line
+│                                               (name, labels, lifecycle, resources, ...;
+│                                                with this design also orderedGroup)
+│
+├─ filter by suite → [collapse ordered groups] → shuffle → shard → bucket (early/late/serial/...)
+│
+├─ queue: for each test (or group unit), in parallel up to --max-parallel-tests:
+│     <binary> run-test -n <name> [-n <name> ...] -o jsonl                 (child process)
+│     │
+│     │  inside the child (OTE + fork):
+│     │    list specs again (BuildExtensionTestSpecsFromOpenShiftGinkgoSuite → fork WalkTests)
+│     │    select the requested names
+│     │    ExtensionTestSpecs.Run
+│     │      ├─ one spec                    → spec.Run       → fork Suite.RunSpec
+│     │      └─ all members of one group    → spec.RunGroup  → fork Suite.RunSpecGroup   (new)
+│     │    print one ExtensionTestResult per test as JSONL
+│     ▼
+│  parse results → per-test state, monitor intervals, progress output
+│
+├─ retries (performRetries), [expand groups back to members before results are processed]
+└─ JUnit, summaries, retry statistics
+```
+
+Things to keep in mind:
+- **Each child process builds its own listing.** That is why the ordered group ID only has to be consistent within one listing (see "Group ID" in section 1). The child never receives IDs, only names.
+- **OTE has its own runner, `run-suite`,** which components use to run their suites standalone, outside origin. origin doesn't use it. v1 leaves it unchanged (see "Next steps").
+- **Old and new binaries mix in one payload, and that has to work.** A binary built with an older OTE has no `orderedGroup` field in its `list` output. origin then treats every test from it as an ordinary test, as today. Going the other way, an older origin ignores the unknown field, sends one name per child, and the binary runs it through the unchanged single-spec path. Neither direction breaks.
+- **Building a binary requires matching OTE and fork versions.** A component that bumps OTE must bump its fork `replace` line at the same time, otherwise it fails to compile (new fork API such as `RunSpecGroup` and `OrderedContainer`).
+
+### Where each part of this design lives
+
+| Part | Repository | Files |
+|---|---|---|
+| `OrderedGroup()` decorator | fork | `decorator_dsl_patch.go` |
+| `TestSpec.OrderedContainer()`, `OrderedContainerInfo` | fork | `types/types_patch.go`, `internal/spec_patch.go` |
+| `Suite.RunSpecGroup` | fork | `internal/suite_patch.go` |
+| `orderedGroup` field in `list` output, `RunGroup` hook | OTE | `pkg/extension/extensiontests/types.go` |
+| Setting `OrderedGroup`/`RunGroup`, placement check, report matching | OTE | `pkg/ginkgo/util.go` |
+| Running a whole group in-process in the child | OTE | `pkg/extension/extensiontests/spec.go` (`ExtensionTestSpecs.Run`) |
+| Collapsing groups into units and expanding them back | origin | `pkg/test/ginkgo/test_suite.go`, wiring in `cmd_runsuite.go` |
+| Running a unit in one child, per-member results | origin | `pkg/test/ginkgo/test_runner.go`, `queue.go` |
+| Excluding group members from retries | origin | `pkg/test/ginkgo/cmd_runsuite.go` (`performRetries`) |
+| Pilot tests | origin | `test/extended/...` |
+
+During development, the `replace` lines in origin and OTE point at personal forks of the fork and OTE. Before merging, they must point at the merged `openshift/onsi-ginkgo` and `openshift-eng/openshift-tests-extension` commits.
+
+---
+
 ## Ginkgo primer
 
 This section explains the Ginkgo concepts the design depends on, and where to read the code to check each claim yourself.
