@@ -319,8 +319,9 @@ type OrderedContainerInfo struct {
     ID uint
     // Text is the concatenated container texts down to the container.
     Text string
-    // OptedIn is true when the container is decorated with OrderedGroup.
-    OptedIn bool
+    // MarkedOrderedGroup is true when the container itself is decorated with OrderedGroup.
+    // Labels inherited from enclosing containers do not count.
+    MarkedOrderedGroup bool
 }
 
 type TestSpec interface {
@@ -333,7 +334,7 @@ type TestSpec interface {
 
 - `Spec` implements it with `s.Nodes.IndexOfFirstNodeMarkedOrdered()`.
 - It returns info for **every** Ordered container, not only opted-in ones. That keeps the API unchanged when grouping is extended to all `Ordered` containers.
-- `OptedIn` is `slices.Contains(s.Nodes[idx].Labels, OrderedGroupLabel)`. It checks the container's own labels on purpose, not the inherited ones.
+- `MarkedOrderedGroup` is `slices.Contains(s.Nodes[idx].Labels, OrderedGroupLabel)`. It checks the container's own labels on purpose, not the inherited ones.
 
 #### Group ID
 
@@ -358,7 +359,7 @@ OTE formats the ID as a decimal string in its JSON. Node IDs start at 1, so an e
 - `OrderedGroup()` implies `Ordered` and adds the label. It is rejected on an `It`.
 - Each call returns a new slice: changing the result of one call does not affect the next.
 - Passing `OrderedGroup` without calling it fails tree construction with `InvalidBodyTypeForContainer`.
-- `OrderedContainer()`: returns ok/ID/Text with `OptedIn` true for `OrderedGroup` and false for plain `Ordered`. Returns false outside Ordered containers. Returns `OptedIn` false when the label is only on a nested container.
+- `OrderedContainer()`: returns ok/ID/Text with `MarkedOrderedGroup` true for `OrderedGroup` and false for plain `Ordered`. Returns false outside Ordered containers. Returns `MarkedOrderedGroup` false when the label is only on a nested container.
 - Two groups declared from the same helper get different IDs.
 - `RunSpecGroup` over three specs with counters in `BeforeAll`/`AfterAll` gives 1/1. A failing middle spec makes the later specs skipped.
 - `RunSpecGroup` with the members passed in reverse order still runs them in definition order.
@@ -378,8 +379,8 @@ v1 only adds what origin's child process needs. `run-suite` is unchanged.
 
 - Extract the `SpecReport` → `ExtensionTestResult` switch from `Run` into `specReportToResult(result, report)`.
 - In `WalkTests`, for each spec:
-  - **Validate placement.** If `spec.Labels()` contains `OrderedGroupLabel` but `OrderedContainer()` does not return `OptedIn`, the decorator sits on a nested container or on a non-Ordered node. Return an error, so the binary's `list` fails.
-  - If `OrderedContainer()` returns `OptedIn`:
+  - **Validate placement.** If `spec.Labels()` contains `OrderedGroupLabel` but `OrderedContainer()` does not report `MarkedOrderedGroup`, the decorator sits on a nested container or on a non-Ordered node. Return an error, so the binary's `list` fails.
+  - If `OrderedContainer()` reports `MarkedOrderedGroup`:
     - set `OrderedGroup{ID: strconv.FormatUint(info.ID, 10), Name: info.Text}`;
     - set `RunGroup` to a closure that:
       1. resolves the names to specs through a `name → spec` map, built when it's called (names may have been changed after listing);
@@ -515,7 +516,7 @@ The approach is correct if these hold. Each one says why it holds and where to c
    Check: the origin `RunTestInNewProcess` timeout test.
 
 9. **Nothing changes for tests that don't opt in.**
-   Why: OTE sets `OrderedGroup` only for `OptedIn` containers, and every other code path checks `OrderedGroup`/`members` first.
+   Why: OTE sets `OrderedGroup` only for containers with `MarkedOrderedGroup` set, and every other code path checks `OrderedGroup`/`members` first.
    Check: diff `list -o jsonl` output before and after, apart from the new field. Plain `g.Ordered` specs still run as one child each.
 
 ### Known limits (by design in v1)
@@ -573,7 +574,7 @@ In order. Each step can ship on its own.
    - Merge the members' `BeforeSpawn` env and timeouts.
    - Export the isolation, resource-pool and timeout merging as helpers, and switch origin's `collapseOrderedGroups` to them, so the merge logic exists once.
 3. **Group all `Ordered` containers.**
-   - Add an OTE option such as `ext.GroupAllOrderedContainers()` to `BuildExtensionTestSpecsFromOpenShiftGinkgoSuite`. With it, OTE sets `OrderedGroup` for every spec where `OrderedContainer()` is ok, not only `OptedIn`. No fork change is needed.
+   - Add an OTE option such as `ext.GroupAllOrderedContainers()` to `BuildExtensionTestSpecsFromOpenShiftGinkgoSuite`. With it, OTE sets `OrderedGroup` for every spec where `OrderedContainer()` is ok, not only where `MarkedOrderedGroup` is set. No fork change is needed.
    - First check the ~20 files that use `g.Ordered` today, for tests that rely on per-It `BeforeAll`, `[Serial]`/`[Early]`/`[Late]` on single `It`s, or per-It timeouts.
    - Enable the option **per binary**, starting with origin. `k8s-tests-ext` runs vendored upstream e2e tests that use `Ordered` and should only flip after its own review.
 4. **Deprecate `g.OrderedGroup()`.**
@@ -591,8 +592,8 @@ The `orderedGroup` field in `list` output keeps its name and meaning through all
 The existing branches implement an earlier draft. To match this design:
 
 - **Fork:**
-  - Replace `orderedGroupType`, `MarkedOrderedGroup`, the `NewNode` case, the `PushNode` check and `InvalidOrderedGroupDecoration` with the `OrderedGroup()` function in `decorator_dsl_patch.go`.
-  - Rename `TestSpec.OrderedGroup()` to `TestSpec.OrderedContainer()`, return info for all Ordered containers, and add `OptedIn`.
+  - Replace `orderedGroupType`, the `Node.MarkedOrderedGroup` field, the `NewNode` case, the `PushNode` check and `InvalidOrderedGroupDecoration` with the `OrderedGroup()` function in `decorator_dsl_patch.go`.
+  - Rename `TestSpec.OrderedGroup()` to `TestSpec.OrderedContainer()`, return info for all Ordered containers, and add `OrderedContainerInfo.MarkedOrderedGroup`.
 - **OTE:**
   - Remove `partitionIntoUnits`, `syntheticGroupSpec`, `runBeforeSpawnForGroup`, `RunGroupParallel`, `SpawnProcessToRunTests`, `newTestResultsFromOutput`, the `runChildProcess` refactor and the "no group-aware runner" fallback. Keep them on a branch for next step 2.
   - Add the single-group branch in `Run`, the placement check, `FormatUint` for the ID, report matching by location, and the `name → spec` map in `RunGroup`.
