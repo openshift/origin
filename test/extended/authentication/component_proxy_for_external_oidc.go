@@ -44,6 +44,7 @@ var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authen
 		proxyForExternalOIDCCleanUps []removalFunc
 
 		externalOIDCComponentProxyTests ExternalOIDCComponentProxyTests
+		consoleComponentProxyTests      ConsoleComponentProxyTests
 	)
 
 	g.BeforeAll(func() {
@@ -108,6 +109,7 @@ var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authen
 		})
 
 		externalOIDCComponentProxyTests = NewExternalOIDCComponentProxyTests(oc, &authProxy)
+		consoleComponentProxyTests = NewConsoleComponentProxyTests(oc, &authProxy)
 
 		g.By("Saving auth state for restore after test")
 		// The proxy snapshot is discarded on purpose: this suite runs after the integrated
@@ -194,6 +196,43 @@ var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authen
 	})
 	g.It("oauth-apiserver should bypass proxy by directly connecting to idp to perform OIDC login flow when spec.proxy.noProxy contains idp", func() {
 		externalOIDCComponentProxyTests.testExternalOIDCBypassNoProxyHost(ctx, keycloakCli, keycloakNamespace, username, password, group, authProxy.HttpUrl.String(), authProxy.HttpsUrl.String(), authProxy.CACertPEM)
+	})
+
+	g.It("console-operator should propagate auth proxy configuration to the console operand", func() {
+		consoleComponentProxyTests.testConsoleOperandProxyConfiguration(ctx, authProxy.HttpUrl.String(), nil)
+	})
+	g.It("console-operator should propagate auth proxy configuration and trustedCA to the console operand", func() {
+		consoleComponentProxyTests.testConsoleOperandProxyConfiguration(ctx, authProxy.HttpsUrl.String(), authProxy.CACertPEM)
+	})
+	g.It("console-operator should remove auth proxy configuration on spec.authProxy removal", func() {
+		consoleComponentProxyTests.testConsoleFallbackOnProxyRemoval(ctx, authProxy.HttpUrl.String())
+	})
+	g.It("console-operator should go Degraded when spec.authProxy.trustedCA references a missing ConfigMap", func() {
+		consoleComponentProxyTests.testConsoleOperatorDegradedOnMissingCA(ctx, authProxy.HttpsUrl.String(), authProxy.CACertPEM)
+	})
+	g.It("console-operator should re-sync trustedCA ConfigMap content to the console operand when the source changes", func() {
+		consoleComponentProxyTests.testConsoleOperatorResyncsTrustedCA(ctx, authProxy.HttpsUrl.String(), authProxy.CACertPEM)
+	})
+	g.It("console should perform OIDC discovery through the proxy when auth proxy config is applied", func() {
+		consoleComponentProxyTests.testConsoleOIDCTrafficThroughProxy(ctx, keycloakNamespace, authProxy.HttpUrl.String(), nil)
+	})
+	g.It("console should perform OIDC discovery through the HTTPS proxy with trustedCA when auth proxy config is applied", func() {
+		consoleComponentProxyTests.testConsoleOIDCTrafficThroughProxy(ctx, keycloakNamespace, authProxy.HttpsUrl.String(), authProxy.CACertPEM)
+	})
+	g.It("console should perform OIDC discovery when the proxy URL carries credentials", func() {
+		consoleComponentProxyTests.testConsoleCredentialsInProxyURL(ctx, keycloakNamespace, authProxy.HttpUrl.String())
+	})
+	g.It("console/operator should hot-reload mounted CA file on change when spec.authProxy.trustedCA is set", func() {
+		consoleComponentProxyTests.testConsoleHotReloadCAFileChange(ctx, keycloakNamespace, authProxy.HttpsUrl.String(), authProxy.CACertPEM)
+	})
+	g.It("console-operator should go Degraded when the auth proxy URL is unreachable", func() {
+		consoleComponentProxyTests.testConsoleOperatorDegradedOnUnreachableProxy(ctx, authProxy.HttpsUrl.String())
+	})
+	g.It("console-operator should emit a Warning event when the issuer is unreachable behind a working auth proxy", func() {
+		consoleComponentProxyTests.testConsoleWarningEventOnUnreachableIssuer(ctx, keycloakNamespace, authProxy.HttpsUrl.String())
+	})
+	g.It("console should bypass proxy by directly connecting to idp for OIDC discovery when spec.authProxy.noProxy contains idp", func() {
+		consoleComponentProxyTests.testConsoleBypassNoProxyHost(ctx, keycloakNamespace, authProxy.HttpUrl.String(), authProxy.HttpsUrl.String(), authProxy.CACertPEM)
 	})
 
 	g.AfterAll(func() {
