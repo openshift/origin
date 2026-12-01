@@ -113,7 +113,7 @@ type nodeResourceScheduler struct {
 }
 
 // newNodeResourceScheduler schedules [NodeResource] tests onto workerNames
-// (typically nodes from createStaticNodeResourcePool).
+// (typically nodes selected by createNodeResourcePool).
 func newNodeResourceScheduler(ctx context.Context, kubeClient kubernetes.Interface, tests []*testCase, workerNames []string) (*nodeResourceScheduler, error) {
 	if len(workerNames) == 0 {
 		return nil, fmt.Errorf("no worker nodes available for NodeResource tests")
@@ -559,9 +559,9 @@ func executeNodeResourceTests(
 		return
 	}
 
-	// Provision a dedicated worker pool once for this bucket; original cluster
-	// workers stay free for the rest of the suite.
-	pool, err := createStaticNodeResourcePool(ctx, restConfig, kubeClient, nodeResourcePoolSize())
+	// Reuse existing workers for this bucket; clone a worker pool only when none
+	// are available and the cluster can provision new nodes.
+	pool, err := createNodeResourcePool(ctx, restConfig, kubeClient, nodeResourcePoolSize())
 	if pool != nil {
 		defer teardownNodeResourcePool(context.Background(), restConfig, pool)
 	}
@@ -573,8 +573,8 @@ func executeNodeResourceTests(
 			markTestsSkipped(tests, err.Error())
 			return
 		}
-		logrus.Errorf("Failed to provision dedicated NodeResource worker pool: %v", err)
-		markTestsFailed(tests, fmt.Sprintf("Failed to provision dedicated NodeResource worker pool: %v", err))
+		logrus.Errorf("Failed to prepare NodeResource worker pool: %v", err)
+		markTestsFailed(tests, fmt.Sprintf("Failed to prepare NodeResource worker pool: %v", err))
 		return
 	}
 

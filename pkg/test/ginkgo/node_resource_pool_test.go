@@ -221,12 +221,11 @@ func TestCreateExistingWorkersPool(t *testing.T) {
 	tests := []struct {
 		name    string
 		nodes   func() []runtime.Object
-		size    int
 		want    []string
 		wantErr error
 	}{
 		{
-			name: "uses plain ready workers, sorted, capped at size",
+			name: "uses all plain ready workers in sorted order",
 			nodes: func() []runtime.Object {
 				return []runtime.Object{
 					poolNode("worker-b", nil),
@@ -235,7 +234,6 @@ func TestCreateExistingWorkersPool(t *testing.T) {
 					poolNode("worker-2", map[string]string{infraNodeRoleLabel: ""}),
 				}
 			},
-			size: 2,
 			want: []string{"worker-a", "worker-b"},
 		},
 		{
@@ -245,7 +243,6 @@ func TestCreateExistingWorkersPool(t *testing.T) {
 				notReady.Status.Conditions[0].Status = corev1.ConditionFalse
 				return []runtime.Object{notReady, poolNode("worker-a", nil)}
 			},
-			size: 3,
 			want: []string{"worker-a"},
 		},
 		{
@@ -253,14 +250,13 @@ func TestCreateExistingWorkersPool(t *testing.T) {
 			nodes: func() []runtime.Object {
 				return []runtime.Object{masterNode("master-0"), poolNode("worker-2", map[string]string{infraNodeRoleLabel: ""})}
 			},
-			size:    3,
 			wantErr: errNoUsableWorkers,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			pool, err := createExistingWorkersPool(context.Background(), k8sfake.NewSimpleClientset(tt.nodes()...), tt.size)
+			pool, err := createExistingWorkersPool(context.Background(), k8sfake.NewSimpleClientset(tt.nodes()...))
 			if tt.wantErr != nil {
 				if !errors.Is(err, tt.wantErr) {
 					t.Fatalf("createExistingWorkersPool() error = %v, want %v", err, tt.wantErr)
@@ -277,6 +273,26 @@ func TestCreateExistingWorkersPool(t *testing.T) {
 				t.Errorf("pool nodes = %v, want %v", pool.nodeNames, tt.want)
 			}
 		})
+	}
+}
+
+func TestCreateNodeResourcePoolReusesExistingWorkers(t *testing.T) {
+	pool, err := createNodeResourcePool(
+		context.Background(),
+		nil,
+		k8sfake.NewSimpleClientset(
+			poolNode("worker-d", nil),
+			poolNode("worker-b", nil),
+			poolNode("worker-a", nil),
+			poolNode("worker-c", nil),
+		),
+		defaultNodeResourcePoolSize,
+	)
+	if err != nil {
+		t.Fatalf("createNodeResourcePool() error = %v", err)
+	}
+	if !reflect.DeepEqual(pool.nodeNames, []string{"worker-a", "worker-b", "worker-c", "worker-d"}) {
+		t.Errorf("pool nodes = %v, want all four workers", pool.nodeNames)
 	}
 }
 

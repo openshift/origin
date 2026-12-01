@@ -83,10 +83,18 @@ func nodeResourcePoolSize() int {
 	return n
 }
 
-// createStaticNodeResourcePool provisions a NodeResource pool by cloning a worker
-// MachineSet (MAPI, then CAPI), or reuses existing Ready workers on bare metal.
-// Caller must call teardownNodeResourcePool on a non-nil pool.
-func createStaticNodeResourcePool(ctx context.Context, restConfig *rest.Config, kubeClient kubernetes.Interface, size int) (*nodeResourcePool, error) {
+// createNodeResourcePool reuses existing Ready workers when available, otherwise
+// clones a worker MachineSet (MAPI, then CAPI). Caller must call
+// teardownNodeResourcePool on a non-nil pool.
+func createNodeResourcePool(ctx context.Context, restConfig *rest.Config, kubeClient kubernetes.Interface, size int) (*nodeResourcePool, error) {
+	pool, err := createExistingWorkersPool(ctx, kubeClient)
+	if err == nil {
+		return pool, nil
+	}
+	if !errors.Is(err, errNoUsableWorkers) {
+		return nil, err
+	}
+
 	// Bare metal hosts are provisioned one per node, so a cloned worker MachineSet
 	// has no host to boot and its Machines never become Ready.
 	bareMetal, err := isBareMetalCluster(ctx, restConfig)
@@ -94,7 +102,7 @@ func createStaticNodeResourcePool(ctx context.Context, restConfig *rest.Config, 
 		return nil, fmt.Errorf("failed to detect cluster platform: %w", err)
 	}
 	if bareMetal {
-		return createExistingWorkersPool(ctx, kubeClient, size)
+		return nil, err
 	}
 
 	machineClient, err := machineclient.NewForConfig(restConfig)
@@ -112,16 +120,13 @@ func createStaticNodeResourcePool(ctx context.Context, restConfig *rest.Config, 
 	return createCAPINodeResourcePool(ctx, restConfig, kubeClient, size)
 }
 
-// createExistingWorkersPool reuses the cluster's plain workers on bare metal, where
-// a cloned MachineSet cannot provision new hosts. No MachineSet is created, so
-// teardown is a no-op; the scheduler labels and unlabels the nodes per test.
-func createExistingWorkersPool(ctx context.Context, kubeClient kubernetes.Interface, size int) (*nodeResourcePool, error) {
+// createExistingWorkersPool selects all plain Ready workers from the existing pool.
+// No MachineSet is created, so teardown is a no-op; the scheduler labels and unlabels
+// the nodes per test.
+func createExistingWorkersPool(ctx context.Context, kubeClient kubernetes.Interface) (*nodeResourcePool, error) {
 	workers, err := plainReadyWorkers(ctx, kubeClient)
 	if err != nil {
 		return nil, err
-	}
-	if len(workers) > size {
-		workers = workers[:size]
 	}
 	if len(workers) == 0 {
 		return nil, errNoUsableWorkers
