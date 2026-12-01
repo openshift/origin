@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
+	configv1 "github.com/openshift/api/config/v1"
 	"github.com/openshift/origin/pkg/test/ginkgo/result"
 	exutil "github.com/openshift/origin/test/extended/util"
 )
@@ -153,6 +154,15 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Late]", func() {
 
 	g.It("API LBs follow /readyz of kube-apiserver and don't send request early", func() {
 		t := g.GinkgoT()
+
+		infraCtx, cancel := context.WithTimeout(context.TODO(), 30*time.Second)
+		defer cancel()
+		infrastructure, err := oc.AdminConfigClient().ConfigV1().Infrastructures().Get(infraCtx, "cluster", metav1.GetOptions{})
+		if err != nil {
+			g.Fail(fmt.Sprintf("Unexpected error: %v", err))
+		} else if infrastructure.Status.ControlPlaneTopology == configv1.SingleReplicaTopologyMode {
+			g.Skip("LB has only one target and fails open, so early requests during KAS restarts are expected")
+		}
 
 		client, err := kubernetes.NewForConfig(oc.AdminConfig())
 		if err != nil {
