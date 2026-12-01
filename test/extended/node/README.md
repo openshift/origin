@@ -16,9 +16,10 @@ Runs serially (Parallelism: 1).
 
 ### Suite: openshift/nodes/isolated
 
-Single-node isolated tests that require exclusive access to a dedicated worker node.
-A 3-node worker pool is provisioned at suite start, or the existing workers are reused
-on bare metal; tests run in parallel via the NodeResource scheduler (Parallelism: 3).
+Single-node isolated tests that require exclusive access to a worker node. The suite
+reuses all plain, Ready workers when available; otherwise it provisions a worker pool
+where the platform supports adding nodes. On bare metal, tests are skipped if no workers
+are available. NodeResource tests run in parallel across the selected workers.
 
 - **kubeletconfig_features.go** - Tests applying KubeletConfig to custom machine config pools, requires node reboots
 - **kubeletconfig_tls.go** - Kubelet TLS configuration upgrade from 1.2 to 1.3 on a custom pool
@@ -120,9 +121,10 @@ The `openshift/disruptive-longrunning` suite runs cluster-wide disruptive tests 
 
 ### Running Node Isolated Tests
 
-The `openshift/nodes/isolated` suite provisions a dedicated 3-node worker pool (reusing
-the existing workers on bare metal) and runs single-node tests in parallel via the
-NodeResource scheduler.
+The `openshift/nodes/isolated` suite reuses all plain, Ready workers already in the cluster.
+If none are available, it provisions a worker pool where the platform supports adding nodes;
+on bare metal, the NodeResource tests are skipped. Tests run in parallel via the NodeResource
+scheduler.
 
 ```bash
 ./openshift-tests run "openshift/nodes/isolated" --cluster-stability=Disruptive
