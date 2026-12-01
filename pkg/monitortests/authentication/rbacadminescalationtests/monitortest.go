@@ -136,20 +136,6 @@ var trackedExceptions = []bindingException{
 		note:     "https://redhat.atlassian.net/browse/STOR-3226",
 	},
 	{
-		name:     "cluster-version-operator",
-		checkID:  clusterAdminCheckID,
-		roleRef:  "cluster-admin",
-		subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: "openshift-cluster-version", Name: "default"}},
-		note:     "https://redhat.atlassian.net/browse/OTA-2148",
-	},
-	{
-		name:     "cluster-version-operator-1",
-		checkID:  clusterAdminCheckID,
-		roleRef:  "cluster-admin",
-		subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: "openshift-cluster-version", Name: "cluster-version-operator"}},
-		note:     "https://redhat.atlassian.net/browse/OTA-2148",
-	},
-	{
 		name:     "custom-account-openshift-machine-config-operator",
 		checkID:  clusterAdminCheckID,
 		roleRef:  "cluster-admin",
@@ -488,7 +474,15 @@ var trackedExceptions = []bindingException{
 // cluster-wide Group, so bindingInScope already excludes it (and every other non-namespaced grant).
 //
 // No new entries should be added to this list without the sign off of an OpenShift Architect.
-var permanentExceptions = []bindingException{}
+var permanentExceptions = []bindingException{
+	{
+		name:     "cluster-version-operator-1",
+		checkID:  clusterAdminCheckID,
+		roleRef:  "cluster-admin",
+		subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: "openshift-cluster-version", Name: "cluster-version-operator"}},
+		note:     "The cluster-version operator needs the ability to create new ClusterRoles, ServiceAccounts, and ClusterRoleBindings, so it can install and update OpenShift components.  Those powers are enough to escalate into any access the cluster-version operator wants to grant itself, so you need to have complete trust in your cluster-version operator.  For cluster-version operator developers, that means limiting functionality to the set needed to manage OpenShift components and updates, to reduce the chances of bugs and vulnerabilities in that space.  For cluster administrators, that means getting your cluster-version operator from a trusted source, and not waiving things like release-image signature checks.",
+	},
+}
 
 // escalationCheck is a single way in which a ClusterRoleBinding can hand a subject a path to
 // cluster-admin. Each check becomes its own JUnit test (and its own independently flakeable
