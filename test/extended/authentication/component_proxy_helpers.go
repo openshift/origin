@@ -11,7 +11,9 @@ import (
 	operatorv1 "github.com/openshift/api/operator/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/util/retry"
@@ -45,6 +47,7 @@ func saveAndRestoreAuthState(ctx context.Context, oc *exutil.CLI) (originalProxy
 
 	return originalProxy, func(ctx context.Context) error {
 		var changed bool
+		var errs []error
 
 		g.GinkgoWriter.Println("cleanup: restoring authentication/cluster")
 		if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -60,7 +63,7 @@ func saveAndRestoreAuthState(ctx context.Context, oc *exutil.CLI) (originalProxy
 			_, err = operatorClient.OperatorV1().Authentications().Update(ctx, fresh, metav1.UpdateOptions{})
 			return err
 		}); err != nil {
-			g.GinkgoWriter.Printf("cleanup: failed to restore authentication/cluster: %v\n", err)
+			errs = append(errs, fmt.Errorf("restoring authentication/cluster: %w", err))
 		}
 
 		g.GinkgoWriter.Println("cleanup: restoring oauth/cluster")
@@ -77,16 +80,20 @@ func saveAndRestoreAuthState(ctx context.Context, oc *exutil.CLI) (originalProxy
 			_, err = oauthClient.Update(ctx, fresh, metav1.UpdateOptions{})
 			return err
 		}); err != nil {
-			g.GinkgoWriter.Printf("cleanup: failed to restore oauth/cluster: %v\n", err)
+			errs = append(errs, fmt.Errorf("restoring oauth/cluster: %w", err))
 		}
 
+		// Both restores are attempted regardless of the other's outcome, so a failed
+		// proxy restore cannot mask a pending identity-provider restore behind an early
+		// return.
 		if changed {
 			g.GinkgoWriter.Println("cleanup: waiting for operator to stabilize")
 			if err := operatorwait.WaitForOperatorToPickUpChanges(ctx, oc, "authentication"); err != nil {
-				g.GinkgoWriter.Printf("cleanup: operator did not recover: %v\n", err)
+				errs = append(errs, fmt.Errorf("operator did not recover after restore: %w", err))
 			}
 		}
-		return nil
+
+		return errors.FilterOut(errors.NewAggregate(errs), apierrors.IsNotFound)
 	}, nil
 }
 
