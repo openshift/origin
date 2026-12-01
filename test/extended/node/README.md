@@ -17,7 +17,7 @@ Runs serially (Parallelism: 1).
 ### Suite: openshift/nodes/isolated
 
 Single-node isolated tests that require exclusive access to a worker node. The suite
-reuses all plain, Ready workers when available; otherwise it provisions a worker pool
+reuses all plain, schedulable Ready workers when available; otherwise it provisions a worker pool
 where the platform supports adding nodes. On bare metal, tests are skipped if no workers
 are available. NodeResource tests run in parallel across the selected workers.
 
@@ -121,7 +121,7 @@ The `openshift/disruptive-longrunning` suite runs cluster-wide disruptive tests 
 
 ### Running Node Isolated Tests
 
-The `openshift/nodes/isolated` suite reuses all plain, Ready workers already in the cluster.
+The `openshift/nodes/isolated` suite reuses all plain, schedulable Ready workers already in the cluster.
 If none are available, it provisions a worker pool where the platform supports adding nodes;
 on bare metal, the NodeResource tests are skipped. Tests run in parallel via the NodeResource
 scheduler.

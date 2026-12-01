@@ -246,9 +246,20 @@ func TestCreateExistingWorkersPool(t *testing.T) {
 			want: []string{"worker-a"},
 		},
 		{
+			name: "skips cordoned worker",
+			nodes: func() []runtime.Object {
+				cordoned := poolNode("worker-a", nil)
+				cordoned.Spec.Unschedulable = true
+				return []runtime.Object{cordoned, poolNode("worker-b", nil)}
+			},
+			want: []string{"worker-b"},
+		},
+		{
 			name: "no usable worker",
 			nodes: func() []runtime.Object {
-				return []runtime.Object{masterNode("master-0"), poolNode("worker-2", map[string]string{infraNodeRoleLabel: ""})}
+				cordoned := poolNode("worker-1", nil)
+				cordoned.Spec.Unschedulable = true
+				return []runtime.Object{masterNode("master-0"), poolNode("worker-2", map[string]string{infraNodeRoleLabel: ""}), cordoned}
 			},
 			wantErr: errNoUsableWorkers,
 		},
@@ -293,6 +304,35 @@ func TestCreateNodeResourcePoolReusesExistingWorkers(t *testing.T) {
 	}
 	if !reflect.DeepEqual(pool.nodeNames, []string{"worker-a", "worker-b", "worker-c", "worker-d"}) {
 		t.Errorf("pool nodes = %v, want all four workers", pool.nodeNames)
+	}
+}
+
+func TestCreateNodeResourcePoolWithoutWorkersOnBareMetal(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/apis/config.openshift.io/v1/infrastructures/cluster" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		err := json.NewEncoder(w).Encode(&configv1.Infrastructure{
+			TypeMeta: metav1.TypeMeta{APIVersion: "config.openshift.io/v1", Kind: "Infrastructure"},
+			Status: configv1.InfrastructureStatus{
+				PlatformStatus: &configv1.PlatformStatus{Type: configv1.BareMetalPlatformType},
+			},
+		})
+		if err != nil {
+			t.Errorf("failed to encode Infrastructure: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	cordoned := poolNode("worker-1", nil)
+	cordoned.Spec.Unschedulable = true
+	pool, err := createNodeResourcePool(context.Background(), &rest.Config{Host: server.URL}, k8sfake.NewSimpleClientset(cordoned), defaultNodeResourcePoolSize)
+	if pool != nil {
+		t.Fatalf("createNodeResourcePool() pool = %#v, want nil", pool)
+	}
+	if !errors.Is(err, errNoUsableWorkers) {
+		t.Fatalf("createNodeResourcePool() error = %v, want %v", err, errNoUsableWorkers)
 	}
 }
 

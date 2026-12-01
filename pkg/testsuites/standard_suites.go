@@ -605,7 +605,7 @@ var staticSuites = []ginkgo.TestSuite{
 		Node isolation test suite. Tests in this suite require exclusive access to a single
 		worker node (custom MCP, kubelet config changes, drain operations) but do not perform
 		cluster-wide configuration changes or full worker pool rollouts. The NodeResource pool
-		reuses all plain, Ready workers when available; otherwise a worker MachineSet is cloned
+		reuses all plain, schedulable Ready workers when available; otherwise a worker MachineSet is cloned
 		where the platform can provision nodes. Bare metal skips the bucket if no workers are
 		available. Tests run in parallel across pool nodes using the NodeResource scheduler.
 		`),
