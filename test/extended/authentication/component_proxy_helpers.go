@@ -386,7 +386,9 @@ func verifyOAuthServerDeploymentProxyConfig(
 		}
 
 		foundVolume, foundMount := trustedCAVolumeState(deployment)
-		if hasCACert != (foundVolume && foundMount) {
+		volumeMismatch := hasCACert != foundVolume
+		mountMismatch := hasCACert != foundMount
+		if volumeMismatch || mountMismatch {
 			g.GinkgoWriter.Printf("trustedCA volume=%v mount=%v (want present=%v)\n", foundVolume, foundMount, hasCACert)
 			return false, nil
 		}
