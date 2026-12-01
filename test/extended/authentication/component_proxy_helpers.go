@@ -386,12 +386,23 @@ func verifyOAuthServerDeploymentProxyConfig(
 		}
 
 		foundVolume, foundMount := trustedCAVolumeState(deployment)
-		if hasCACert != (foundVolume && foundMount) {
+		if !trustedCAStateMatches(hasCACert, foundVolume, foundMount) {
 			g.GinkgoWriter.Printf("trustedCA volume=%v mount=%v (want present=%v)\n", foundVolume, foundMount, hasCACert)
 			return false, nil
 		}
 		return true, nil
 	})
+}
+
+// trustedCAStateMatches reports whether the observed volume/mount state matches the
+// expectation. Presence requires both the volume and a mount; absence requires
+// neither, so a volume left without a mount satisfies neither expectation and
+// fails the check either way.
+func trustedCAStateMatches(expectPresence, foundVolume, foundMount bool) bool {
+	if expectPresence {
+		return foundVolume && foundMount
+	}
+	return !(foundVolume || foundMount)
 }
 
 func trustedCAVolumeState(deployment *appsv1.Deployment) (foundVolume, foundMount bool) {
