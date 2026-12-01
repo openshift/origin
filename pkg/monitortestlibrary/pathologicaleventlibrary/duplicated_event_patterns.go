@@ -822,11 +822,18 @@ func NewUniversalPathologicalEventMatchers(kubeConfig *rest.Config, finalInterva
 		messageHumanRegex:  regexp.MustCompile(`no assignable nodes for EgressIP`),
 	})
 
-	// The egressNodeSelector lifecycle test requests two egress IPs for egressip-ens-lifecycle-a
-	// while only one node is eligible, so one address intentionally stays unassigned.
-	for _, matcher := range newEgressIPLifecycleUnassignedMatchers(finalIntervals) {
-		registry.AddPathologicalEventMatcherOrDie(matcher)
-	}
+	// The egressNodeSelector lifecycle test intentionally leaves one of the two
+	// egressip-ens-lifecycle-a addresses unassigned because only one node is eligible.
+	registry.AddPathologicalEventMatcherOrDie(&SimplePathologicalEventMatcher{
+		name:               "EgressIPLifecycleUnassignedRequest",
+		messageReasonRegex: regexp.MustCompile(`^UnassignedRequest$`),
+		messageHumanRegex:  regexp.MustCompile(`^Not all egress IPs for EgressIP: egressip-ens-lifecycle-a could be assigned, please tag more nodes$`),
+	})
+	registry.AddPathologicalEventMatcherOrDie(&SimplePathologicalEventMatcher{
+		name:               "EgressIPLifecycleNoMatchingNodeFound",
+		messageReasonRegex: regexp.MustCompile(`^NoMatchingNodeFound$`),
+		messageHumanRegex:  regexp.MustCompile(`^No matching nodes found, which can host any of the egress IPs: \[[0-9A-Fa-f:.]+( [0-9A-Fa-f:.]+)*\] for object EgressIP: egressip-ens-lifecycle-a$`),
+	})
 
 	return registry
 }
