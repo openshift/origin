@@ -2,6 +2,7 @@ package singletonplacementcollector
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"testing"
 	"time"
@@ -173,6 +174,29 @@ func TestRebalanceSingletons(t *testing.T) {
 		pods, err := client.CoreV1().Pods("openshift-a").List(context.Background(), metav1.ListOptions{})
 		require.NoError(t, err)
 		assert.Len(t, pods.Items, 1, "the denied pod must still be there")
+	})
+
+	t.Run("waits for the pods already evicted when a later eviction fails", func(t *testing.T) {
+		// six pods on master-0 leaves it with two, so four are evicted in name order: a, b, c, d
+		objs := readyMasters()
+		for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
+			objs = append(objs, readySingleton("openshift-"+name, name, "master-0")...)
+		}
+		client := fake.NewSimpleClientset(objs...)
+		evictPods(t, client, "master-1")
+		client.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+			if action.GetSubresource() == "eviction" && action.GetNamespace() == "openshift-b" {
+				return true, nil, apierrors.NewInternalError(errors.New("boom"))
+			}
+			return false, nil, nil
+		})
+		err := rebalanceSingletons(context.Background(), client, time.Millisecond, time.Second)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "failed to evict pod openshift-b/b-abc123-xyz")
+		// the pod evicted before the failure was replaced and checked, and nothing after the failure was evicted
+		_, getErr := client.CoreV1().Pods("openshift-a").Get(context.Background(), "a-abc123-xyz-new", metav1.GetOptions{})
+		assert.NoError(t, getErr)
+		assert.Equal(t, []string{"openshift-a", "openshift-b"}, evictedPods(t, client))
 	})
 
 	t.Run("skips when a master is not ready", func(t *testing.T) {

@@ -2,6 +2,7 @@ package singletonplacementcollector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -68,6 +69,7 @@ func rebalanceSingletons(ctx context.Context, kubeClient kubernetes.Interface, p
 	}
 
 	var evicted []controlPlanePod
+	var evictErr error
 	for _, pod := range toDelete {
 		logger.Infof("evicting singleton pod %s/%s from %s", pod.namespace, pod.podName, pod.nodeName)
 		err := kubeClient.CoreV1().Pods(pod.namespace).EvictV1(ctx, &policyv1.Eviction{
@@ -80,16 +82,30 @@ func rebalanceSingletons(ctx context.Context, kubeClient kubernetes.Interface, p
 			// 429 means a PodDisruptionBudget currently forbids the eviction
 			logger.Infof("eviction of singleton pod %s/%s was denied, leaving it in place: %v", pod.namespace, pod.podName, err)
 		default:
-			return fmt.Errorf("failed to evict pod %s/%s: %w", pod.namespace, pod.podName, err)
+			evictErr = fmt.Errorf("failed to evict pod %s/%s: %w", pod.namespace, pod.podName, err)
+		}
+		if evictErr != nil {
+			break
 		}
 	}
 	if len(evicted) == 0 {
+		if evictErr != nil {
+			return evictErr
+		}
 		logger.Infof("no singleton pods could be evicted, skipping the rest of the rebalance")
 		return nil
 	}
 
+	// Pods that were already evicted still have to recover before the tests start, even when a
+	// later eviction failed, so the disruption stays outside the monitored window.
 	if err := waitForReplacements(ctx, kubeClient, evicted, pollInterval, timeout); err != nil {
+		if evictErr != nil {
+			return errors.Join(evictErr, err)
+		}
 		return err
+	}
+	if evictErr != nil {
+		return evictErr
 	}
 
 	mastersAfter, podsAfter, err := listSingletonPods(ctx, kubeClient, time.Now())
