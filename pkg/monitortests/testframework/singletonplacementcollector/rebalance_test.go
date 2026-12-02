@@ -193,9 +193,15 @@ func TestRebalanceSingletons(t *testing.T) {
 		err := rebalanceSingletons(context.Background(), client, time.Millisecond, time.Second)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to evict pod openshift-b/b-abc123-xyz")
-		// the pod evicted before the failure was replaced and checked, and nothing after the failure was evicted
-		_, getErr := client.CoreV1().Pods("openshift-a").Get(context.Background(), "a-abc123-xyz-new", metav1.GetOptions{})
-		assert.NoError(t, getErr)
+		// the pod evicted before the failure was waited on: recovery reads its Deployment, which only
+		// happens once a Ready replacement was found. Nothing after the failure was evicted.
+		var checkedDeployment bool
+		for _, action := range client.Actions() {
+			if action.GetVerb() == "get" && action.GetResource().Resource == "deployments" && action.GetNamespace() == "openshift-a" {
+				checkedDeployment = true
+			}
+		}
+		assert.True(t, checkedDeployment, "recovery of the pod evicted before the failure was not awaited")
 		assert.Equal(t, []string{"openshift-a", "openshift-b"}, evictedPods(t, client))
 	})
 
