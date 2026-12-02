@@ -20,6 +20,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	clientset "k8s.io/client-go/kubernetes"
+	"k8s.io/klog/v2"
 	"k8s.io/kubernetes/test/e2e/framework"
 	e2enode "k8s.io/kubernetes/test/e2e/framework/node"
 	e2epod "k8s.io/kubernetes/test/e2e/framework/pod"
@@ -404,6 +405,25 @@ var _ = Describe("[sig-network][Feature:Layer2LiveMigration][Feature:baremetal][
 
 		It("should consistently egress through each VM's own node while another VM migrates", func() {
 			ctx := context.Background()
+			workers, err := f.ClientSet.CoreV1().Nodes().List(ctx, metav1.ListOptions{
+				LabelSelector: "node-role.kubernetes.io/worker,!node-role.kubernetes.io/master,!node-role.kubernetes.io/control-plane",
+			})
+			Expect(err).NotTo(HaveOccurred(), "list dedicated workers for live migration")
+			// A ready, uncordoned worker can still have a taint that prevents VM placement.
+			// Filter the list here so an empty result reaches the skip below.
+			e2enode.Filter(workers, func(node corev1.Node) bool {
+				for _, taint := range node.Spec.Taints {
+					if taint.Effect == corev1.TaintEffectNoSchedule || taint.Effect == corev1.TaintEffectNoExecute {
+						return false
+					}
+				}
+				return e2enode.IsNodeSchedulable(klog.FromContext(ctx), &node)
+			})
+			if len(workers.Items) < 2 {
+				Skip(fmt.Sprintf("live migration requires two ready, schedulable dedicated workers; found %d", len(workers.Items)))
+			}
+			nodeNames := []string{workers.Items[0].Name, workers.Items[1].Name}
+
 			hasIPv4, hasIPv6, err := GetIPAddressFamily(oc)
 			Expect(err).NotTo(HaveOccurred(), "discover the cluster's IP families")
 			var families []int
@@ -413,12 +433,6 @@ var _ = Describe("[sig-network][Feature:Layer2LiveMigration][Feature:baremetal][
 			if hasIPv6 {
 				families = append(families, 6)
 			}
-			nodes, err := e2enode.GetBoundedReadySchedulableNodes(ctx, f.ClientSet, 2)
-			Expect(err).NotTo(HaveOccurred(), "select nodes for live migration")
-			if len(nodes.Items) < 2 {
-				Skip(fmt.Sprintf("live migration requires two ready, schedulable nodes; found %d", len(nodes.Items)))
-			}
-			nodeNames := []string{nodes.Items[0].Name, nodes.Items[1].Name}
 
 			By("Creating a primary Layer 2 UDN with persistent IPs")
 			oc.CreateNamespaceUDN()
@@ -436,7 +450,7 @@ var _ = Describe("[sig-network][Feature:Layer2LiveMigration][Feature:baremetal][
 			By("Creating source-IP sniffers")
 			helperNS, err := f.CreateNamespace(ctx, f.BaseName+"-captures", nil)
 			Expect(err).NotTo(HaveOccurred(), "create capture namespace")
-			sniffer, err := startVMEgressCaptures(ctx, oc, helperNS.Name, nodes.Items)
+			sniffer, err := startVMEgressCaptures(ctx, oc, helperNS.Name, workers.Items[:2])
 			Expect(err).NotTo(HaveOccurred(), "start packet sniffers on %v", nodeNames)
 
 			virtClient, err := kubevirt.NewClient(oc, GinkgoT().TempDir())
