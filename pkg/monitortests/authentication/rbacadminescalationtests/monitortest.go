@@ -136,6 +136,13 @@ var trackedExceptions = []bindingException{
 		note:     "https://redhat.atlassian.net/browse/STOR-3226",
 	},
 	{
+		name:     "cluster-version-operator",
+		checkID:  clusterAdminCheckID,
+		roleRef:  "cluster-admin",
+		subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: "openshift-cluster-version", Name: "default"}},
+		note:     "https://redhat.atlassian.net/browse/OTA-2148",
+	},
+	{
 		name:     "cluster-version-operator-1",
 		checkID:  clusterAdminCheckID,
 		roleRef:  "cluster-admin",
