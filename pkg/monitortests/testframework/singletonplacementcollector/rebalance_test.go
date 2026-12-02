@@ -10,6 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
@@ -91,26 +94,53 @@ func readySingleton(namespace, name, nodeName string) []runtime.Object {
 	return objs
 }
 
-// replaceDeletedPods stands in for the ReplicaSet controller: every deleted pod gets a Ready
-// replacement in the same ReplicaSet.
-func replaceDeletedPods(t *testing.T, client *fake.Clientset) {
-	client.PrependReactor("delete", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
-		del := action.(clienttesting.DeleteAction)
-		obj, err := client.Tracker().Get(corev1.SchemeGroupVersion.WithResource("pods"), del.GetNamespace(), del.GetName())
+// evictPods stands in for the eviction subresource and the ReplicaSet controller: an evicted pod
+// is removed and, when replacementNode is not empty, a Ready replacement is created on that node
+// in the same ReplicaSet.
+func evictPods(t *testing.T, client *fake.Clientset, replacementNode string) {
+	client.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		if action.GetSubresource() != "eviction" {
+			return false, nil, nil
+		}
+		gvr := corev1.SchemeGroupVersion.WithResource("pods")
+		name := action.(clienttesting.CreateAction).GetObject().(*policyv1.Eviction).Name
+		obj, err := client.Tracker().Get(gvr, action.GetNamespace(), name)
 		require.NoError(t, err)
-		replacement := obj.(*corev1.Pod).DeepCopy()
-		replacement.Name += "-new"
-		replacement.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
-		require.NoError(t, client.Tracker().Add(replacement))
-		return false, nil, nil
+		require.NoError(t, client.Tracker().Delete(gvr, action.GetNamespace(), name))
+		if replacementNode != "" {
+			replacement := obj.(*corev1.Pod).DeepCopy()
+			replacement.Name += "-new"
+			replacement.Spec.NodeName = replacementNode
+			replacement.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+			require.NoError(t, client.Tracker().Add(replacement))
+		}
+		return true, nil, nil
 	})
 }
 
-func deletedPods(client *fake.Clientset) []string {
+// denyEvictions makes every eviction fail the way a violated PodDisruptionBudget does.
+func denyEvictions(client *fake.Clientset) {
+	client.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		if action.GetSubresource() != "eviction" {
+			return false, nil, nil
+		}
+		return true, nil, apierrors.NewTooManyRequests("Cannot evict pod as it would violate the pod's disruption budget.", 10)
+	})
+}
+
+// evictedPods returns the namespaces of the pods an eviction was requested for, and fails the
+// test if any pod was deleted directly, which would bypass PodDisruptionBudgets.
+func evictedPods(t *testing.T, client *fake.Clientset) []string {
 	var names []string
 	for _, action := range client.Actions() {
-		if del, ok := action.(clienttesting.DeleteAction); ok && action.GetResource().Resource == "pods" {
-			names = append(names, del.GetNamespace())
+		if action.GetResource().Resource != "pods" {
+			continue
+		}
+		if action.GetVerb() == "delete" {
+			t.Errorf("pod %s/%s was deleted directly instead of evicted", action.GetNamespace(), action.(clienttesting.DeleteAction).GetName())
+		}
+		if action.GetVerb() == "create" && action.GetSubresource() == "eviction" {
+			names = append(names, action.GetNamespace())
 		}
 	}
 	sort.Strings(names)
@@ -127,23 +157,34 @@ func TestRebalanceSingletons(t *testing.T) {
 		return objs
 	}
 
-	t.Run("deletes the excess from the overloaded master", func(t *testing.T) {
+	t.Run("evicts the excess from the overloaded master", func(t *testing.T) {
 		client := fake.NewSimpleClientset(overloaded(readyMasters())...)
-		replaceDeletedPods(t, client)
+		evictPods(t, client, "master-2")
 		require.NoError(t, rebalanceSingletons(context.Background(), client, time.Millisecond, time.Second))
-		// 4 pods over 3 masters: master-0 keeps 2, so one of its three equal pods is deleted (first by name)
-		assert.Equal(t, []string{"openshift-a"}, deletedPods(client))
+		// 4 pods over 3 masters: master-0 keeps 2, so one of its three equal pods is evicted (first by name)
+		assert.Equal(t, []string{"openshift-a"}, evictedPods(t, client))
+	})
+
+	t.Run("leaves pods whose eviction a PodDisruptionBudget denies", func(t *testing.T) {
+		client := fake.NewSimpleClientset(overloaded(readyMasters())...)
+		denyEvictions(client)
+		require.NoError(t, rebalanceSingletons(context.Background(), client, time.Millisecond, 50*time.Millisecond))
+		assert.Equal(t, []string{"openshift-a"}, evictedPods(t, client))
+		pods, err := client.CoreV1().Pods("openshift-a").List(context.Background(), metav1.ListOptions{})
+		require.NoError(t, err)
+		assert.Len(t, pods.Items, 1, "the denied pod must still be there")
 	})
 
 	t.Run("skips when a master is not ready", func(t *testing.T) {
 		client := fake.NewSimpleClientset(overloaded(readyMasters("master-2"))...)
-		replaceDeletedPods(t, client)
+		evictPods(t, client, "master-2")
 		require.NoError(t, rebalanceSingletons(context.Background(), client, time.Millisecond, time.Second))
-		assert.Empty(t, deletedPods(client))
+		assert.Empty(t, evictedPods(t, client))
 	})
 
 	t.Run("errors when no replacement pod comes up", func(t *testing.T) {
 		client := fake.NewSimpleClientset(overloaded(readyMasters())...)
+		evictPods(t, client, "")
 		err := rebalanceSingletons(context.Background(), client, time.Millisecond, 50*time.Millisecond)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "no ready replacement for openshift-a/a-abc123-xyz")
@@ -153,9 +194,17 @@ func TestRebalanceSingletons(t *testing.T) {
 		objs := overloaded(readyMasters())
 		objs[len(threeMasters())].(*appsv1.Deployment).Status.ReadyReplicas = 0
 		client := fake.NewSimpleClientset(objs...)
-		replaceDeletedPods(t, client)
+		evictPods(t, client, "master-2")
 		err := rebalanceSingletons(context.Background(), client, time.Millisecond, 50*time.Millisecond)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "deployment openshift-a/a not ready")
+	})
+
+	t.Run("errors when the replacement lands back on the overloaded master", func(t *testing.T) {
+		client := fake.NewSimpleClientset(overloaded(readyMasters())...)
+		evictPods(t, client, "master-0")
+		err := rebalanceSingletons(context.Background(), client, time.Millisecond, time.Second)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "did not improve placement")
 	})
 }
