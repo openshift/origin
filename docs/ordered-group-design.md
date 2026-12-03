@@ -52,7 +52,7 @@ var _ = g.Describe("[sig-auth][Serial] OIDC", g.OrderedGroup(), func() {
 - **Restore Ginkgo semantics, don't invent new ones.** Ginkgo's own parallel mode already hands a whole Ordered container to one process. openshift-tests should do the same.
 - **Keep the fork patch small and in `*_patch.go` files**, so rebasing onto upstream Ginkgo stays cheap.
 - **The fork reports facts; OTE decides what to group.** The fork describes every Ordered container and whether it opted in. OTE decides which containers get grouped. Moving from opt-in to "all `Ordered`" is then an OTE change, not a fork change.
-- **The only path v1 needs is origin's `run-test -n a -n b`.** origin doesn't use OTE's own scheduler (`run-suite`). Making it group-aware comes later.
+- **The only path v1 needs is origin's `run-test -n a -n b`.** origin doesn't use OTE's own scheduler (`run-suite`). Making it group-aware comes later. Until then, `run-suite` refuses groups instead of running them wrongly.
 
 ### v1 scope
 
@@ -60,10 +60,11 @@ In v1:
 - the `g.OrderedGroup()` decorator (opt-in only);
 - group info in the fork and in `list` output;
 - OTE runs a whole group in-process when `run-test` is given exactly the members of one group;
+- OTE `run-suite` fails when the selected tests include two or more members of one group (the guard), so the limitation is visible;
 - origin schedules, shards and runs each group as one unit and reports per-test results.
 
 Not in v1 (see [Next steps](#8-next-steps-after-v1)):
-- OTE `run-suite` grouping. Standalone extension suites keep running one `It` per process, as today.
+- OTE `run-suite` grouping. Standalone extension suites can't run groups yet; the guard makes them fail instead.
 - Retrying groups. Failed members are not retried.
 - Grouping plain `g.Ordered` containers.
 
@@ -132,9 +133,10 @@ openshift-tests run openshift/conformance/parallel                  (parent proc
 │     │  inside the child (OTE + fork):
 │     │    list specs again (BuildExtensionTestSpecsFromOpenShiftGinkgoSuite → fork WalkTests)
 │     │    select the requested names
-│     │    ExtensionTestSpecs.Run
-│     │      ├─ one spec                    → spec.Run       → fork Suite.RunSpec
-│     │      └─ all members of one group    → OrderedGroup.Run → fork Suite.RunSpecGroup (new)
+│     │    run-test picks the path
+│     │      ├─ anything else               → ExtensionTestSpecs.Run → spec.Run → fork Suite.RunSpec
+│     │      └─ all members of one group    → RunOrderedGroup → OrderedGroup.Run
+│     │                                         → fork Suite.RunSpecGroup              (new)
 │     │    print one ExtensionTestResult per test as JSONL
 │     ▼
 │  parse results → per-test state, monitor intervals, progress output
@@ -146,7 +148,7 @@ openshift-tests run openshift/conformance/parallel                  (parent proc
 ### Constraints that follow
 
 - **Each child process builds its own listing.** The child never receives group IDs, only test names. So a group ID only has to be consistent within one listing (see [Group ID](#group-id)).
-- **OTE has its own runner, `run-suite`,** which components use to run their suites standalone, outside origin. origin doesn't use it, and v1 leaves it unchanged.
+- **OTE has its own runner, `run-suite`,** which components use to run their suites standalone, outside origin. origin doesn't use it. In v1 it doesn't group, and it fails when the selected tests contain two or more members of one group. So a component can't opt in to `g.OrderedGroup()` for tests that its own CI runs with `run-suite` until next step 2.
 - **Old and new binaries mix in one payload, and that has to work.** A binary built with an older OTE has no `orderedGroup` field in its `list` output, so origin treats every test from it as an ordinary test, as today. Going the other way, an older origin ignores the unknown field, sends one name per child, and the binary runs it through the unchanged single-spec path. Neither direction breaks.
 - **Building a binary requires matching OTE and fork versions.** A component that bumps OTE must bump its fork `replace` line at the same time, otherwise it fails to compile (new fork API such as `RunSpecGroup` and `OrderedContainer`).
 - **Bumping OTE also bumps Ginkgo and Go.** OTE `main` pins a 2024 build of the fork (based on Ginkgo v2.21) and `go 1.23`. The new fork API only exists on the v2.32-based fork branch (`v2.32.0-openshift-5.1`), so the OTE change moves its pin there and raises `go` to 1.25 (the new code also uses `sync.WaitGroup.Go`). origin already uses the v2.32-based fork and Go 1.26, so origin is not affected. Other consumers of OTE are.
@@ -271,7 +273,8 @@ openshift-tests will do the same thing at a coarser level: origin hands a whole 
 | `orderedGroup` field in `list` output, `OrderedGroup.Run` hook | OTE | `pkg/extension/extensiontests/types.go` |
 | Collecting groups, placement and name checks, running a group, report matching | OTE | `pkg/ginkgo/ordered_group.go` (new) |
 | Serialised in-process runner, `SpecReport` conversion | OTE | `pkg/ginkgo/util.go` |
-| Running a whole group in-process in the child | OTE | `pkg/extension/extensiontests/spec.go` (`ExtensionTestSpecs.Run`) |
+| Running a whole group in-process in the child | OTE | `pkg/cmd/cmdrun/runtest.go`, `pkg/extension/extensiontests/spec.go` (`SharedOrderedGroup`, `RunOrderedGroup`) |
+| Refusing groups in `run-suite` (guard) | OTE | `pkg/cmd/cmdrun/runsuite.go`, helper in `pkg/extension/extensiontests/spec.go` |
 | Collapsing groups into units and expanding them back | origin | `pkg/test/ginkgo/test_suite.go`, wiring in `cmd_runsuite.go` |
 | Running a unit in one child, per-member results | origin | `pkg/test/ginkgo/test_runner.go`, `queue.go` |
 | Excluding group members from retries | origin | `pkg/test/ginkgo/cmd_runsuite.go` (`performRetries`) |
@@ -378,7 +381,7 @@ OTE formats the ID as a decimal string in its JSON. Node IDs start at 1, so an e
 
 ### 5.2 openshift-tests-extension
 
-v1 only adds what origin's child process needs. `run-suite` is unchanged.
+v1 only adds what origin's child process needs, plus a guard in `run-suite`.
 
 #### Types (`pkg/extension/extensiontests/types.go`)
 
@@ -421,21 +424,36 @@ type OrderedGroup struct {
   4. Converts each report with `specReportToResult`, and keeps the report's own start and end time. If `configureGinkgo` fails, every requested member fails with that error.
 - `Run` and `RunParallel` on each spec are unchanged.
 
-#### Running a group in the child (`pkg/extension/extensiontests/spec.go`, `ExtensionTestSpecs.Run`)
+#### Running a group in the child (`pkg/cmd/cmdrun/runtest.go`, `pkg/extension/extensiontests/spec.go`)
 
-This is the code origin's `run-test -n a -n b` child reaches. `Run` now has this structure:
-1. `NewScheduler(specs, ...)` runs first on every path, so the existing validation applies to groups too: nil specs, duplicate pointers, invalid resource demands. Nothing has run yet when it fails.
+Grouping happens **only in `run-test`**, the command origin's child runs. `ExtensionTestSpecs.Run`, which `run-suite` and custom runners use, never groups specs.
+
+`run-test` picks the path:
+```go
+if specs.SharedOrderedGroup() != nil {
+    _, err = specs.RunOrderedGroup(ctx, w)
+} else {
+    _, err = specs.Run(ctx, w, opts.concurrencyFlags.MaxConcurency)
+}
+```
+
+- **`SharedOrderedGroup()`** returns the group only when there are **at least two** specs, none of them nil, all sharing one non-empty `OrderedGroup.ID`, and each with a non-nil `OrderedGroup.Run`. Otherwise it returns nil. So a single requested member, members mixed with other specs, and members of different groups all go through `Run` exactly as today.
+- **`RunOrderedGroup(ctx, w)`** runs the members together. It returns an error if the specs are not a shared group.
+- **`Run(ctx, w, maxConcurrent, ...)`** is unchanged in behaviour: a single spec runs in-process, and several specs each spawn a child through `RunParallel`.
+
+Both share `execute`, which does the steps common to both paths:
+1. `NewScheduler(specs, ...)` validates the specs (nil specs, duplicate pointers, invalid resource demands) before anything runs. `RunOrderedGroup` doesn't dispatch through the scheduler. It only uses it for this validation.
 2. All `BeforeAll` hooks run.
-3. `specs.orderedGroup()` selects the group path. It needs **at least two** specs, all sharing one non-empty `OrderedGroup.ID`, and every one of them must have a non-nil `Run`.
-   - **Group path, `runOrderedGroup`:**
+3. The path-specific part runs:
+   - `Run` calls `runScheduled`, the existing worker loop.
+   - `RunOrderedGroup` calls `runOrderedGroup`:
      - If the context is already cancelled, nothing starts. This is the same as the scheduler.
      - Every member's `BeforeEach` hooks run, then `group.Run` is called once, then for each member in order:
        - a nil or missing result becomes a failure ("ordered group … produced no result for test …");
-       - `finalizeResult` runs;
-       - its `AfterEach` hooks run;
+       - `res.Name` is set to the member's name, so `AfterEach` sees it, also for failures created here;
+       - `finalizeResult` runs, then the member's `AfterEach` hooks;
        - the result is recorded.
      - `BeforeSpawn` hooks don't run, because nothing is spawned.
-   - **Otherwise, `runScheduled`:** the existing worker loop, unchanged in behaviour. A single spec runs in-process. Several specs each spawn a child through `RunParallel`. So a single requested member, members mixed with other specs, and members of different groups all run exactly as today.
 4. All `AfterAll` hooks run, including when the context was cancelled.
 5. `resultRecorder.finish()` returns the results, and an error if a terminal-lifecycle test failed.
 
@@ -448,12 +466,27 @@ Helpers extracted so both paths share them:
 
 The child gets `--timeout` set to the whole group's timeout (see 5.3). The group path doesn't apply per-spec timeouts.
 
+#### `run-suite` guard (`pkg/cmd/cmdrun/runsuite.go`) — not implemented yet
+
+`run-suite` runs every spec in its own child process. A test that opts in to `g.OrderedGroup()` and relies on shared `BeforeAll` state would silently break there: every `It` after the first would run without the earlier steps. Full grouping in `run-suite` is [next step 2](#8-next-steps-after-v1). Until then, `run-suite` refuses to run what it can't run correctly:
+
+- After the suite's specs are selected and before anything runs, group them by `OrderedGroup.ID`.
+- If any group has **two or more** selected members, fail with an error that names each such group (`OrderedGroup.Name`) and its member count, for example:
+  `ordered groups are only supported when run via openshift-tests: "[sig-x] Foo" (3 tests); remove g.OrderedGroup() or run the suite through openshift-tests`.
+- A group with only one selected member is allowed, because running it alone is already correct.
+- Put the check in one exported helper next to `SharedOrderedGroup`, for example `ExtensionTestSpecs.OrderedGroupsWithMultipleMembers()`, so custom runners can use it too. `Run` itself doesn't call it, because `run-test` with several names (for example a debug run) still goes through `Run` and should keep working.
+
+Why fail rather than warn: the only reason to opt in is to rely on shared state, so running such a group one `It` at a time gives misleading results. Failing makes the limitation visible when a component first opts in, not later as flaky tests.
+
 #### Unit tests
 
 `pkg/extension/extensiontests/ordered_group_test.go`:
-- All members of one group run with a single `Run` call, and nothing goes through the ordinary path.
+- `RunOrderedGroup`:
+  - all members of one group run with a single `Run` call, and nothing goes through the ordinary path;
+  - specs that aren't one shared group are rejected.
 - Missing results:
   - a nil result, or a result slice that is too short, fails the member and keeps its lifecycle;
+  - `AfterEach` sees the member name, also for a missing result;
   - a missing result for a blocking test fails the run.
 - Unknown result types are normalised to failed.
 - Each member's duration comes from its own timestamps.
@@ -461,8 +494,10 @@ The child gets `--timeout` set to the whole group's timeout (see 5.3). The group
   - `BeforeEach`/`AfterEach` run per member, and `BeforeAll`/`AfterAll` run once;
   - the hooks bracket the group run;
   - with a cancelled context nothing starts, but `AfterAll` still runs.
-- These all take the existing path: a single member, members mixed with other specs, members of different groups, members without an ID, and a member without a group runner.
-- Validation errors (a nil spec, a duplicate pointer, an invalid resource demand) are rejected before any hook or the group runner runs.
+- `Run` never groups, even for members of one group (`TestExtensionTestSpecs_Run_NeverGroups`).
+- `SharedOrderedGroup` returns nil for: a single member, members mixed with other specs, members of different groups, members without an ID, and members without a group runner.
+- Validation errors (a nil spec, a duplicate pointer) are rejected before any hook or the group runner runs.
+- To add with the guard: `run-suite` fails for a group with two or more selected members, names the group in the error, and passes for a single selected member and for specs without a group.
 
 `pkg/ginkgo/ordered_group_test.go`:
 - Placement validation, table-driven: not ordered; plain `Ordered`; opted-in outermost container; label on a nested container (error); label on a node that isn't Ordered (error).
@@ -563,10 +598,10 @@ The approach is correct if these hold. Each one says why it holds and where to c
 4. **The group ID is unique per container and consistent within one listing.**
    Why: it is the container's `Node.ID` from a global counter. All members of a container read the same node.
    Check: `UniqueNodeID()` in `internal/node.go`. Fork test: two groups from the same helper get different IDs.
-   **Not** guaranteed: the same ID in another process. Nothing may depend on that. To check, search OTE and origin for every use of `OrderedGroup.ID`. Each one must work on a single listing: origin's `collapseOrderedGroups` (keyed by binary too), OTE's `orderedGroups.byID` (filled during one walk) and `ExtensionTestSpecs.orderedGroup()` (compares specs from one listing).
+   **Not** guaranteed: the same ID in another process. Nothing may depend on that. To check, search OTE and origin for every use of `OrderedGroup.ID`. Each one must work on a single listing: origin's `collapseOrderedGroups` (keyed by binary too), OTE's `orderedGroups.byID` (filled during one walk) and `ExtensionTestSpecs.SharedOrderedGroup()` (compares specs from one listing).
 
 5. **The child runs exactly the requested members, in one Ginkgo run.**
-   Why: origin passes member names. OTE resolves them against its own listing (`FindSpecsByName` returns the registered spec pointers). `orderedGroup()` selects the group path, which calls `OrderedGroup.Run` once. That calls `RunSpecGroup` once, with the requested members in definition order.
+   Why: origin passes member names. OTE resolves them against its own listing (`FindSpecsByName` returns the registered spec pointers). `run-test` sees `SharedOrderedGroup()` and calls `RunOrderedGroup`, which calls `OrderedGroup.Run` once. That calls `RunSpecGroup` once, with the requested members in definition order.
    Check: the OTE unit test "all members of one group run with a single group Run call". Manually: `run-test -n a -n b` shows one "Running Suite" header and `BeforeAll` output once.
 
 6. **Every member gets exactly one result.**
@@ -590,6 +625,7 @@ The approach is correct if these hold. Each one says why it holds and where to c
 - If filtering removes the first members of a group, the remaining members run without the state those members would have set up. This is logged. It matches today's behaviour.
 - `[Early]`/`[Late]`/`[Serial]` tags that differ between members are merged into the unit name. A warning is logged. Put these tags on the container.
 - A failed member is not retried, and neither are the members skipped after it.
+- `run-suite` can't run groups. It fails when the selected tests include two or more members of one group.
 
 ---
 
@@ -606,6 +642,7 @@ The approach is correct if these hold. Each one says why it holds and where to c
 After `make openshift-tests`:
 1. `./openshift-tests list -o jsonl | jq 'select(.orderedGroup)'` shows the pilot specs with a shared ID and the `OrderedGroup` label.
 2. Moving `g.OrderedGroup()` to a nested container makes `list` fail with the placement error.
+   - With an OTE example binary that has a group: `run-suite` over a suite containing two of its members fails with the guard's error, and passes when only one member is selected.
 3. `./openshift-tests run-test -n "<it1>" -n "<it2>"` against a cluster: `BeforeAll` output appears once, results come back in definition order, and with a forced failure the later specs are reported as skipped.
 4. `./openshift-tests run openshift/conformance/serial --dry-run` (or `--run '<regex>'`) lists the members individually. A real run shows one `run-test` child with all member names, and individual JUnit entries per `It`.
 
@@ -634,10 +671,16 @@ In order. Each step can ship on its own.
    - Retry the unit only if `strategy.ShouldContinue` is true for **every** failed blocking member. With the "once" strategy, that means all of them are on the allowlist.
    - Rerun via `Retry()`, which must then deep-copy `members`.
    - Record attempts only for the members that failed originally, so `DecideOutcome` stays per test.
-2. **OTE `run-suite` grouping**, for extension binaries that run their own suites.
-   - Partition specs by `OrderedGroup.ID` into units. A unit counts as one against `--max-concurrency`.
+2. **OTE `run-suite` grouping**, for extension binaries that run their own suites. It replaces the v1 guard. Estimated at 1–2 days plus review. A working draft from before the v1 scope cut exists in OTE commit `a7d3a17` (in the reflog, not on a branch; save it before the reflog expires). It has `partitionIntoUnits`, `syntheticGroupSpec`, `runBeforeSpawnForGroup`, `SpawnProcessToRunTests` and `newTestResultsFromOutput`, written against the earlier per-spec `RunGroup` API.
+   - Partition specs by `OrderedGroup.ID` into units inside `Run`'s scheduled path. A unit counts as one against `--max-concurrency`.
    - Add a spawning hook next to `OrderedGroup.Run`, for example `OrderedGroup.RunParallel`. `extensiontests` cannot import `pkg/ginkgo`, so spawning goes through a hook, backed by a multi-name `SpawnProcessToRunTests` in `parallel.go`.
-   - Merge the members' `BeforeSpawn` env and timeouts.
+   - Merge the members' `BeforeSpawn` env and timeouts. Two members setting the same env key to different values is an error.
+   - Merge the scheduling resources for the unit:
+     - conflicts and taints: union;
+     - resource pools: max per pool, because members run one after another;
+     - timeout: the sum;
+     - **tolerations: intersection**, so the unit only runs under a taint every member tolerates. The `a7d3a17` draft uses a union here, which is a bug.
+   - If the child times out partway, members without a result fail, with the child's output attached.
    - Export the isolation, resource-pool and timeout merging as helpers, and switch origin's `collapseOrderedGroups` to them, so the merge logic exists once.
 3. **Group all `Ordered` containers.**
    - Add an OTE option such as `ext.GroupAllOrderedContainers()` to `BuildExtensionTestSpecsFromOpenShiftGinkgoSuite`. With it, `orderedGroups.add` groups every spec where `OrderedContainer()` is ok, not only where `MarkedOrderedGroup` is set. No fork change is needed.
@@ -658,7 +701,7 @@ The `orderedGroup` field in `list` output keeps its name and meaning through all
 | Repository | Branch | Commits | Matches this design |
 |---|---|---|---|
 | `onsi-ginkgo` | `ordered-group` (on `v2.32.0-openshift-5.1`) | `92bc612` (fixes tests failing on a downstream fork checkout), `16defe9` (the feature) | yes |
-| `openshift-tests-extension` | `ordered-group-support` | `e5a101b`, `3234ac1`, `0bb3df7` | yes |
+| `openshift-tests-extension` | `ordered-group-support` | `e5a101b`, `3234ac1`, `0bb3df7`, `e11fce2` | yes, except the `run-suite` guard |
 | `origin` | `ordered-group-origin` | | partly, see below |
 
 Open items before the PRs can merge:
@@ -668,6 +711,7 @@ Open items before the PRs can merge:
   - The working tree has an uncommitted change to `integration/_fixtures/version_mismatch_fixture/go.mod` (`go 1.19` to `go 1.23.0`). Revert it or commit it on purpose.
   - Decide whether `92bc612` goes in with the feature PR or as its own PR.
 - **OTE:**
+  - Implement the `run-suite` guard and its tests (see [`run-suite` guard](#run-suite-guard-pkgcmdcmdrunrunsuitego--not-implemented-yet)).
   - The `replace` line points at the personal fork (`github.com/tchap/onsi-ginkgo/v2`). Switch it to `openshift/onsi-ginkgo` once the fork PR merges.
   - The branch bundles the Ginkgo base upgrade (v2.21-based fork to v2.32-based fork), the `go 1.23` to `go 1.25` bump, and the resulting vendor churn with the feature. Consider landing the dependency bump as its own PR first, so the feature PR stays reviewable and the bump can be reverted on its own (see [Constraints](#constraints-that-follow)).
 - **origin:**
