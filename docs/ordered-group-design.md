@@ -111,39 +111,65 @@ origin vendors both OTE and the fork (`vendor/github.com/openshift-eng/openshift
 
 ### Run time
 
-origin and the extension binaries share no Go code at run time. They talk only through the CLI and JSON contract defined by OTE. The steps this design adds are marked.
+origin and the extension binaries share no Go code at run time. They talk only through the CLI and JSON contract defined by OTE.
+
+**Processes.** A run involves three kinds of processes. Each has its own memory and its own Ginkgo suite, so Ginkgo state never crosses a process boundary.
+
+| Process | Executable | How many | Lives for | Runs |
+|---|---|---|---|---|
+| **P0, parent** | `openshift-tests run <suite>` | 1 | the whole run | origin's orchestration: discovery, filtering, scheduling, result handling. **No test code.** |
+| **P1, list child** | `<binary> info` / `<binary> list` | 2 per binary | seconds | builds the Ginkgo tree and prints metadata. **No test code.** |
+| **P2, run-test child** | `<binary> run-test -n …` | 1 per test, or **1 per group unit** | one test, or one whole group | the test code: `BeforeAll`, every `It`, `AfterAll`, in one Ginkgo run |
+
+For origin's own tests, `<binary>` is `openshift-tests` itself (`os.Args[0]`). It's the same executable as P0, but P1 and P2 are still separate processes.
+
+Steps this design adds are marked `(new)`.
 
 ```
-openshift-tests run openshift/conformance/parallel                  (parent process, origin)
-│
-├─ ExtractAllTestBinaries: pull the *-tests-ext.gz binaries out of the release payload images.
-│  The list is extensionBinaries in pkg/test/extensions/binary.go; its first entry is
-│  os.Args[0], meaning openshift-tests itself, for origin's own tests.
-│
-├─ for each binary:  <binary> info            → component, suites
-│                    <binary> list -o jsonl   → one ExtensionTestSpec per line
-│                                               (name, labels, lifecycle, resources, ...;
-│                                                with this design also orderedGroup)
-│
-├─ filter by suite → [collapse ordered groups] → shuffle → shard → bucket (early/late/serial/...)
-│
-├─ queue: for each test (or group unit), in parallel up to --max-parallel-tests:
-│     <binary> run-test -n <name> [-n <name> ...] -o jsonl                 (child process)
-│     │
-│     │  inside the child (OTE + fork):
-│     │    list specs again (BuildExtensionTestSpecsFromOpenShiftGinkgoSuite → fork WalkTests)
-│     │    select the requested names
-│     │    run-test picks the path
-│     │      ├─ anything else               → ExtensionTestSpecs.Run → spec.Run → fork Suite.RunSpec
-│     │      └─ all members of one group    → RunOrderedGroup → OrderedGroup.Run
-│     │                                         → fork Suite.RunSpecGroup              (new)
-│     │    print one ExtensionTestResult per test as JSONL
-│     ▼
-│  parse results → per-test state, monitor intervals, progress output
-│
-├─ retries (performRetries), [expand groups back to members before results are processed]
-└─ JUnit, summaries, retry statistics
+╔═ P0: parent ═══ openshift-tests run openshift/conformance/parallel ══════ origin ═════════╗
+║                                                                                           ║
+║  ExtractAllTestBinaries: pull the *-tests-ext.gz binaries out of the release payload      ║
+║  images (extensionBinaries in pkg/test/extensions/binary.go; the first entry is           ║
+║  os.Args[0], meaning openshift-tests itself, for origin's own tests)                      ║
+║                                                                                           ║
+║  for each binary, exec:                                                                   ║
+║    ┌─ P1: <binary> info ─────────────┐  ┌─ P1: <binary> list -o jsonl ──────────────────┐ ║
+║    │ component, suites               │  │ builds the Ginkgo tree (WalkTests), prints    │ ║
+║    └─────────────────────────────────┘  │ one ExtensionTestSpec per line, including     │ ║
+║                                         │ orderedGroup {id, name}               (new)   │ ║
+║                                         │ group IDs are valid only for this listing     │ ║
+║                                         └───────────────────────────────────────────────┘ ║
+║                                                                                           ║
+║  filter by suite → collapse ordered groups into units (new) → shuffle → shard → bucket    ║
+║                                                                                           ║
+║  queue: up to --max-parallel-tests P2 children at a time, one per test or unit:           ║
+║    ┌─ P2: <binary> run-test -n <name> [-n <name> …] -o jsonl ── OTE + Ginkgo fork ──────┐ ║
+║    │  builds the Ginkgo tree again, as its own listing; it gets names, never IDs        │ ║
+║    │  selects the requested specs by name                                               │ ║
+║    │  run-test picks the path:                                                          │ ║
+║    │   ├─ one name, or names that aren't one group                                      │ ║
+║    │   │     → ExtensionTestSpecs.Run → spec.Run → Suite.RunSpec                        │ ║
+║    │   │       (with several names, Run spawns one more run-test process per spec;      │ ║
+║    │   │        origin never sends such a mix)                                          │ ║
+║    │   └─ all names are members of one group                                    (new)   │ ║
+║    │         → RunOrderedGroup → OrderedGroup.Run → Suite.RunSpecGroup                  │ ║
+║    │           BeforeAll, It 1 … It N, AfterAll: all in THIS process, one Ginkgo run    │ ║
+║    │  prints one ExtensionTestResult per test as JSONL, then exits                      │ ║
+║    └────────────────────────────────────────────────────────────────────────────────────┘ ║
+║  parses the JSONL → per-test state, monitor intervals, progress output                    ║
+║                                                                                           ║
+║  retries (each retry is a new P2), expand units back into members (new),                  ║
+║  JUnit, summaries, retry statistics                                                       ║
+╚═══════════════════════════════════════════════════════════════════════════════════════════╝
 ```
+
+What this means:
+- **Shared state lives only in P2.** Variables set in `BeforeAll`, clients and namespaces exist only in the P2 process running the group. They are gone when P2 exits. That's why a whole group must go to **one** P2. A group split over two P2s (by sharding, bucketing, or a partial retry) would run its later `It`s without the earlier steps.
+- **P0 never runs test code.** It only sees names, metadata and JSON results. Grouping in P0 is scheduling (deciding which names go to which P2), not execution.
+- **Every P1 and P2 rebuilds the Ginkgo tree from scratch.** IDs from P1's listing mean nothing in P2. P2 identifies members by name and builds its own groups.
+- **Today, each `It` gets its own P2.** That is the bug this design fixes: `BeforeAll` runs once per P2, so once per `It`.
+
+`run-suite` (OTE's own standalone runner, not used by origin) has the same shape, with the `run-suite` process in the place of P0. In v1 it still sends one name per child, which is why it refuses groups (see the [`run-suite` guard](#run-suite-guard-pkgcmdcmdrunrunsuitego--not-implemented-yet)).
 
 ### Constraints that follow
 
