@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	o "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/kubernetes/test/e2e/framework"
 	"k8s.io/kubernetes/test/e2e/upgrades"
@@ -76,6 +78,32 @@ func (h *HAProxyVersionUpgradeTest) Skip(upgctx upgrades.UpgradeContext) bool {
 	defer cancel()
 
 	oc := exutil.NewCLIForMonitorTest(h.Name() + "-skip").AsAdmin()
+
+	var versionSetMinorChange bool
+	if h.Mode != HAProxyUpgradeModeUnset {
+		// A pinned version could be deprecated and then dropped by a release we never
+		// stop at, either in a multi-hop chain or in a forced skip-level jump
+		// (e.g. 4.22 -> 5.1), so only single minor steps are safe.
+		//
+		// Checking for Force instead would not work: the upgrade suite always forces,
+		// because CI payloads are neither signed nor part of the update graph, so the
+		// release distance is what tells a safe upgrade apart. CI also passes the target
+		// as a pull-spec, hence the need to read its version from the release image.
+		hops, err := resolveUpgradeVersions(ctx, oc, upgctx)
+		if err != nil {
+			h.precheckErr = fmt.Errorf("error resolving upgrade versions: %w", err)
+			return false
+		}
+		if len(hops) > 2 {
+			framework.Logf("skipping: cannot test a multi-hop upgrade with HAProxy pinned. mode=%q, versions=%v", h.Mode, hops)
+			return true
+		}
+		if len(hops) == 2 && !isSingleMinorStep(hops[0], hops[1]) {
+			framework.Logf("skipping: cannot test a skip-level upgrade with HAProxy pinned. mode=%q, from=%s, to=%s", h.Mode, hops[0], hops[1])
+			return true
+		}
+		versionSetMinorChange = len(hops) == 2 && (hops[0].Major() != hops[1].Major() || hops[0].Minor() != hops[1].Minor())
+	}
 	hasField, err := apiHasHAProxyVersionField(ctx, oc)
 	if err != nil {
 		h.precheckErr = fmt.Errorf("error checking for HAProxy version API: %w", err)
@@ -98,12 +126,11 @@ func (h *HAProxyVersionUpgradeTest) Skip(upgctx upgrades.UpgradeContext) bool {
 		return true
 	}
 
-	if h.Mode == HAProxyUpgradeModeNonDefault && len(versions.getNonDefaultUpgradeableVersions()) == 0 {
-		// Strictly, only a y-stream upgrade could drop this version, but Skip() cannot
-		// reliably tell y-stream from z-stream before the upgrade completes (the target
-		// may be given as a pull-spec, not a parseable Version), so we skip conservatively
-		// regardless of upgrade type.
-		framework.Logf("skipping: cannot use non default: the only available non default version is deprecated")
+	if h.Mode == HAProxyUpgradeModeNonDefault && versionSetMinorChange && len(versions.getNonDefaultUpgradeableVersions()) == 0 {
+		// A deprecated version can be dropped by the next minor release. The ingress
+		// operator would block that upgrade with Upgradeable=False, but the suite forces
+		// it through. A z-stream upgrade keeps deprecated versions, so it is still tested.
+		framework.Logf("skipping: cannot use non default: the only available non default version is deprecated and the upgrade changes the minor version")
 		return true
 	}
 
@@ -132,7 +159,13 @@ func (h *HAProxyVersionUpgradeTest) Setup(ctx context.Context, f *framework.Fram
 	case HAProxyUpgradeModeDefault:
 		haproxyVersion = h.versionConfig.defaultVersion
 	case HAProxyUpgradeModeNonDefault:
-		haproxyVersion = h.versionConfig.getNonDefaultUpgradeableVersions()[0]
+		// Skip() guarantees a non-deprecated version on minor upgrades;
+		// z-stream upgrades can fall back to a deprecated one.
+		if upgradeable := h.versionConfig.getNonDefaultUpgradeableVersions(); len(upgradeable) > 0 {
+			haproxyVersion = upgradeable[0]
+		} else {
+			haproxyVersion = h.versionConfig.getNonDefaultVersions()[0]
+		}
 	default:
 		framework.Failf("unsupported test mode: %q", h.Mode)
 	}
@@ -358,4 +391,87 @@ func (h *haproxyVersionConfig) getNonDefaultUpgradeableVersions() []operatorv1.H
 	return slices.DeleteFunc(slices.Clone(h.availableVersions), func(v operatorv1.HAProxyVersion) bool {
 		return v == h.defaultVersion || slices.Contains(h.deprecatedVersions, v)
 	})
+}
+
+// crossMajorTargets maps the last minors of a major release to the minor of the next
+// major release they upgrade to, since the 4.x and 5.x streams overlap.
+var crossMajorTargets = map[uint]map[uint]uint{
+	4: {22: 0, 23: 1},
+}
+
+// isSingleMinorStep reports whether to is the same or the next minor release of from.
+func isSingleMinorStep(from, to *version.Version) bool {
+	switch to.Major() {
+	case from.Major():
+		return to.Minor() <= from.Minor()+1
+	case from.Major() + 1:
+		if targets, ok := crossMajorTargets[from.Major()]; ok {
+			next, ok := targets[from.Minor()]
+			return ok && to.Minor() == next
+		}
+		return to.Minor() == 0
+	}
+	return false
+}
+
+// resolveUpgradeVersions returns the version of every hop, reading it from the release
+// payload when the hop was given as a pull-spec.
+func resolveUpgradeVersions(ctx context.Context, oc *exutil.CLI, upgctx upgrades.UpgradeContext) ([]*version.Version, error) {
+	var hops []*version.Version
+	for _, vc := range upgctx.Versions {
+		if len(vc.Version.Components()) > 0 {
+			v := vc.Version
+			hops = append(hops, &v)
+			continue
+		}
+		if vc.NodeImage == "" {
+			return nil, fmt.Errorf("upgrade hop has neither a version nor an image")
+		}
+		raw, err := releaseVersionFromImage(ctx, oc, vc.NodeImage)
+		if err != nil {
+			return nil, err
+		}
+		v, err := version.ParseGeneric(raw)
+		if err != nil {
+			return nil, fmt.Errorf("parsing version %q of %s: %w", raw, vc.NodeImage, err)
+		}
+		hops = append(hops, v)
+	}
+	return hops, nil
+}
+
+// releaseVersionFromImage reads the release version from a payload pull-spec.
+func releaseVersionFromImage(ctx context.Context, oc *exutil.CLI, image string) (string, error) {
+	args := []string{image, "-o=jsonpath={.metadata.version}"}
+	// ci-op-* and quay payloads usually allow anonymous pulls; fall back to the cluster pull secret.
+	out, err := oc.Run("adm", "release", "info").Args(args...).WithContext(ctx).Output()
+	if err == nil && strings.TrimSpace(out) != "" {
+		return strings.TrimSpace(out), nil
+	}
+	secret, serr := oc.AdminKubeClient().CoreV1().Secrets("openshift-config").Get(ctx, "pull-secret", metav1.GetOptions{})
+	if serr != nil {
+		return "", fmt.Errorf("release info for %s failed (%v) and pull secret is unavailable: %w", image, err, serr)
+	}
+	f, err := os.CreateTemp("", "haproxy-upgrade-pull-secret")
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if err := os.Remove(f.Name()); err != nil {
+			framework.Logf("failed to remove temporary pull secret %s: %v", f.Name(), err)
+		}
+	}()
+	_, err = f.Write(secret.Data[".dockerconfigjson"])
+	cerr := f.Close()
+	if err != nil {
+		return "", err
+	}
+	if cerr != nil {
+		return "", cerr
+	}
+	out, err = oc.Run("adm", "release", "info").Args(append(args, "--registry-config", f.Name())...).WithContext(ctx).Output()
+	if err != nil {
+		return "", fmt.Errorf("release info for %s: %w", image, err)
+	}
+	return strings.TrimSpace(out), nil
 }

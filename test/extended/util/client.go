@@ -102,6 +102,8 @@ type CLI struct {
 	stdin              *bytes.Buffer
 	stdout             io.Writer
 	stderr             io.Writer
+	// ctx, when set, kills the command once it is done.
+	ctx context.Context
 
 	// env allows setting environment variables for the command (when nil, the environment
 	// is inherited from the current process)
@@ -1036,6 +1038,13 @@ func (c *CLI) InputString(input string) *CLI {
 	return c
 }
 
+// WithContext kills the command when ctx is done. Call it on the CLI returned by Run(),
+// since Run() does not carry it over.
+func (c *CLI) WithContext(ctx context.Context) *CLI {
+	c.ctx = ctx
+	return c
+}
+
 // Args sets the additional arguments for the OpenShift CLI command
 func (c *CLI) Args(args ...string) *CLI {
 	c.commandArgs = args
@@ -1080,7 +1089,12 @@ func (c *CLI) start(stdOutBuff, stdErrBuff *bytes.Buffer) (*exec.Cmd, error) {
 	if c.verbose {
 		fmt.Printf("DEBUG: oc %s\n", c.printCmd())
 	}
-	cmd := exec.Command(c.execPath, c.finalArgs...)
+	var cmd *exec.Cmd
+	if c.ctx != nil {
+		cmd = exec.CommandContext(c.ctx, c.execPath, c.finalArgs...)
+	} else {
+		cmd = exec.Command(c.execPath, c.finalArgs...)
+	}
 	cmd.Stdin = c.stdin
 	// Redact any bearer token information from the log.
 	// Only log if showInfo is enabled (controlled by util_otp)
