@@ -607,7 +607,8 @@ var staticSuites = []ginkgo.TestSuite{
 		cluster-wide configuration changes or full worker pool rollouts. The NodeResource pool
 		reuses all plain, schedulable Ready workers when available; otherwise a worker MachineSet is cloned
 		where the platform can provision nodes. Bare metal skips the bucket if no workers are
-		available. Tests run in parallel across pool nodes using the NodeResource scheduler.
+		available. Tests run in parallel across pool nodes; tests that change MCPs serialize with
+		each other through the NodeResource scheduler.
 		`),
 		Qualifiers: []string{
 			`name.contains("[Suite:openshift/nodes/isolated")`,

@@ -21,7 +21,7 @@ import (
 // MachineConfigPool containing a single worker node. Using a custom pool
 // avoids rebooting all workers and makes the test significantly faster.
 var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] Kubelet TLS configuration",
-	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=kubeletconfig_tls"),
+	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=kubeletconfig_tls", "NodeResourceMCP"),
 	func() {
 		var (
 			oc                = exutil.NewCLIWithoutNamespace("node-kubeletconfig-tls")

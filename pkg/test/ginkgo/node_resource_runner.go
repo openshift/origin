@@ -41,12 +41,15 @@ const (
 	NodeResourceLabel          = "NodeResource"
 	NodeResourceNumNodesPrefix = "NodeResourceNumNodes="
 	NodeResourceNamePrefix     = "NodeResourceName="
+	// NodeResourceMCPLabel serializes tests that change worker MCP membership or configuration.
+	NodeResourceMCPLabel = "NodeResourceMCP"
 )
 
 type nodeResourceConfig struct {
 	numNodes int
 	label    string
 	isAll    bool
+	mcp      bool
 }
 
 // parseNodeResourceFromSpec extracts NodeResource config from test.spec.Labels.
@@ -87,6 +90,9 @@ func parseNodeResourceFromSpec(test *testCase) (*nodeResourceConfig, error) {
 		if strings.HasPrefix(l, NodeResourceNamePrefix) {
 			cfg.label = strings.TrimPrefix(l, NodeResourceNamePrefix)
 		}
+		if l == NodeResourceMCPLabel {
+			cfg.mcp = true
+		}
 	}
 	if cfg.label == "" {
 		return nil, fmt.Errorf("test %q has NodeResource label but missing NodeResourceName=", test.name)
@@ -103,6 +109,7 @@ type nodeResourceScheduler struct {
 	kubeClient  kubernetes.Interface
 	workerNodes []string
 	reservedBy  map[string]string // in-flight test only (node -> NodeResourceName)
+	mcpInFlight bool              // serialize tests that change worker MCP membership/config
 	quarantined map[string]string // stale label, not schedulable; does not block stall detection
 	tests       []*testCase
 	configs     map[string]*nodeResourceConfig
@@ -213,6 +220,10 @@ func (nrs *nodeResourceScheduler) GetNextTestToRun(ctx context.Context) *testCas
 			test := nrs.tests[i]
 			cfg := nrs.configs[test.name]
 
+			if cfg.mcp && nrs.mcpInFlight {
+				continue
+			}
+
 			// Skip if this label is already reserved by a running test
 			if nrs.isLabelReservedLocked(cfg.label) {
 				continue
@@ -254,6 +265,9 @@ func (nrs *nodeResourceScheduler) GetNextTestToRun(ctx context.Context) *testCas
 
 			for _, nodeName := range reserved {
 				nrs.reservedBy[nodeName] = cfg.label
+			}
+			if cfg.mcp {
+				nrs.mcpInFlight = true
 			}
 
 			nrs.tests = append(nrs.tests[:i], nrs.tests[i+1:]...)
@@ -336,6 +350,9 @@ func (nrs *nodeResourceScheduler) MarkTestComplete(test *testCase) {
 		if quarantined[nodeName] {
 			nrs.quarantined[nodeName] = cfg.label
 		}
+	}
+	if cfg.mcp {
+		nrs.mcpInFlight = false
 	}
 	nrs.lastProgress = time.Now()
 	nrs.cond.Broadcast()
@@ -582,9 +599,9 @@ func executeNodeResourceTests(
 	logrus.Infof("NodeResource bucket: %d test(s) on %d pool node(s), parallelism=%d",
 		len(tests), parallelism, parallelism)
 
-	// Run on the dedicated pool with pool-wide parallelism. Mutual exclusion is
-	// enforced by the scheduler via NodeResourceName (same-name tests never
-	// overlap) and node count, not the global [Serial] convention.
+	// Run on the pool with pool-wide parallelism. The scheduler prevents overlap
+	// for same-name tests and serializes MCP-changing tests via NodeResourceMCP;
+	// the global [Serial] convention is not used here.
 	runNodeResourceSchedulerPhase(ctx, tests, parallelism, kubeClient, pool.nodeNames,
 		commandContext, testOutput, maybeAbortOnFailureFn)
 }

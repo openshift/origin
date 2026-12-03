@@ -19,7 +19,8 @@ Runs serially (Parallelism: 1).
 Single-node isolated tests that require exclusive access to a worker node. The suite
 reuses all plain, schedulable Ready workers when available; otherwise it provisions a worker pool
 where the platform supports adding nodes. On bare metal, tests are skipped if no workers
-are available. NodeResource tests run in parallel across the selected workers.
+are available. NodeResource tests run in parallel across the selected workers, but tests
+that change MachineConfigPools serialize with each other.
 
 - **kubeletconfig_features.go** - Tests applying KubeletConfig to custom machine config pools, requires node reboots
 - **kubeletconfig_tls.go** - Kubelet TLS configuration upgrade from 1.2 to 1.3 on a custom pool
@@ -124,7 +125,7 @@ The `openshift/disruptive-longrunning` suite runs cluster-wide disruptive tests 
 The `openshift/nodes/isolated` suite reuses all plain, schedulable Ready workers already in the cluster.
 If none are available, it provisions a worker pool where the platform supports adding nodes;
 on bare metal, the NodeResource tests are skipped. Tests run in parallel via the NodeResource
-scheduler.
+scheduler; tests that change MachineConfigPools serialize with each other.
 
 ```bash
 ./openshift-tests run "openshift/nodes/isolated" --cluster-stability=Disruptive
@@ -146,7 +147,7 @@ scheduler.
 ### Adding Tests
 
 - **Cluster-wide disruptive tests** (full worker/master MCP rollouts): tag with `[Suite:openshift/disruptive-longrunning]`.
-- **Single-node isolated tests** (custom MCP on one node): tag with `[Suite:openshift/nodes/isolated]` and `g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=<your_label>")`.
+- **Single-node isolated tests** (custom MCP on one node): tag with `[Suite:openshift/nodes/isolated]` and `g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=<your_label>", "NodeResourceMCP")` when the test changes MCP membership or configuration.
 
 Before submitting a PR, run the relevant payload job and include the results:
 

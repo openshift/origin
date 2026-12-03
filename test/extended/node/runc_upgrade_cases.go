@@ -100,7 +100,7 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node][OCPFeatureGate:OS
 	})
 
 	g.It("blocks RHCOS 9 to 10 osImageStream upgrade when ContainerRuntimeConfig sets runc default runtime",
-		g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=runc_upgrade"),
+		g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=runc_upgrade", "NodeResourceMCP"),
 		ote.Informing(), func(ctx context.Context) {
 			// MCO's machineconfigpool-osimagestream-reference-validation rejects pools
 			// pinned to rhel-9 when the cluster default OS stream is rhel-10/centos-10
@@ -163,7 +163,7 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node][OCPFeatureGate:OS
 		})
 
 	g.It("allows RHCOS 9 to 10 osImageStream upgrade when default runtime is crun",
-		g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=runc_upgrade"),
+		g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=runc_upgrade", "NodeResourceMCP"),
 		ote.Informing(), func(ctx context.Context) {
 			// MCO's machineconfigpool-osimagestream-reference-validation rejects pools
 			// pinned to rhel-9 when the cluster default OS stream is rhel-10/centos-10
@@ -210,7 +210,7 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node][OCPFeatureGate:OS
 		})
 
 	g.It("blocks RHCOS 9 to 10 upgrade when MachineConfig osImageURL targets RHEL 10 and ContainerRuntimeConfig sets runc default runtime",
-		g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=runc_upgrade"),
+		g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=runc_upgrade", "NodeResourceMCP"),
 		ote.Informing(), func(ctx context.Context) {
 			// Pinning a rhel-10-default node to RHCOS 9 is a RHEL 10 -> 9 downgrade, which is
 			// unsupported (OCPBUGS-129614). MCO rejects it for osImageStream but not yet for an
