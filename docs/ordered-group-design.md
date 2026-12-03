@@ -217,6 +217,20 @@ A `Suite` (`internal/suite.go`) goes through three phases (`PhaseBuildTopLevel`,
 2. **Build tree.** `BuildTree()` pushes each top-level container, which runs its body, which creates and pushes the child nodes, recursively. This is where Ginkgo checks the rules, for example "BeforeAll must be inside an Ordered container" (`PushNode`).
 3. **Run.** Specs are generated from the tree, ordered, and executed.
 
+**Which process reaches which phase** (processes as in [Run time](#run-time)):
+
+| Phase | P0 (`openshift-tests run`) | P1 (`list`, `info`) | P2 (`run-test`) |
+|---|---|---|---|
+| 1. Build top level | yes, for origin's tests | yes | yes |
+| 2. Build tree | yes, for origin's tests | yes | yes |
+| 3. Run | no | no | **yes, only here** |
+
+- Phase 1 is Go package initialisation, so it happens in every process that executes the binary. P0 *is* `openshift-tests`, which imports all of origin's test packages (`test/extended/include.go`).
+- Phase 2 also happens in P0. origin's `main` calls `InitializeOpenShiftTestsExtensionFramework()` for every subcommand (`cmd/openshift-tests/openshift-tests.go`), which calls `BuildExtensionTestSpecsFromOpenShiftGinkgoSuite`, then `configureGinkgo`, then `BuildTree()`. P0 never reaches phase 3.
+- External extension binaries are never executed by P0, so for them only P1 and P2 apply.
+
+Consequence for test authors: **container bodies run in every process**, including P0 and each `list`, before any test targets a cluster. This is all code inside a `Describe` that isn't in an `It` or a setup node. Only `It`s and setup nodes (`BeforeAll`, `BeforeEach`, `AfterAll`, ...) run in P2, during phase 3. So state shared by a group must be created in `BeforeAll`, not in the container body. That is exactly what grouping makes work.
+
 A suite is meant to run **once per process**. `RunSpec`/`RunSpecGroup` (`internal/suite_patch.go`) panic unless the suite is in `PhaseBuildTree`, and switch it to `PhaseRun`. OTE's `configureGinkgo` would call `BuildTree()` again for a second run, but the tree is not reset, so a second run in the same process is not something to rely on. The design keeps this rule: a `run-test` child makes exactly one Ginkgo run (one `RunSpec` or one `RunSpecGroup` call).
 
 ### Specs
@@ -547,7 +561,7 @@ The idea: right after filtering, each group is collapsed into a single **group u
 - Add `collapseOrderedGroups(tests []*testCase) []*testCase`, keyed by `binary + OrderedGroup.ID`. The unit takes the place of its first member.
   - `name` is the group `Name`, followed by the union of all `[...]` tags in the member names (`[Serial]`, `[Early]`, `[Late]`, `[sig-*]`, `[Suite:*]`, `[Disruptive]`). That way name-based bucketing (`cmd_runsuite.go:581-660`) and `isSerialTest` (`queue.go:304`) work unchanged.
   - Log a warning when members disagree on scheduling tags (`[Serial]`, `[Early]`, `[Late]`, `[Disruptive]`). In particular `[Early]` and `[Late]` in one group makes the bucket depend on the order of the checks. Rule for test authors: put scheduling tags on the group container.
-  - `spec` is a copy of the first member's spec with the members' `Resources.Isolation` (conflicts, taints, tolerations) merged, so `queue.go` honours the union.
+  - `spec` is a copy of the first member's spec with the members' `Resources.Isolation` merged, so `queue.go` honours it: union of conflicts and taints, **intersection of tolerations** (the unit may only run under a taint every member tolerates).
   - `binary` is shared by all members.
   - If a group contains NodeResource tests, log a warning and do not collapse it. Nothing does this today.
   - If some members of a group were filtered out (suite selection, `--run`), collapse the rest and log a warning. The remaining members run without the earlier steps. That is no worse than today, but it should be visible.
@@ -697,17 +711,48 @@ In order. Each step can ship on its own.
    - Retry the unit only if `strategy.ShouldContinue` is true for **every** failed blocking member. With the "once" strategy, that means all of them are on the allowlist.
    - Rerun via `Retry()`, which must then deep-copy `members`.
    - Record attempts only for the members that failed originally, so `DecideOutcome` stays per test.
-2. **OTE `run-suite` grouping**, for extension binaries that run their own suites. It replaces the v1 guard. Estimated at 1–2 days plus review. A working draft from before the v1 scope cut exists in OTE commit `a7d3a17` (in the reflog, not on a branch; save it before the reflog expires). It has `partitionIntoUnits`, `syntheticGroupSpec`, `runBeforeSpawnForGroup`, `SpawnProcessToRunTests` and `newTestResultsFromOutput`, written against the earlier per-spec `RunGroup` API.
-   - Partition specs by `OrderedGroup.ID` into units inside `Run`'s scheduled path. A unit counts as one against `--max-concurrency`.
-   - Add a spawning hook next to `OrderedGroup.Run`, for example `OrderedGroup.RunParallel`. `extensiontests` cannot import `pkg/ginkgo`, so spawning goes through a hook, backed by a multi-name `SpawnProcessToRunTests` in `parallel.go`.
-   - Merge the members' `BeforeSpawn` env and timeouts. Two members setting the same env key to different values is an error.
-   - Merge the scheduling resources for the unit:
+2. **OTE `run-suite` grouping**, for extension binaries that run their own suites. It replaces the v1 guard. Estimated at 2–3 days plus review, because it restructures `ExtensionTestSpecs.Run` around execution units. A working draft from before the v1 scope cut exists in OTE commit `a7d3a17` (in the reflog, not on a branch; save it before the reflog expires). Its `SpawnProcessToRunTests` and `newTestResultsFromOutput` are reusable; its unit and merge code is superseded by the design below.
+
+   The design keeps three concerns apart:
+
+   | Piece | Concern | Where |
+   |---|---|---|
+   | `executionUnit` (struct, pure data) | what the scheduler reserves and dispatches | `extensiontests` |
+   | `unitExecutor` | how a unit runs; holds the `GroupRunner` as a dependency | `extensiontests` |
+   | `GroupRunner` (interface) | how a group actually runs, in-process or spawned | implemented by `pkg/ginkgo` |
+
+   ```go
+   type executionUnit struct {
+       members   ExtensionTestSpecs // len > 1 means a group; a one-member group is just a test
+       resources Resources          // merged for a group
+       timeout   time.Duration      // summed for a group
+   }
+
+   type GroupRunner interface {
+       RunGroup(ctx context.Context, members ExtensionTestSpecs) []*ExtensionTestResult
+       SpawnGroup(ctx context.Context, members ExtensionTestSpecs, opts SpawnOptions) []*ExtensionTestResult
+   }
+
+   type unitExecutor struct{ groups GroupRunner }
+
+   // The one place that distinguishes single tests from groups.
+   func (e *unitExecutor) run(ctx context.Context, u *executionUnit, inProcess bool) []*ExtensionTestResult
+   ```
+
+   - **`partition`** turns specs into units: specs sharing an `OrderedGroup.ID` become one unit, everything else (and a group with one selected member) a single-member unit. Scheduling, hooks and result recording work on units as lists of members, and don't care which kind they get.
+   - **`Run`** runs one unit in-process, and schedules several units with one child each. This generalises today's "one spec in-process, several spawn" rule and keeps the recursion guard: a child always receives exactly one unit. `run-test` and `run-suite` call `Run` unchanged, so `SharedOrderedGroup`, `RunOrderedGroup`, the `run-test` branch and the v1 guard go away.
+   - **`OrderedGroup` becomes data only** (`ID`, `Name`). `OrderedGroup.Run` is replaced by the adapter's `GroupRunner`. There is no runner kind field: only the Ginkgo adapter produces groups. One can be added later as an `omitempty` field if that changes.
+   - **Getting the runner from the adapter to the executor.** With no package-level variable and no consumer wiring, it has to travel with the specs. `BuildExtensionTestSpecsFromOpenShiftGinkgoSuite` attaches its runner with `AttachGroupRunner(specs, r)` (an unexported field, not in JSON). `Run` reads it once, checks that all grouped specs share it, and passes it to the `unitExecutor`. Units, the scheduler and the run loop never see it. Each build attaches its own runner, so repeated builds and unit tests need no shared state.
+   - **The scheduler** becomes generic internally over anything with `Resources()` and pointer identity (`testScheduler[T]`). The public, spec-typed API (`Scheduler`, `NewScheduler`, `GetNextTestToRun`, `MarkTestComplete`, `WithSchedulerAccessor`, `SchedulerDiagnostics`, `WithResourcePoolCapacity`) stays unchanged, so `scheduler_test.go` and `run-suite` need no changes. origin has its own scheduler and isn't affected.
+   - **What a group unit reserves and how it spawns:**
      - conflicts and taints: union;
+     - **tolerations: intersection**, so the unit only runs under a taint every member tolerates (the `a7d3a17` draft uses a union, which is a bug);
      - resource pools: max per pool, because members run one after another;
      - timeout: the sum;
-     - **tolerations: intersection**, so the unit only runs under a taint every member tolerates. The `a7d3a17` draft uses a union here, which is a bug.
-   - If the child times out partway, members without a result fail, with the child's output attached.
-   - Export the isolation, resource-pool and timeout merging as helpers, and switch origin's `collapseOrderedGroups` to them, so the merge logic exists once.
+     - `BeforeSpawn` env merged across members; two members setting the same key to different values is an error;
+     - if the child times out partway, members without a result fail, with the child's output attached.
+   - Export the merge helpers and switch origin's `collapseOrderedGroups` to them, so the rules exist once.
+   - Why this isn't in v1: v1 only needs origin's `run-test` path, where `OrderedGroup.Run` plus a branch in `run-test` is much smaller. The unit split only pays for itself once the scheduler has to reserve merged resources for a group, which is exactly what `run-suite` grouping needs.
 3. **Group all `Ordered` containers.**
    - Add an OTE option such as `ext.GroupAllOrderedContainers()` to `BuildExtensionTestSpecsFromOpenShiftGinkgoSuite`. With it, `orderedGroups.add` groups every spec where `OrderedContainer()` is ok, not only where `MarkedOrderedGroup` is set. No fork change is needed.
    - First check the ~20 files that use `g.Ordered` today, for tests that rely on per-It `BeforeAll`, `[Serial]`/`[Early]`/`[Late]` on single `It`s, or per-It timeouts.
