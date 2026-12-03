@@ -7,6 +7,9 @@ import (
 	"github.com/onsi/ginkgo/v2/types"
 )
 
+// OrderedGroupLabel marks the outermost Ordered container of a group. It is re-exported as ginkgo.OrderedGroupLabel.
+const OrderedGroupLabel = "OrderedGroup"
+
 func (s Spec) CodeLocations() []types.CodeLocation {
 	return s.Nodes.CodeLocations()
 }
@@ -36,11 +39,8 @@ func (s Spec) OrderedContainer() (types.OrderedContainerInfo, bool) {
 		}
 	}
 	return types.OrderedContainerInfo{
-		ID:      s.Nodes[idx].ID,
-		Text:    strings.Join(texts, " "),
-		OptedIn: slices.Contains(s.Nodes[idx].Labels, orderedGroupLabel),
+		ID:                 s.Nodes[idx].ID,
+		Text:               strings.Join(texts, " "),
+		MarkedOrderedGroup: slices.Contains(s.Nodes[idx].Labels, OrderedGroupLabel),
 	}, true
 }
-
-// orderedGroupLabel must match ginkgo.OrderedGroupLabel (the root package imports internal, so it can't be shared).
-const orderedGroupLabel = "OrderedGroup"

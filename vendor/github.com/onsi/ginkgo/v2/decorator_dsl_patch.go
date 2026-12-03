@@ -1,7 +1,9 @@
 package ginkgo
 
+import "github.com/onsi/ginkgo/v2/internal"
+
 // OrderedGroupLabel marks the outermost Ordered container of a group.
-const OrderedGroupLabel = "OrderedGroup"
+const OrderedGroupLabel = internal.OrderedGroupLabel
 
 // OrderedGroup marks an Ordered container whose specs openshift-tests runs as one unit:
 // in one process, in definition order, sharing BeforeAll/AfterAll.

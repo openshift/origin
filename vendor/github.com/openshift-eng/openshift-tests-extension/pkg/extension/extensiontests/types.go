@@ -74,15 +74,10 @@ type ExtensionTestSpec struct {
 	RunParallel func(ctx context.Context) *ExtensionTestResult `json:"-"`
 
 	// OrderedGroup is set when the spec belongs to a container that must run as one unit (Ginkgo's
-	// OrderedGroup decorator). All specs sharing the same OrderedGroup.ID are scheduled together, run in
-	// a single process in definition order, and share BeforeAll/AfterAll state.
+	// OrderedGroup decorator). When a `run-test -n a -n b` invocation consists only of members of one
+	// group, they run together through ExtensionTestSpecs.RunOrderedGroup, in definition order, and share
+	// BeforeAll/AfterAll state. Run (and so run-suite) still runs each spec on its own.
 	OrderedGroup *OrderedGroup `json:"orderedGroup,omitempty"`
-
-	// RunGroup invokes the named specs of one ordered group in-process, in a single run, so that state
-	// shared by the group (e.g. BeforeAll) is set up once. It must not call back into `ote-binary run-test`.
-	// It returns one result per name that produced one. It is used when the whole invocation (e.g.
-	// `run-test -n a -n b`) consists of members of the same group.
-	RunGroup func(ctx context.Context, names []string) []*ExtensionTestResult `json:"-"`
 
 	// Timeout is the maximum duration for this test. If set, it overrides the default 90-minute
 	// timeout used by SpawnProcessToRunTest. This is typically populated from Suite.TestTimeout.
@@ -108,6 +103,11 @@ type OrderedGroup struct {
 	ID string `json:"id"`
 	// Name is the full text of the group's container.
 	Name string `json:"name"`
+	// Run runs the given members of the group in-process, in a single run and in definition order
+	// (whatever their order in members), so that state shared by the group (e.g. BeforeAll) is set
+	// up once. It must not call back into `ote-binary run-test`. It returns results index-aligned
+	// with members; a nil entry means the member produced no result.
+	Run func(ctx context.Context, members ExtensionTestSpecs) []*ExtensionTestResult `json:"-"`
 }
 
 type Resources struct {

@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -128,7 +129,11 @@ func (suite *Suite) RunSpecGroup(testSpecs []types.TestSpec, suiteLabels Labels,
 
 	specs := make(Specs, 0, len(testSpecs))
 	for _, spec := range testSpecs {
-		specs = append(specs, spec.(Spec))
+		s, ok := spec.(Spec)
+		if !ok {
+			panic(fmt.Sprintf("RunSpecGroup: unsupported TestSpec type %T; specs must come from this suite", spec))
+		}
+		specs = append(specs, s)
 	}
 
 	suite.phase = PhaseRun

@@ -7,8 +7,9 @@ type OrderedContainerInfo struct {
 	ID uint
 	// Text is the concatenated container texts down to the container.
 	Text string
-	// OptedIn is true when the container is decorated with OrderedGroup.
-	OptedIn bool
+	// MarkedOrderedGroup is true when the container itself is decorated with OrderedGroup.
+	// Labels inherited from enclosing containers do not count.
+	MarkedOrderedGroup bool
 }
 
 type TestSpec interface {

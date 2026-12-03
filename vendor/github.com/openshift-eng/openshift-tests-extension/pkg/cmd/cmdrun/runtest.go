@@ -106,7 +106,13 @@ func NewRunTestCommand(registry *extension.Registry) *cobra.Command {
 			}
 			defer w.Flush()
 
-			_, err = specs.Run(ctx, w, opts.concurrencyFlags.MaxConcurency)
+			// Several members of one ordered group (e.g. origin's `run-test -n a -n b`) run together in
+			// this process, so the group's BeforeAll/AfterAll run once.
+			if specs.SharedOrderedGroup() != nil {
+				_, err = specs.RunOrderedGroup(ctx, w)
+			} else {
+				_, err = specs.Run(ctx, w, opts.concurrencyFlags.MaxConcurency)
+			}
 			return err
 		},
 	}
