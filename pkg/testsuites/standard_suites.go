@@ -140,6 +140,18 @@ var staticSuites = []ginkgo.TestSuite{
 		Parallelism: 1,
 	},
 	{
+		Name: "openshift/network-edge/disruptive",
+		Description: templates.LongDesc(`
+		Disruptive DNS operator, router, and ingress operator extension tests.
+		`),
+		Qualifiers: []string{
+			`source in ["openshift:payload:cluster-dns-operator", "openshift:payload:router", "openshift:payload:cluster-ingress-operator"] && name.contains("[Disruptive]")`,
+		},
+		Parallelism:                1,
+		TestTimeout:                90 * time.Minute,
+		ClusterStabilityDuringTest: ginkgo.Disruptive,
+	},
+	{
 		Name: "openshift/disruptive",
 		Description: templates.LongDesc(`
 		The disruptive test suite.  Disruptive tests interrupt the cluster function such as by stopping/restarting the control plane or
