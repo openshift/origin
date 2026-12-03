@@ -96,7 +96,6 @@ func (t *testCase) Retry() *testCase {
 		locations:     t.locations,
 		testExclusion: t.testExclusion,
 		testTimeout:   t.testTimeout,
-		members:       copyTests(t.members),
 
 		previous: t,
 	}
@@ -106,6 +105,15 @@ func (t *testCase) Retry() *testCase {
 // isOrderedGroup returns true for a group unit created by collapseOrderedGroups.
 func (t *testCase) isOrderedGroup() bool {
 	return len(t.members) > 0
+}
+
+// units returns the tests that run in the process of t: the members of a group unit,
+// or t itself.
+func (t *testCase) units() []*testCase {
+	if t.isOrderedGroup() {
+		return t.members
+	}
+	return []*testCase{t}
 }
 
 // specName returns the name of the spec as reported by the extension. For a group unit it is
@@ -130,10 +138,28 @@ type orderedGroupKey struct {
 	id     string
 }
 
+// countOrderedGroupMembers returns the number of members of each group in specs.
+func countOrderedGroupMembers(specs extensions.ExtensionTestSpecs) map[orderedGroupKey]int {
+	totals := map[orderedGroupKey]int{}
+	for _, s := range specs {
+		if s.ExtensionTestSpec != nil && s.OrderedGroup != nil {
+			totals[orderedGroupKey{binary: s.Binary, id: s.OrderedGroup.ID}]++
+		}
+	}
+	return totals
+}
+
+// schedulingTags decide where a test runs. Members of one group that disagree on them make the
+// bucket of the group unit depend on the order of the checks.
+var schedulingTags = []string{"[Serial]", "[Early]", "[Late]", "[Disruptive]"}
+
 // collapseOrderedGroups replaces all members of each OrderedGroup container with a single group
 // unit, so that they get scheduled, sharded and executed together. The unit takes the place of
 // its first member. Containers with NodeResource tests are left alone.
-func collapseOrderedGroups(tests []*testCase) []*testCase {
+//
+// totals holds the number of members each group has before any filtering, and is used to warn
+// about partial groups. It may be nil.
+func collapseOrderedGroups(tests []*testCase, totals map[orderedGroupKey]int) []*testCase {
 	groups := map[orderedGroupKey][]*testCase{}
 	for _, t := range tests {
 		if isOrderedGroupMember(t) {
@@ -148,6 +174,10 @@ func collapseOrderedGroups(tests []*testCase) []*testCase {
 			logrus.Warningf("Ordered group %q contains NodeResource tests, its tests will not run as one unit",
 				members[0].spec.OrderedGroup.Name)
 			continue
+		}
+		if total, ok := totals[key]; ok && total > len(members) {
+			logrus.Warningf("Ordered group %q was filtered down to %d of %d tests, the remaining tests will run without the steps of the missing ones",
+				members[0].spec.OrderedGroup.Name, len(members), total)
 		}
 		units[key] = newOrderedGroupUnit(members)
 	}
@@ -187,15 +217,24 @@ func newOrderedGroupUnit(members []*testCase) *testCase {
 		}
 	}
 	name += strings.Join(tags, "")
+	warnOnConflictingSchedulingTags(first.spec.OrderedGroup.Name, members)
 
 	specCopy := *first.spec.ExtensionTestSpec
 	specCopy.Name = name
+	// Conflicts and taints are united. Tolerations are intersected: the unit may only run under
+	// a taint that every member tolerates.
 	var isolation extensiontests.Isolation
-	for _, m := range members {
+	for i, m := range members {
 		iso := m.spec.Resources.Isolation
 		isolation.Conflict = appendUnique(isolation.Conflict, iso.Conflict...)
 		isolation.Taint = appendUnique(isolation.Taint, iso.Taint...)
-		isolation.Toleration = appendUnique(isolation.Toleration, iso.Toleration...)
+		if i == 0 {
+			isolation.Toleration = appendUnique(nil, iso.Toleration...)
+		} else {
+			isolation.Toleration = slices.DeleteFunc(isolation.Toleration, func(t string) bool {
+				return !slices.Contains(iso.Toleration, t)
+			})
+		}
 	}
 	specCopy.Resources.Isolation = isolation
 
@@ -205,6 +244,21 @@ func newOrderedGroupUnit(members []*testCase) *testCase {
 		binary:  first.binary,
 		spec:    &extensions.ExtensionTestSpec{ExtensionTestSpec: &specCopy, Binary: first.binary},
 		members: members,
+	}
+}
+
+func warnOnConflictingSchedulingTags(group string, members []*testCase) {
+	for _, tag := range schedulingTags {
+		with := 0
+		for _, m := range members {
+			if strings.Contains(m.name, tag) {
+				with++
+			}
+		}
+		if with > 0 && with < len(members) {
+			logrus.Warningf("Ordered group %q: %d of %d tests have %s, put scheduling tags on the group container",
+				group, with, len(members), tag)
+		}
 	}
 }
 

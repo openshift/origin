@@ -371,6 +371,9 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 
 	logrus.Infof("Discovered %d total tests", len(specs))
 
+	// Remember the full size of each ordered group, to detect groups that filtering cuts short.
+	orderedGroupTotals := countOrderedGroupMembers(specs)
+
 	// skip tests due to newer k8s
 	restConfig, err := clusterinfo.GetMonitorRESTConfig()
 	if err != nil {
@@ -413,7 +416,7 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 
 	// Run all specs of an OrderedGroup container as one unit. This must happen before shuffling
 	// and sharding so that the whole group lands in a single shard.
-	tests = collapseOrderedGroups(tests)
+	tests = collapseOrderedGroups(tests, orderedGroupTotals)
 
 	// We want to intentionally reduce variability
 	// in the ordering to highlight interactions between

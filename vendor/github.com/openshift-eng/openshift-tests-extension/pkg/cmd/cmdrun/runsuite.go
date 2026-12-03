@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -118,6 +119,10 @@ func NewRunSuiteCommand(registry *extension.Registry) *cobra.Command {
 				return fmt.Errorf("couldn't filter specs: %w", err)
 			}
 
+			if err := checkNoOrderedGroups(specs); err != nil {
+				return err
+			}
+
 			if suite.TestTimeout != nil {
 				for _, spec := range specs {
 					if spec.Timeout == 0 {
@@ -151,6 +156,22 @@ func NewRunSuiteCommand(registry *extension.Registry) *cobra.Command {
 	cmd.Flags().StringVar(&opts.htmlPath, "html-path", opts.htmlPath, "write results to summary HTML")
 
 	return cmd
+}
+
+// checkNoOrderedGroups fails when the specs include two or more members of one ordered group.
+// run-suite runs every spec in its own process, so state shared by a group (e.g. BeforeAll) would be
+// lost and the specs after the first would silently run without it.
+func checkNoOrderedGroups(specs extensiontests.ExtensionTestSpecs) error {
+	groups := specs.OrderedGroupsWithMultipleMembers()
+	if len(groups) == 0 {
+		return nil
+	}
+	descriptions := make([]string, 0, len(groups))
+	for _, g := range groups {
+		descriptions = append(descriptions, fmt.Sprintf("%q (%d tests)", g.Group.Name, g.Count))
+	}
+	return fmt.Errorf("ordered groups are only supported when run via openshift-tests: %s; "+
+		"remove g.OrderedGroup() or run the suite through openshift-tests", strings.Join(descriptions, ", "))
 }
 
 func writeResults(jUnitPath string, results []*extensiontests.ExtensionTestResult) error {

@@ -231,6 +231,44 @@ func (specs ExtensionTestSpecs) SharedOrderedGroup() *OrderedGroup {
 	return specs[0].OrderedGroup
 }
 
+// OrderedGroupMembers is an ordered group and the number of its members in a set of specs.
+type OrderedGroupMembers struct {
+	Group *OrderedGroup
+	Count int
+}
+
+// OrderedGroupsWithMultipleMembers returns the ordered groups that have two or more members among the
+// specs, in the order in which they first appear. Members without a group ID are ignored. A group with a
+// single member is fine to run on its own, so it isn't returned.
+//
+// Runners that execute every spec in its own process (like run-suite) can't run such groups correctly,
+// because state shared by a group is lost, and should refuse them. Run doesn't check this itself, since
+// run-test with several names still goes through it.
+func (specs ExtensionTestSpecs) OrderedGroupsWithMultipleMembers() []OrderedGroupMembers {
+	var groups []*OrderedGroupMembers
+	byID := map[string]*OrderedGroupMembers{}
+	for _, spec := range specs {
+		if spec == nil || spec.OrderedGroup == nil || spec.OrderedGroup.ID == "" {
+			continue
+		}
+		g, ok := byID[spec.OrderedGroup.ID]
+		if !ok {
+			g = &OrderedGroupMembers{Group: spec.OrderedGroup}
+			byID[spec.OrderedGroup.ID] = g
+			groups = append(groups, g)
+		}
+		g.Count++
+	}
+
+	var result []OrderedGroupMembers
+	for _, g := range groups {
+		if g.Count >= 2 {
+			result = append(result, *g)
+		}
+	}
+	return result
+}
+
 // RunOrderedGroup runs the specs, which must all be members of one ordered group (see SharedOrderedGroup),
 // together in this process with a single OrderedGroup.Run call, so state shared by the group is set up
 // once. This is what `run-test -n a -n b` does for the members of a group; Run never groups specs.

@@ -479,4 +479,4 @@ replace (
 )
 
 // branch: ordered-group-support
-replace github.com/openshift-eng/openshift-tests-extension => github.com/tchap/openshift-tests-extension v0.0.0-20261203101121-e11fce2271e9
+replace github.com/openshift-eng/openshift-tests-extension => github.com/tchap/openshift-tests-extension v0.0.0-20261203113926-8927ca684589

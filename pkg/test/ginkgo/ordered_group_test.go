@@ -1,9 +1,15 @@
 package ginkgo
 
 import (
+	"bytes"
+	"context"
+	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/sirupsen/logrus"
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/util/sets"
@@ -94,7 +100,7 @@ func TestCollapseAndExpandOrderedGroups(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			input := tt.input()
-			collapsed := collapseOrderedGroups(input)
+			collapsed := collapseOrderedGroups(input, nil)
 			if got := names(collapsed); !reflect.DeepEqual(got, tt.collapsed) {
 				t.Fatalf("collapsed = %v, want %v", got, tt.collapsed)
 			}
@@ -119,13 +125,13 @@ func TestCollapseAndExpandOrderedGroups(t *testing.T) {
 
 func TestOrderedGroupUnitIsolationAndTimeout(t *testing.T) {
 	bin := &extensions.TestBinary{}
-	m1 := groupMember(bin, "m1 [Serial]", "g", extensiontests.Isolation{Conflict: []string{"a"}, Taint: []string{"t"}})
-	m2 := groupMember(bin, "m2", "g", extensiontests.Isolation{Conflict: []string{"a", "b"}, Toleration: []string{"t"}})
+	m1 := groupMember(bin, "m1 [Serial]", "g", extensiontests.Isolation{Conflict: []string{"a"}, Taint: []string{"t"}, Toleration: []string{"x", "y"}})
+	m2 := groupMember(bin, "m2", "g", extensiontests.Isolation{Conflict: []string{"a", "b"}, Toleration: []string{"y", "z"}})
 	m1.testTimeout = 5
-	unit := collapseOrderedGroups([]*testCase{m1, m2})[0]
+	unit := collapseOrderedGroups([]*testCase{m1, m2}, nil)[0]
 
 	iso := unit.spec.Resources.Isolation
-	if !reflect.DeepEqual(iso.Conflict, []string{"a", "b"}) || !reflect.DeepEqual(iso.Taint, []string{"t"}) || !reflect.DeepEqual(iso.Toleration, []string{"t"}) {
+	if !reflect.DeepEqual(iso.Conflict, []string{"a", "b"}) || !reflect.DeepEqual(iso.Taint, []string{"t"}) || !reflect.DeepEqual(iso.Toleration, []string{"y"}) {
 		t.Errorf("unexpected merged isolation: %+v", iso)
 	}
 	if !isSerialTest(unit) {
@@ -146,7 +152,7 @@ func TestOrderedGroupSharding(t *testing.T) {
 	for _, n := range []string{"s1", "s2", "s3"} {
 		tests = append(tests, groupMember(bin, n, "g", extensiontests.Isolation{}))
 	}
-	tests = collapseOrderedGroups(tests)
+	tests = collapseOrderedGroups(tests, nil)
 	if len(tests) != 1 {
 		t.Fatalf("expected one unit, got %d", len(tests))
 	}
@@ -166,17 +172,31 @@ func TestOrderedGroupSharding(t *testing.T) {
 	}
 }
 
-func TestOrderedGroupRetryAndCopyDeepCopyMembers(t *testing.T) {
+func TestCopyTestsDeepCopiesMembers(t *testing.T) {
 	bin := &extensions.TestBinary{}
 	unit := collapseOrderedGroups([]*testCase{
 		groupMember(bin, "m1", "g", extensiontests.Isolation{}),
 		groupMember(bin, "m2", "g", extensiontests.Isolation{}),
-	})[0]
+	}, nil)[0]
 
-	for name, c := range map[string]*testCase{"Retry": unit.Retry(), "copyTests": copyTests([]*testCase{unit})[0]} {
-		if len(c.members) != 2 || c.members[0] == unit.members[0] {
-			t.Errorf("%s: members must be deep copied", name)
-		}
+	c := copyTests([]*testCase{unit})[0]
+	if len(c.members) != 2 || c.members[0] == unit.members[0] {
+		t.Errorf("members must be deep copied")
+	}
+}
+
+func TestOrderedGroupUnits(t *testing.T) {
+	bin := &extensions.TestBinary{}
+	single := &testCase{name: "single"}
+	if got := single.units(); len(got) != 1 || got[0] != single {
+		t.Errorf("units of a single test = %v, want the test itself", got)
+	}
+	unit := collapseOrderedGroups([]*testCase{
+		groupMember(bin, "m1", "g", extensiontests.Isolation{}),
+		groupMember(bin, "m2", "g", extensiontests.Isolation{}),
+	}, nil)[0]
+	if got := unit.units(); !reflect.DeepEqual(got, unit.members) {
+		t.Errorf("units of a group = %v, want its members", got)
 	}
 }
 
@@ -206,9 +226,64 @@ func TestCommandStringForGroup(t *testing.T) {
 	unit := collapseOrderedGroups([]*testCase{
 		groupMember(bin, "m1", "g", extensiontests.Isolation{}),
 		groupMember(bin, "m2", "g", extensiontests.Isolation{}),
-	})[0]
+	}, nil)[0]
 	got := newCommandContext(nil, 0).commandString(unit)
 	if want := ` run-test "m1" "m2"`; len(got) < len(want) || got[len(got)-len(want):] != want {
 		t.Errorf("commandString = %q, want suffix %q", got, want)
+	}
+}
+
+func TestRunTestInNewProcessWithoutRunning(t *testing.T) {
+	bin := &extensions.TestBinary{}
+	newUnit := func() *testCase {
+		return collapseOrderedGroups([]*testCase{
+			groupMember(bin, "m1", "g", extensiontests.Isolation{}),
+			groupMember(bin, "m2", "g", extensiontests.Isolation{}),
+		}, nil)[0]
+	}
+	noBinary := newUnit()
+	noBinary.binary = nil
+	skipped := newUnit()
+	skipped.skipped = true
+
+	tests := []struct {
+		name  string
+		test  *testCase
+		names []string
+		want  TestState
+	}{
+		{name: "skipped group skips every member", test: skipped, names: []string{"m1", "m2"}, want: TestSkipped},
+		{name: "group without a binary fails every member", test: noBinary, names: []string{"m1", "m2"}, want: TestFailed},
+		{name: "single test without a binary fails", test: &testCase{name: "single"}, names: []string{"single"}, want: TestFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			results := newCommandContext(nil, 0).RunTestInNewProcess(context.Background(), tt.test)
+			if len(results) != len(tt.names) {
+				t.Fatalf("got %d results, want %d", len(results), len(tt.names))
+			}
+			for i, r := range results {
+				if r.name != tt.names[i] || r.testState != tt.want {
+					t.Errorf("result %d = %s/%v, want %s/%v", i, r.name, r.testState, tt.names[i], tt.want)
+				}
+			}
+		})
+	}
+}
+
+func TestCollapseWarnsOnPartialGroupAndConflictingTags(t *testing.T) {
+	bin := &extensions.TestBinary{}
+	var buf bytes.Buffer
+	logrus.SetOutput(&buf)
+	defer logrus.SetOutput(os.Stderr)
+
+	m1 := groupMember(bin, "m1 [Serial]", "g", extensiontests.Isolation{})
+	m2 := groupMember(bin, "m2", "g", extensiontests.Isolation{})
+	collapseOrderedGroups([]*testCase{m1, m2}, map[orderedGroupKey]int{{binary: bin, id: "g"}: 3})
+
+	partial := strings.Contains(buf.String(), "filtered down to 2 of 3")
+	conflicting := strings.Contains(buf.String(), "have [Serial]")
+	if !partial || !conflicting {
+		t.Errorf("partial warning = %v, conflicting tag warning = %v, want both", partial, conflicting)
 	}
 }

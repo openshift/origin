@@ -1608,7 +1608,7 @@ github.com/opencontainers/runtime-spec/specs-go
 github.com/opencontainers/selinux/go-selinux
 github.com/opencontainers/selinux/go-selinux/label
 github.com/opencontainers/selinux/pkg/pwalkdir
-# github.com/openshift-eng/openshift-tests-extension v0.0.0-20260812190735-a8b44e9f9fed => github.com/tchap/openshift-tests-extension v0.0.0-20261203101121-e11fce2271e9
+# github.com/openshift-eng/openshift-tests-extension v0.0.0-20260812190735-a8b44e9f9fed => github.com/tchap/openshift-tests-extension v0.0.0-20261203113926-8927ca684589
 ## explicit; go 1.25.0
 github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdinfo
 github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdlist
@@ -5320,4 +5320,4 @@ tags.cncf.io/container-device-interface/specs-go
 # k8s.io/sample-apiserver => github.com/openshift/kubernetes/staging/src/k8s.io/sample-apiserver v0.0.0-20261110222357-90b87c7dec80
 # k8s.io/sample-cli-plugin => github.com/openshift/kubernetes/staging/src/k8s.io/sample-cli-plugin v0.0.0-20261110222357-90b87c7dec80
 # k8s.io/sample-controller => github.com/openshift/kubernetes/staging/src/k8s.io/sample-controller v0.0.0-20261110222357-90b87c7dec80
-# github.com/openshift-eng/openshift-tests-extension => github.com/tchap/openshift-tests-extension v0.0.0-20261203101121-e11fce2271e9
+# github.com/openshift-eng/openshift-tests-extension => github.com/tchap/openshift-tests-extension v0.0.0-20261203113926-8927ca684589
