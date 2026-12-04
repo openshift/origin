@@ -612,7 +612,7 @@ The idea: right after filtering, each group is collapsed into a single **group u
 #### Group unit (`pkg/test/ginkgo/test_suite.go`)
 
 - Add `members []*testCase` to `testCase`. A testCase with members is a group unit. The members hold the per-test results.
-- Add `units()`: returns `members` for a group unit and `[]*testCase{t}` otherwise. The runner works on `units()` and so needs no separate group path.
+- Add `tests()`: returns `members` for a group unit and `[]*testCase{t}` otherwise, meaning "the tests that run in this process". The runner works on `tests()` and so needs no separate group path.
 - Add `collapseOrderedGroups(tests []*testCase) []*testCase`, keyed by `binary + OrderedGroup.ID`. The unit takes the place of its first member.
   - `name` is the group `Name`, followed by the union of all `[...]` tags in the member names (`[Serial]`, `[Early]`, `[Late]`, `[sig-*]`, `[Suite:*]`, `[Disruptive]`). That way name-based bucketing (`cmd_runsuite.go:581-660`) and `isSerialTest` (`queue.go:304`) work unchanged.
   - Log a warning when members disagree on scheduling tags (`[Serial]`, `[Early]`, `[Late]`, `[Disruptive]`). In particular `[Early]` and `[Late]` in one group makes the bucket depend on the order of the checks. Rule for test authors: put scheduling tags on the group container.
@@ -622,7 +622,7 @@ The idea: right after filtering, each group is collapsed into a single **group u
   - If some members of a group were filtered out (suite selection, `--run`), collapse the rest and log a warning. The remaining members run without the earlier steps. That is no worse than today, but it should be visible.
 - Add `expandOrderedGroups(tests)`, which replaces each unit with its members, and `countTests(tests)`, which counts members.
 - Make `copyTests` deep-copy `members`.
-- `k8sTestNames` lookups use the first member's name.
+- `k8sTestNames` lookups use the first member's name (`t.tests()[0].name`); all members of a unit come from the same binary.
 
 #### Wiring (`pkg/test/ginkgo/cmd_runsuite.go`)
 
@@ -633,7 +633,7 @@ The idea: right after filtering, each group is collapsed into a single **group u
 
 #### Running a unit (`pkg/test/ginkgo/test_runner.go`)
 
-One path for single tests and groups, using `units()`:
+One path for single tests and groups, using `tests()`:
 - `RunTestInNewProcess` returns one `*testRunResult` per unit:
   - the skipped and missing-binary handling is applied to every unit;
   - it calls `test.binary.RunTests(ctx, timeout, env, unitNames...)`. `binary.go:491` already supports several names;
@@ -842,6 +842,6 @@ Open items before the PRs can merge:
   - The branch bundles the Ginkgo base upgrade (v2.21-based fork to v2.32-based fork), the `go 1.23` to `go 1.25` bump, and the resulting vendor churn with the feature. Consider landing the dependency bump as its own PR first, so the feature PR stays reviewable and the bump can be reverted on its own (see [Constraints](#constraints-that-follow)).
 - **origin:**
   - Both `replace` lines (the fork and OTE) point at personal forks. Switch them once the fork and OTE PRs merge.
-  - Merge `RunOrderedGroupInNewProcess` into `RunTestInNewProcess`, and `runOneOrderedGroup` into `RunOneTest`, using `units()`.
+  - Merge `RunOrderedGroupInNewProcess` into `RunTestInNewProcess`, and `runOneOrderedGroup` into `RunOneTest`, using `tests()`.
   - Add the up-front "started" line for groups, and the conflicting-tag and partial-group warnings.
   - Drop the `members` copy from `Retry()` until group retries land.

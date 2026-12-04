@@ -107,22 +107,13 @@ func (t *testCase) isOrderedGroup() bool {
 	return len(t.members) > 0
 }
 
-// units returns the tests that run in the process of t: the members of a group unit,
+// tests returns the tests that run in the process of t: the members of a group unit,
 // or t itself.
-func (t *testCase) units() []*testCase {
+func (t *testCase) tests() []*testCase {
 	if t.isOrderedGroup() {
 		return t.members
 	}
 	return []*testCase{t}
-}
-
-// specName returns the name of the spec as reported by the extension. For a group unit it is
-// the name of the first member.
-func (t *testCase) specName() string {
-	if t.isOrderedGroup() {
-		return t.members[0].name
-	}
-	return t.name
 }
 
 // isOrderedGroupMember returns true for tests that are part of an Ginkgo OrderedGroup container.

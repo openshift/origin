@@ -612,7 +612,8 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	}
 
 	kubeTests, openshiftTests := splitTests(primaryTests, func(t *testCase) bool {
-		return k8sTestNames[t.specName()]
+		// All members of a group unit come from the same binary, so the first one decides.
+		return k8sTestNames[t.tests()[0].name]
 	})
 
 	storageTests, kubeTests := splitTests(kubeTests, func(t *testCase) bool {

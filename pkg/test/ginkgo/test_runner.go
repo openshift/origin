@@ -37,7 +37,7 @@ type testSuiteRunnerImpl struct {
 // RunOneTest runs a test, mutates the testCase with result, and reports the result.
 // For a group unit all members run in a single process and are reported individually.
 func (r *testSuiteRunnerImpl) RunOneTest(ctx context.Context, test *testCase) {
-	units := test.units()
+	tests := test.tests()
 	isGroup := test.isOrderedGroup()
 
 	// The unit counts as failed if any of its tests failed, so that maybeAbortOnFailureFn behaves.
@@ -45,31 +45,31 @@ func (r *testSuiteRunnerImpl) RunOneTest(ctx context.Context, test *testCase) {
 	defer r.maybeAbortOnFailureFn(unitResult)
 
 	if isGroup {
-		r.testSuiteProgress.LogGroupStart(r.testOutput.out, test.name, len(units))
+		r.testSuiteProgress.LogGroupStart(r.testOutput.out, test.name, len(tests))
 	} else {
 		r.recordStarted(test.name, time.Now())
 		r.testSuiteProgress.LogTestStart(r.testOutput.out, test.name)
 	}
 
 	results := r.commandContext.RunTestInNewProcess(ctx, test)
-	for i, unit := range units {
+	for i, tc := range tests {
 		result := results[i]
 		handle := &testRunResultHandle{testRunResult: result}
 
 		finishedAt := time.Now()
 		if isGroup {
 			// Members ran one after another, so only their own times tell when each of them ran.
-			r.recordStarted(unit.name, result.start)
-			r.testSuiteProgress.LogTestStart(r.testOutput.out, unit.name)
+			r.recordStarted(tc.name, result.start)
+			r.testSuiteProgress.LogTestStart(r.testOutput.out, tc.name)
 			if !result.end.IsZero() {
 				finishedAt = result.end
 			}
 		}
 
-		mutateTestCaseWithResults(unit, handle)
+		mutateTestCaseWithResults(tc, handle)
 
 		recordTestResultInLogWithoutOverlap(handle, r.testOutput.testOutputLock, r.testOutput.out, r.testOutput.includeSuccessfulOutput)
-		r.testSuiteProgress.TestEnded(unit.name, handle)
+		r.testSuiteProgress.TestEnded(tc.name, handle)
 		recordTestResultInMonitorAt(handle, r.testOutput.monitorRecorder, finishedAt)
 
 		if i == 0 || isTestFailed(result.testState) {
@@ -347,14 +347,14 @@ func recordTestResultInMonitorAt(testRunResult *testRunResultHandle, monitorReco
 		Message(msg.HumanMessage("finished").Reason(monitorapi.E2ETestFinished)).Build(at, at))
 }
 
-// RunTestInNewProcess runs a test case in a different process and returns one result per unit:
-// a single result for a test, one result per member for a group unit. A unit that gets no result
+// RunTestInNewProcess runs a test case in a different process and returns one result per test:
+// a single result for a test, one result per member for a group unit. A test that gets no result
 // from the binary is failed.
 func (c *commandContext) RunTestInNewProcess(ctx context.Context, test *testCase) []*testRunResult {
-	units := test.units()
-	rets := make([]*testRunResult, len(units))
-	for i, u := range units {
-		rets[i] = &testRunResult{name: u.name, testState: TestUnknown}
+	tests := test.tests()
+	rets := make([]*testRunResult, len(tests))
+	for i, tc := range tests {
+		rets[i] = &testRunResult{name: tc.name, testState: TestUnknown}
 	}
 	setAll := func(state TestState, output string) {
 		for _, ret := range rets {
@@ -382,15 +382,15 @@ func (c *commandContext) RunTestInNewProcess(ctx context.Context, test *testCase
 		return rets
 	}
 
-	names := make([]string, len(units))
-	for i, u := range units {
-		names[i] = u.name
+	names := make([]string, len(tests))
+	for i, tc := range tests {
+		names[i] = tc.name
 	}
 
 	testEnv := append(os.Environ(), updateEnvVars(c.env)...)
 	results := test.binary.RunTests(ctx, c.effectiveTimeout(test), testEnv, names...)
-	if len(results) != len(units) {
-		fmt.Fprintf(os.Stderr, "warning: expected %d results from external binary; received %d\n", len(units), len(results))
+	if len(results) != len(tests) {
+		fmt.Fprintf(os.Stderr, "warning: expected %d results from external binary; received %d\n", len(tests), len(results))
 	}
 
 	byName := make(map[string]*extensions.ExtensionTestResult, len(results))
@@ -399,7 +399,7 @@ func (c *commandContext) RunTestInNewProcess(ctx context.Context, test *testCase
 	}
 	for i, ret := range rets {
 		result, ok := byName[ret.name]
-		if !ok && len(units) == 1 && len(results) == 1 {
+		if !ok && len(tests) == 1 && len(results) == 1 {
 			// A single test is not matched by name, as it never was.
 			result, ok = results[0], true
 		}

@@ -185,18 +185,18 @@ func TestCopyTestsDeepCopiesMembers(t *testing.T) {
 	}
 }
 
-func TestOrderedGroupUnits(t *testing.T) {
+func TestOrderedGroupTests(t *testing.T) {
 	bin := &extensions.TestBinary{}
 	single := &testCase{name: "single"}
-	if got := single.units(); len(got) != 1 || got[0] != single {
-		t.Errorf("units of a single test = %v, want the test itself", got)
+	if got := single.tests(); len(got) != 1 || got[0] != single {
+		t.Errorf("tests of a single test = %v, want the test itself", got)
 	}
 	unit := collapseOrderedGroups([]*testCase{
 		groupMember(bin, "m1", "g", extensiontests.Isolation{}),
 		groupMember(bin, "m2", "g", extensiontests.Isolation{}),
 	}, nil)[0]
-	if got := unit.units(); !reflect.DeepEqual(got, unit.members) {
-		t.Errorf("units of a group = %v, want its members", got)
+	if got := unit.tests(); !reflect.DeepEqual(got, unit.members) {
+		t.Errorf("tests of a group = %v, want its members", got)
 	}
 }
 
