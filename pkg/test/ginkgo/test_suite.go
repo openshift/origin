@@ -83,8 +83,20 @@ type testCase struct {
 	// specs of a Ginkgo OrderedGroup container, which must run in a single process.
 	// The members carry the per-test results.
 	members []*testCase
-	// inOrderedGroupUnit is set on the members of a group unit. Retrying them is not supported yet,
-	// see performRetries.
+	// inOrderedGroupUnit is set by newOrderedGroupUnit on every test it puts into a group unit,
+	// meaning the test ran in one process together with the other members of its OrderedGroup
+	// container, and may depend on the state they set up (BeforeAll, earlier specs).
+	//
+	// Units are expanded back into their members before results are processed, so this flag is
+	// how later stages, performRetries in particular, still know that. Retrying such a test on its
+	// own would run it without that state, so it is not retried (group retries are not supported
+	// yet).
+	//
+	// The spec's OrderedGroup is not enough for this: it only says the test belongs to an
+	// OrderedGroup container. Members of groups that collapseOrderedGroups leaves alone (groups
+	// with NodeResource tests, a group filtered down to a single test) have it set too, but are
+	// not put into a unit, so their flag stays false: they run in their own process like any other
+	// test and can be retried.
 	inOrderedGroupUnit bool
 }
 
