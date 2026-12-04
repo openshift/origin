@@ -7,10 +7,11 @@ import (
 	"time"
 
 	"github.com/onsi/ginkgo/v2/types"
-	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 
+	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
+	
 	"github.com/openshift/origin/pkg/test/extensions"
 )
 
