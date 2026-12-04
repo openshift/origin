@@ -2,12 +2,16 @@ package ginkgo
 
 import (
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/onsi/ginkgo/v2/types"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 
+	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
+	
 	"github.com/openshift/origin/pkg/test/extensions"
 )
 
@@ -75,6 +79,26 @@ type testCase struct {
 	extensionTestResult *extensions.ExtensionTestResult
 
 	previous *testCase
+
+	// members is set for an ordered group unit: a synthetic test that stands for all
+	// specs of a Ginkgo OrderedGroup container, which must run in a single process.
+	// The members carry the per-test results.
+	members []*testCase
+	// inOrderedGroupUnit is set by newOrderedGroupUnit on every test it puts into a group unit,
+	// meaning the test ran in one process together with the other members of its OrderedGroup
+	// container, and may depend on the state they set up (BeforeAll, earlier specs).
+	//
+	// Units are expanded back into their members before results are processed, so this flag is
+	// how later stages, performRetries in particular, still know that. Retrying such a test on its
+	// own would run it without that state, so it is not retried (group retries are not supported
+	// yet).
+	//
+	// The spec's OrderedGroup is not enough for this: it only says the test belongs to an
+	// OrderedGroup container. Members of groups that collapseOrderedGroups leaves alone (groups
+	// with NodeResource tests, a group filtered down to a single test) have it set too, but are
+	// not put into a unit, so their flag stays false: they run in their own process like any other
+	// test and can be retried.
+	inOrderedGroupUnit bool
 }
 
 func (t *testCase) Retry() *testCase {
@@ -91,6 +115,198 @@ func (t *testCase) Retry() *testCase {
 		previous: t,
 	}
 	return copied
+}
+
+// isOrderedGroup returns true for a group unit created by collapseOrderedGroups.
+func (t *testCase) isOrderedGroup() bool {
+	return len(t.members) > 0
+}
+
+// tests returns the tests that run in the process of t: the members of a group unit,
+// or t itself.
+func (t *testCase) tests() []*testCase {
+	if t.isOrderedGroup() {
+		return t.members
+	}
+	return []*testCase{t}
+}
+
+// orderedGroupKeyOf returns the key of the Ginkgo OrderedGroup container t belongs to, and false
+// when it doesn't belong to one.
+func orderedGroupKeyOf(t *testCase) (orderedGroupKey, bool) {
+	if t.spec == nil || t.spec.ExtensionTestSpec == nil || t.spec.OrderedGroup == nil {
+		return orderedGroupKey{}, false
+	}
+	return orderedGroupKey{binary: t.binary, id: t.spec.OrderedGroup.ID}, true
+}
+
+type orderedGroupKey struct {
+	binary *extensions.TestBinary
+	id     string
+}
+
+// countOrderedGroupMembers returns the number of members of each group in specs.
+func countOrderedGroupMembers(specs extensions.ExtensionTestSpecs) map[orderedGroupKey]int {
+	totals := map[orderedGroupKey]int{}
+	for _, s := range specs {
+		if s.ExtensionTestSpec != nil && s.OrderedGroup != nil {
+			totals[orderedGroupKey{binary: s.Binary, id: s.OrderedGroup.ID}]++
+		}
+	}
+	return totals
+}
+
+// schedulingTags decide where a test runs. When members of one group disagree on them, the unit
+// goes wherever the first matching check puts it (see anyTestName).
+var schedulingTags = []string{"[Serial]", "[Early]", "[Late]", "[Disruptive]"}
+
+// collapseOrderedGroups replaces all members of each OrderedGroup container with a single group
+// unit, so that they get scheduled, sharded and executed together. The unit takes the place of
+// its first member. Containers with NodeResource tests are left alone, and so is a group with a
+// single remaining member, which runs correctly on its own.
+//
+// totals holds the number of members each group has before any filtering, and is used to warn
+// about partial groups. It may be nil.
+func collapseOrderedGroups(tests []*testCase, totals map[orderedGroupKey]int) []*testCase {
+	groups := map[orderedGroupKey][]*testCase{}
+	for _, t := range tests {
+		if key, ok := orderedGroupKeyOf(t); ok {
+			groups[key] = append(groups[key], t)
+		}
+	}
+
+	units := map[orderedGroupKey]*testCase{}
+	for key, members := range groups {
+		if slices.ContainsFunc(members, isNodeResourceTest) {
+			logrus.Warningf("Ordered group %q contains NodeResource tests, its tests will not run as one unit",
+				members[0].spec.OrderedGroup.Name)
+			continue
+		}
+		if total, ok := totals[key]; ok && total > len(members) {
+			logrus.Warningf("Ordered group %q was filtered down to %d of %d tests, the remaining tests will run without the steps of the missing ones",
+				members[0].spec.OrderedGroup.Name, len(members), total)
+		}
+		if len(members) == 1 {
+			continue
+		}
+		units[key] = newOrderedGroupUnit(members)
+	}
+
+	result := make([]*testCase, 0, len(tests))
+	for _, t := range tests {
+		// unit stays nil for tests outside of any group and for groups that were not collapsed.
+		var unit *testCase
+		if key, inGroup := orderedGroupKeyOf(t); inGroup {
+			unit = units[key]
+		}
+
+		switch {
+		case unit == nil:
+			result = append(result, t)
+		case t == unit.members[0]:
+			// The unit takes the place of its first member.
+			result = append(result, unit)
+		default:
+			// Any other member is represented by the unit.
+		}
+	}
+	return result
+}
+
+func newOrderedGroupUnit(members []*testCase) *testCase {
+	first := members[0]
+
+	// Bucketing and Serial detection look at the member names (see anyTestName), so the unit name
+	// is only used for display and sharding.
+	name := first.spec.OrderedGroup.Name
+	warnOnConflictingSchedulingTags(name, members)
+
+	for _, m := range members {
+		m.inOrderedGroupUnit = true
+	}
+
+	specCopy := *first.spec.ExtensionTestSpec
+	specCopy.Name = name
+	// The unit is not itself a member of the group.
+	specCopy.OrderedGroup = nil
+	// Conflicts and taints are united. Tolerations are intersected: the unit may only run under
+	// a taint that every member tolerates.
+	var isolation extensiontests.Isolation
+	for i, m := range members {
+		iso := m.spec.Resources.Isolation
+		isolation.Conflict = appendUnique(isolation.Conflict, iso.Conflict...)
+		isolation.Taint = appendUnique(isolation.Taint, iso.Taint...)
+		if i == 0 {
+			isolation.Toleration = appendUnique(nil, iso.Toleration...)
+		} else {
+			isolation.Toleration = slices.DeleteFunc(isolation.Toleration, func(t string) bool {
+				return !slices.Contains(iso.Toleration, t)
+			})
+		}
+	}
+	specCopy.Resources.Isolation = isolation
+
+	return &testCase{
+		name:    name,
+		rawName: name,
+		binary:  first.binary,
+		spec:    &extensions.ExtensionTestSpec{ExtensionTestSpec: &specCopy, Binary: first.binary},
+		members: members,
+	}
+}
+
+func warnOnConflictingSchedulingTags(group string, members []*testCase) {
+	for _, tag := range schedulingTags {
+		with := 0
+		for _, m := range members {
+			if strings.Contains(m.name, tag) {
+				with++
+			}
+		}
+		if with > 0 && with < len(members) {
+			logrus.Warningf("Ordered group %q: %d of %d tests have %s, put scheduling tags on the group container",
+				group, with, len(members), tag)
+		}
+	}
+}
+
+func appendUnique(dst []string, values ...string) []string {
+	for _, v := range values {
+		if !slices.Contains(dst, v) {
+			dst = append(dst, v)
+		}
+	}
+	return dst
+}
+
+// anyTestName returns true when match returns true for the name of a test or of any member of a
+// group unit. Scheduling decisions use it, so a unit goes to the first bucket that any of its
+// members matches, and runs serially when any member is serial.
+func anyTestName(t *testCase, match func(name string) bool) bool {
+	return slices.ContainsFunc(t.tests(), func(tc *testCase) bool { return match(tc.name) })
+}
+
+// anyTestNameContains is anyTestName for a substring match.
+func anyTestNameContains(t *testCase, substr string) bool {
+	return anyTestName(t, func(name string) bool { return strings.Contains(name, substr) })
+}
+
+// expandOrderedGroups replaces each group unit with its members.
+func expandOrderedGroups(tests []*testCase) []*testCase {
+	result := make([]*testCase, 0, len(tests))
+	for _, t := range tests {
+		result = append(result, t.tests()...)
+	}
+	return result
+}
+
+// countTests returns the number of tests, counting the members of group units.
+func countTests(tests []*testCase) int {
+	n := 0
+	for _, t := range tests {
+		n += len(t.tests())
+	}
+	return n
 }
 
 type ClusterStabilityDuringTest string

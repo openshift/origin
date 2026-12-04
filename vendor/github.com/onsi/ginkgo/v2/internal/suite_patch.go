@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -116,8 +117,23 @@ func (suite *Suite) ClearBeforeAndAfterSuiteNodes() {
 }
 
 func (suite *Suite) RunSpec(spec types.TestSpec, suiteLabels Labels, suiteDescription, suitePath string, failer *Failer, writer WriterInterface, suiteConfig types.SuiteConfig, reporterConfig types.ReporterConfig) (bool, bool) {
+	return suite.RunSpecGroup([]types.TestSpec{spec}, suiteLabels, suiteDescription, suitePath, failer, writer, suiteConfig, reporterConfig)
+}
+
+// RunSpecGroup runs several specs in a single run. Specs belonging to the same ordered container are run
+// in definition order within a single group, so BeforeAll/AfterAll run once, and specs following a failure are skipped.
+func (suite *Suite) RunSpecGroup(testSpecs []types.TestSpec, suiteLabels Labels, suiteDescription, suitePath string, failer *Failer, writer WriterInterface, suiteConfig types.SuiteConfig, reporterConfig types.ReporterConfig) (bool, bool) {
 	if suite.phase != PhaseBuildTree {
 		panic("cannot run before building the tree = call suite.BuildTree() first")
+	}
+
+	specs := make(Specs, 0, len(testSpecs))
+	for _, spec := range testSpecs {
+		s, ok := spec.(Spec)
+		if !ok {
+			panic(fmt.Sprintf("RunSpecGroup: unsupported TestSpec type %T; specs must come from this suite", spec))
+		}
+		specs = append(specs, s)
 	}
 
 	suite.phase = PhaseRun
@@ -136,7 +152,7 @@ func (suite *Suite) RunSpec(spec types.TestSpec, suiteLabels Labels, suiteDescri
 	suite.interruptHandler = interrupt_handler.NewInterruptHandler(nil)
 	suite.config = suiteConfig
 
-	success := suite.runSpecs(suiteDescription, suiteLabels, SemVerConstraints{}, ComponentSemVerConstraints{}, suitePath, false, []Spec{spec.(Spec)})
+	success := suite.runSpecs(suiteDescription, suiteLabels, SemVerConstraints{}, ComponentSemVerConstraints{}, suitePath, false, specs)
 
 	return success, false
 }

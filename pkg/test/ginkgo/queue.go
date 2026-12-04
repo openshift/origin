@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"strings"
 	"sync"
 
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -202,7 +201,7 @@ func newParallelTestQueue(commandContext *commandContext) *parallelByFileTestQue
 // OutputCommand prints to stdout what would have been executed.
 func (q *parallelByFileTestQueue) OutputCommands(ctx context.Context, tests []*testCase, out io.Writer) {
 	// for some reason we split the serial and parallel when printing the command
-	serial, parallel := splitTests(tests, func(t *testCase) bool { return strings.Contains(t.name, "[Serial]") })
+	serial, parallel := splitTests(tests, isSerialTest)
 
 	for _, curr := range parallel {
 		commandString := q.commandContext.commandString(curr)
@@ -252,7 +251,7 @@ func runTestsUntilDone(ctx context.Context, scheduler TestScheduler, testSuiteRu
 
 // tests are currently being mutated during the run process.
 func (q *parallelByFileTestQueue) Execute(ctx context.Context, tests []*testCase, parallelism int, testOutput testOutputConfig, maybeAbortOnFailureFn testAbortFunc) {
-	testSuiteProgress := newTestSuiteProgress(len(tests))
+	testSuiteProgress := newTestSuiteProgress(countTests(tests))
 	testSuiteRunner := &testSuiteRunnerImpl{
 		commandContext:        q.commandContext,
 		testOutput:            testOutput,
@@ -302,17 +301,16 @@ func execute(ctx context.Context, testSuiteRunner testSuiteRunner, tests []*test
 }
 
 func isSerialTest(test *testCase) bool {
-	if strings.Contains(test.name, "[Serial]") {
-		return true
-	}
-
-	return false
+	return anyTestNameContains(test, "[Serial]")
 }
 
 func copyTests(tests []*testCase) []*testCase {
 	copied := make([]*testCase, 0, len(tests))
 	for _, t := range tests {
 		c := *t
+		if t.isOrderedGroup() {
+			c.members = copyTests(t.members)
+		}
 		copied = append(copied, &c)
 	}
 	return copied

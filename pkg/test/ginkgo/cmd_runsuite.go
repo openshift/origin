@@ -311,13 +311,6 @@ func countRealFailures(testCases []*junitapi.JUnitTestCase) int {
 	return realFailures.Len()
 }
 
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
 func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdiscovery.ClusterConfiguration, junitSuiteName string, monitorTestInfo monitortestframework.MonitorTestInitializationInfo,
 	upgrade bool) error {
 	ctx := context.Background()
@@ -371,6 +364,9 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 
 	logrus.Infof("Discovered %d total tests", len(specs))
 
+	// Remember the full size of each ordered group, to detect groups that filtering cuts short.
+	orderedGroupTotals := countOrderedGroupMembers(specs)
+
 	// skip tests due to newer k8s
 	restConfig, err := clusterinfo.GetMonitorRESTConfig()
 	if err != nil {
@@ -410,6 +406,10 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	if err != nil {
 		return errors.WithMessage(err, "could not convert test specs to origin test cases")
 	}
+
+	// Run all specs of an OrderedGroup container as one unit. This must happen before shuffling
+	// and sharding so that the whole group lands in a single shard.
+	tests = collapseOrderedGroups(tests, orderedGroupTotals)
 
 	// We want to intentionally reduce variability
 	// in the ordering to highlight interactions between
@@ -453,7 +453,7 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 		return nil
 	}
 	if o.DryRun {
-		for _, test := range sortedTests(tests) {
+		for _, test := range sortedTests(expandOrderedGroups(tests)) {
 			fmt.Fprintf(o.Out, "%q\n", test.name)
 		}
 		return nil
@@ -572,19 +572,19 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 
 	// if we run a single test, always include success output
 	includeSuccess := o.IncludeSuccessOutput
-	if len(tests) == 1 && count == 1 {
+	if countTests(tests) == 1 && count == 1 {
 		includeSuccess = true
 	}
 	testOutputLock := &sync.Mutex{}
 	testOutputConfig := newTestOutputConfig(testOutputLock, o.Out, monitorEventRecorder, includeSuccess)
 
 	early, notEarly := splitTests(tests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[Early]")
+		return anyTestNameContains(t, "[Early]")
 	})
 	logrus.Infof("Found %d early tests", len(early))
 
 	late, primaryTests := splitTests(notEarly, func(t *testCase) bool {
-		return strings.Contains(t.name, "[Late]")
+		return anyTestNameContains(t, "[Late]")
 	})
 	logrus.Infof("Found %d late tests", len(late))
 
@@ -605,36 +605,36 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	}
 
 	kubeTests, openshiftTests := splitTests(primaryTests, func(t *testCase) bool {
-		return k8sTestNames[t.name]
+		return anyTestName(t, func(name string) bool { return k8sTestNames[name] })
 	})
 
 	storageTests, kubeTests := splitTests(kubeTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[sig-storage]")
+		return anyTestNameContains(t, "[sig-storage]")
 	})
 
 	networkK8sTests, kubeTests := splitTests(kubeTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[sig-network]")
+		return anyTestNameContains(t, "[sig-network]")
 	})
 
 	orderedNamespaceDeletionTests, kubeTests := splitTests(kubeTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "OrderedNamespaceDeletion")
+		return anyTestNameContains(t, "OrderedNamespaceDeletion")
 	})
 
 	networkTests, openshiftTests := splitTests(openshiftTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[sig-network]")
+		return anyTestNameContains(t, "[sig-network]")
 	})
 
 	netpolTests, networkK8sTests := splitTests(networkK8sTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "Netpol")
+		return anyTestNameContains(t, "Netpol")
 	})
 
 	buildsTests, openshiftTests := splitTests(openshiftTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[sig-builds]")
+		return anyTestNameContains(t, "[sig-builds]")
 	})
 
 	// separate from cliTests
 	mustGatherTests, openshiftTests := splitTests(openshiftTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[sig-cli] oc adm must-gather")
+		return anyTestNameContains(t, "[sig-cli] oc adm must-gather")
 	})
 
 	logrus.Infof("Found %d openshift tests", len(openshiftTests))
@@ -804,6 +804,9 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 			logrus.Errorf("Unable to write pod placement data: %v", err)
 		}
 	}
+
+	// from here on, results are handled per test
+	tests = expandOrderedGroups(tests)
 
 	// calculate the effective test set we ran, excluding any incompletes
 	tests, _ = splitTests(tests, func(t *testCase) bool { return t.success || t.flake || t.failed || t.skipped })
@@ -1043,6 +1046,13 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 	for _, test := range failing {
 		if isNodeResourceTest(test) {
 			logrus.Infof("Test %s not eligible for retries (NodeResource pool already torn down)", test.name)
+			continue
+		}
+		// TODO: retry the whole group instead. Collapse the failed members back to their group
+		// unit, retry it via Retry() only if the strategy allows it for every failed blocking
+		// member, and record attempts only for the originally failed members.
+		if test.inOrderedGroupUnit {
+			logrus.Infof("Test %s not eligible for retries (member of an ordered group)", test.name)
 			continue
 		}
 		maxRetries := o.RetryStrategy.GetMaxRetries(test)
