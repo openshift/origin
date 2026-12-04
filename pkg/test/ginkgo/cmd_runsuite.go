@@ -1059,7 +1059,7 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 		// TODO: retry the whole group instead. Collapse the failed members back to their group
 		// unit, retry it via Retry() only if the strategy allows it for every failed blocking
 		// member, and record attempts only for the originally failed members.
-		if isOrderedGroupMember(test) {
+		if test.inOrderedGroupUnit {
 			logrus.Infof("Test %s not eligible for retries (member of an ordered group)", test.name)
 			continue
 		}

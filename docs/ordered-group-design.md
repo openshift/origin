@@ -169,7 +169,7 @@ What this means:
 - **Every P1 and P2 rebuilds the Ginkgo tree from scratch.** IDs from P1's listing mean nothing in P2. P2 identifies members by name and builds its own groups.
 - **Today, each `It` gets its own P2.** That is the bug this design fixes: `BeforeAll` runs once per P2, so once per `It`.
 
-`run-suite` (OTE's own standalone runner, not used by origin) has the same shape, with the `run-suite` process in the place of P0. In v1 it still sends one name per child, which is why it refuses groups (see the [`run-suite` guard](#run-suite-guard-pkgcmdcmdrunrunsuitego--not-implemented-yet)).
+`run-suite` (OTE's own standalone runner, not used by origin) has the same shape, with the `run-suite` process in the place of P0. In v1 it still sends one name per child, which is why it refuses groups (see the [`run-suite` guard](#run-suite-guard-pkgcmdcmdrunrunsuitego)).
 
 ### Constraints that follow
 
@@ -559,9 +559,9 @@ Helpers extracted so both paths share them:
 
 **Behaviour change in `finalizeResult`:** `Duration` is now computed from the result's own `StartTime`/`EndTime`, not from the caller's measured window. In a group, the window covers every member. On the single-spec path the two are the same unless a runner sets its own timestamps.
 
-The child gets `--timeout` set to the whole group's timeout (see 5.3). The group path doesn't apply per-spec timeouts.
+origin doesn't pass `--timeout` to the child. It interrupts the whole child (SIGINT, then SIGABRT a minute later) once the group's timeout has passed (see 5.3). The group path doesn't apply per-spec timeouts.
 
-#### `run-suite` guard (`pkg/cmd/cmdrun/runsuite.go`) — not implemented yet
+#### `run-suite` guard (`pkg/cmd/cmdrun/runsuite.go`)
 
 `run-suite` runs every spec in its own child process. A test that opts in to `g.OrderedGroup()` and relies on shared `BeforeAll` state would silently break there: every `It` after the first would run without the earlier steps. Full grouping in `run-suite` is [next step 2](#8-next-steps-after-v1). Until then, `run-suite` refuses to run what it can't run correctly:
 
@@ -592,7 +592,7 @@ Why fail rather than warn: the only reason to opt in is to rely on shared state,
 - `Run` never groups, even for members of one group (`TestExtensionTestSpecs_Run_NeverGroups`).
 - `SharedOrderedGroup` returns nil for: a single member, members mixed with other specs, members of different groups, members without an ID, and members without a group runner.
 - Validation errors (a nil spec, a duplicate pointer) are rejected before any hook or the group runner runs.
-- To add with the guard: `run-suite` fails for a group with two or more selected members, names the group in the error, and passes for a single selected member and for specs without a group.
+- The guard: `run-suite` fails for a group with two or more selected members, names the group in the error, and passes for a single selected member and for specs without a group.
 
 `pkg/ginkgo/ordered_group_test.go`:
 - Placement validation, table-driven: not ordered; plain `Ordered`; opted-in outermost container; label on a nested container (error); label on a node that isn't Ordered (error).
@@ -613,13 +613,16 @@ The idea: right after filtering, each group is collapsed into a single **group u
 
 - Add `members []*testCase` to `testCase`. A testCase with members is a group unit. The members hold the per-test results.
 - Add `tests()`: returns `members` for a group unit and `[]*testCase{t}` otherwise, meaning "the tests that run in this process". The runner works on `tests()` and so needs no separate group path.
-- Add `collapseOrderedGroups(tests []*testCase) []*testCase`, keyed by `binary + OrderedGroup.ID`. The unit takes the place of its first member.
-  - `name` is the group `Name`, followed by the union of all `[...]` tags in the member names (`[Serial]`, `[Early]`, `[Late]`, `[sig-*]`, `[Suite:*]`, `[Disruptive]`). That way name-based bucketing (`cmd_runsuite.go:581-660`) and `isSerialTest` (`queue.go:304`) work unchanged.
+- Add `collapseOrderedGroups(tests []*testCase, totals) []*testCase`, keyed by `binary + OrderedGroup.ID`. `totals` holds the group sizes before filtering, for the partial-group warning. The unit takes the place of its first member.
+  - `name` is the group `Name`, followed by a space and the union of all `[...]` tags in the member names (`[Serial]`, `[Early]`, `[Late]`, `[sig-*]`, `[Suite:*]`, `[Disruptive]`). That way name-based bucketing (`cmd_runsuite.go:581-660`) and `isSerialTest` (`queue.go:304`) work unchanged.
   - Log a warning when members disagree on scheduling tags (`[Serial]`, `[Early]`, `[Late]`, `[Disruptive]`). In particular `[Early]` and `[Late]` in one group makes the bucket depend on the order of the checks. Rule for test authors: put scheduling tags on the group container.
-  - `spec` is a copy of the first member's spec with the members' `Resources.Isolation` merged, so `queue.go` honours it: union of conflicts and taints, **intersection of tolerations** (the unit may only run under a taint every member tolerates).
+  - Only the tags of the members are carried over, not the rest of their text. So a bucket that matches plain text (`Netpol`, `OrderedNamespaceDeletion`, `oc adm must-gather`) only sees it in the container text. Rule for test authors: put such text in the group container.
+  - `spec` is a copy of the first member's spec with `OrderedGroup` cleared (the unit is not itself a member) and the members' `Resources.Isolation` merged, so `queue.go` honours it: union of conflicts and taints, **intersection of tolerations** (the unit may only run under a taint every member tolerates).
   - `binary` is shared by all members.
   - If a group contains NodeResource tests, log a warning and do not collapse it. Nothing does this today.
   - If some members of a group were filtered out (suite selection, `--run`), collapse the rest and log a warning. The remaining members run without the earlier steps. That is no worse than today, but it should be visible.
+  - A group with a single remaining member is not collapsed: running one test needs no grouping, so it stays an ordinary test (and can be retried).
+  - The members of a unit get `inOrderedGroupUnit` set. Retries use this flag (see below), so members of groups that were not collapsed are retried as usual.
 - Add `expandOrderedGroups(tests)`, which replaces each unit with its members, and `countTests(tests)`, which counts members.
 - Make `copyTests` deep-copy `members`.
 - `k8sTestNames` lookups use the first member's name (`t.tests()[0].name`); all members of a unit come from the same binary.
@@ -638,18 +641,18 @@ One path for single tests and groups, using `tests()`:
   - the skipped and missing-binary handling is applied to every unit;
   - it calls `test.binary.RunTests(ctx, timeout, env, unitNames...)`. `binary.go:491` already supports several names;
   - it maps results to units by name with `applyExtensionResult` (the existing switch, extracted). A unit without a result is failed with "no result from external binary";
-  - the timeout is `effectiveTimeout(test)`: the test's own timeout, or for a group the sum of the members' effective timeouts.
+  - the timeout is `effectiveTimeout(test)`: the sum over `tests()` of each test's own timeout, or the suite timeout when it has none. For a single test that is just its timeout. origin enforces it by interrupting the child; it isn't passed as `--timeout`.
 - `RunOneTest`:
-  - for a group, logs one `started: <group name> (N tests)` line up front, so the log isn't silent for the whole run of a long group;
+  - for a group, logs one `starting ordered group: <group name> (N tests)` line up front, so the log isn't silent for the whole run of a long group. It deliberately doesn't start with `started:`, so tools parsing the per-test `started: f/i/t` lines don't match it;
   - runs the process, then for each unit and its result: records the monitor "started" and "finished" intervals at the result's start and end times, writes the progress and log lines, and calls `mutateTestCaseWithResults`;
-  - for a group, marks the unit itself failed if any member failed, so `maybeAbortOnFailureFn` behaves.
+  - calls `maybeAbortOnFailureFn` with each test's result, so `--fail-fast` aborts on the first failed member. The unit itself carries no result.
 - `newTestSuiteProgress` uses `countTests`.
-- `commandString` lists all unit names.
+- `commandString` lists all unit names, as `-n <name>` each, because `run-test` accepts only one positional name.
 
 #### Retries (`performRetries`, around `cmd_runsuite.go:1036`)
 
-- Do not retry failed members of an ordered group. Exclude them the same way NodeResource tests are excluded (lines 1041–1046), and log why.
-- Put the exclusion in one helper, `isOrderedGroupMember(t)`, with a TODO pointing at [Next steps](#8-next-steps-after-v1).
+- Do not retry failed members of a group unit. Exclude them the same way NodeResource tests are excluded, and log why.
+- The exclusion checks `inOrderedGroupUnit`, not the spec's `OrderedGroup`, so only tests that actually ran in a unit are excluded. It has a TODO pointing at [Next steps](#8-next-steps-after-v1).
 
 #### Unit tests (table-driven, in `pkg/test/ginkgo/`)
 
@@ -658,15 +661,20 @@ One path for single tests and groups, using `tests()`:
   - isolation merge;
   - partial groups;
   - groups from different binaries with the same ID kept separate;
+  - a single remaining member is not collapsed;
+  - the unit is not itself a member, and only members of a unit get `inOrderedGroupUnit`;
   - NodeResource fallback.
 - Sharding keeps all members of a group together.
 - `RunTestInNewProcess`: a single test still works. A group spreads several results to its members, and a missing result becomes a failure. The group timeout is the sum.
-- `RunOneTest` for a group: per-member state, and the unit is failed when a member fails.
+- `RunOneTest` for a group: per-member state, and `--fail-fast` aborts when a member fails but not when members are skipped.
+- `commandString` uses `-n` for each member of a group.
 - The retry exclusion.
 
 ### 5.4 Pilot conversion (separate PR)
 
-Convert one small test from `g.Ordered` to `g.OrderedGroup()`, for example `test/extended/node/gomaxprocs.go`, and remove its "runs once per It" workaround comment. Add an example in `test/extended/operators/example.go`.
+Convert one test to `g.OrderedGroup()` and add an example in `test/extended/operators/example.go`. The pilot is `test/extended/authentication/component_proxy.go`: it deploys the authentication proxy and Keycloak once in `BeforeAll` instead of once per spec, keeps restoring cluster state per spec in `BeforeEach`/`AfterEach`, and uses `ContinueOnFailure`.
+
+Risk: members of a group are not retried in v1, while the converted tests could be retried before. A flaky pilot test therefore fails the serial suite where it used to pass on retry. Watch it on CI and revert the conversion if needed until group retries land.
 
 Other extension binaries see no change until they bump OTE and the fork and opt in.
 
@@ -708,7 +716,7 @@ The approach is correct if these hold. Each one says why it holds and where to c
    Check: the origin sharding unit test. In a real run, there is one `run-test` child command line listing all member names.
 
 8. **The group gets enough time.**
-   Why: the timeout is the sum of the members' timeouts. It is passed to the child as `--timeout`.
+   Why: the timeout is the sum of the members' timeouts. origin interrupts the child only after it has passed.
    Check: the origin `RunTestInNewProcess` timeout test.
 
 9. **Nothing changes for tests that don't opt in.**
@@ -720,6 +728,7 @@ The approach is correct if these hold. Each one says why it holds and where to c
 - If filtering removes the first members of a group, the remaining members run without the state those members would have set up. This is logged. It matches today's behaviour.
 - `[Early]`/`[Late]`/`[Serial]` tags that differ between members are merged into the unit name. A warning is logged. Put these tags on the container.
 - A failed member is not retried, and neither are the members skipped after it.
+- Name-based buckets only see the members' tags and the container text, not the rest of the `It` text.
 - `run-suite` can't run groups. It fails when the selected tests include two or more members of one group.
 
 ---
@@ -827,8 +836,8 @@ The `orderedGroup` field in `list` output keeps its name and meaning through all
 | Repository | Branch | Commits | Matches this design |
 |---|---|---|---|
 | `onsi-ginkgo` | `ordered-group` (on `v2.32.0-openshift-5.1`) | `92bc612` (fixes tests failing on a downstream fork checkout), `16defe9` (the feature) | yes |
-| `openshift-tests-extension` | `ordered-group-support` | `e5a101b`, `3234ac1`, `0bb3df7`, `e11fce2` | yes, except the `run-suite` guard |
-| `origin` | `ordered-group-origin` | | partly, see below |
+| `openshift-tests-extension` | `ordered-group-support` | up to `8927ca6` (vendored in origin) | yes |
+| `origin` | `ordered-group-origin` | | yes |
 
 Open items before the PRs can merge:
 
@@ -837,11 +846,8 @@ Open items before the PRs can merge:
   - The working tree has an uncommitted change to `integration/_fixtures/version_mismatch_fixture/go.mod` (`go 1.19` to `go 1.23.0`). Revert it or commit it on purpose.
   - Decide whether `92bc612` goes in with the feature PR or as its own PR.
 - **OTE:**
-  - Implement the `run-suite` guard and its tests (see [`run-suite` guard](#run-suite-guard-pkgcmdcmdrunrunsuitego--not-implemented-yet)).
   - The `replace` line points at the personal fork (`github.com/tchap/onsi-ginkgo/v2`). Switch it to `openshift/onsi-ginkgo` once the fork PR merges.
   - The branch bundles the Ginkgo base upgrade (v2.21-based fork to v2.32-based fork), the `go 1.23` to `go 1.25` bump, and the resulting vendor churn with the feature. Consider landing the dependency bump as its own PR first, so the feature PR stays reviewable and the bump can be reverted on its own (see [Constraints](#constraints-that-follow)).
 - **origin:**
   - Both `replace` lines (the fork and OTE) point at personal forks. Switch them once the fork and OTE PRs merge.
-  - Merge `RunOrderedGroupInNewProcess` into `RunTestInNewProcess`, and `runOneOrderedGroup` into `RunOneTest`, using `tests()`.
-  - Add the up-front "started" line for groups, and the conflicting-tag and partial-group warnings.
-  - Drop the `members` copy from `Retry()` until group retries land.
+  - The vendored OTE also brings in OTE changes unrelated to this design (`BeforeSpawn`/`Env`, scheduler reservation snapshots, `JUNIT_SUITE_NAME_PREFIX`, unknown-result handling). Confirm they come from OTE `main`, and mention them in the PR so reviewers of the vendor diff know.

@@ -313,7 +313,9 @@ func copyTests(tests []*testCase) []*testCase {
 	copied := make([]*testCase, 0, len(tests))
 	for _, t := range tests {
 		c := *t
-		c.members = copyTests(t.members)
+		if t.isOrderedGroup() {
+			c.members = copyTests(t.members)
+		}
 		copied = append(copied, &c)
 	}
 	return copied

@@ -40,10 +40,6 @@ func (r *testSuiteRunnerImpl) RunOneTest(ctx context.Context, test *testCase) {
 	tests := test.tests()
 	isGroup := test.isOrderedGroup()
 
-	// The unit counts as failed if any of its tests failed, so that maybeAbortOnFailureFn behaves.
-	unitResult := &testRunResultHandle{testRunResult: &testRunResult{name: test.name, testState: TestUnknown}}
-	defer r.maybeAbortOnFailureFn(unitResult)
-
 	if isGroup {
 		r.testSuiteProgress.LogGroupStart(r.testOutput.out, test.name, len(tests))
 	} else {
@@ -70,14 +66,8 @@ func (r *testSuiteRunnerImpl) RunOneTest(ctx context.Context, test *testCase) {
 
 		recordTestResultInLogWithoutOverlap(handle, r.testOutput.testOutputLock, r.testOutput.out, r.testOutput.includeSuccessfulOutput)
 		r.testSuiteProgress.TestEnded(tc.name, handle)
-		recordTestResultInMonitorAt(handle, r.testOutput.monitorRecorder, finishedAt)
-
-		if i == 0 || isTestFailed(result.testState) {
-			unitResult.testState = result.testState
-		}
-	}
-	if isGroup {
-		mutateTestCaseWithResults(test, unitResult)
+		recordTestResultInMonitor(handle, r.testOutput.monitorRecorder, finishedAt)
+		r.maybeAbortOnFailureFn(handle)
 	}
 }
 
@@ -230,19 +220,19 @@ func (c *commandContext) commandString(test *testCase) string {
 		fmt.Fprintf(buf, "%s=%q ", parts[0], parts[1])
 	}
 
-	names := []string{test.rawName}
-	if test.isOrderedGroup() {
-		names = names[:0]
-		for _, m := range test.members {
-			names = append(names, m.rawName)
-		}
-	} else if test.rawName == "" {
-		names[0] = test.name
-	}
-
 	fmt.Fprintf(buf, "%s %s", os.Args[0], "run-test")
-	for _, name := range names {
-		fmt.Fprintf(buf, " %q", name)
+	tests := test.tests()
+	for _, tc := range tests {
+		name := tc.rawName
+		if name == "" {
+			name = tc.name
+		}
+		// run-test accepts a single positional name; several names must be passed with -n.
+		if len(tests) > 1 {
+			fmt.Fprintf(buf, " -n %q", name)
+		} else {
+			fmt.Fprintf(buf, " %q", name)
+		}
 	}
 	return buf.String()
 }
@@ -299,11 +289,7 @@ func recordTestResultInLog(testRunResult *testRunResultHandle, out io.Writer, in
 	}
 }
 
-func recordTestResultInMonitor(testRunResult *testRunResultHandle, monitorRecorder monitorapi.Recorder) {
-	recordTestResultInMonitorAt(testRunResult, monitorRecorder, time.Now())
-}
-
-func recordTestResultInMonitorAt(testRunResult *testRunResultHandle, monitorRecorder monitorapi.Recorder, at time.Time) {
+func recordTestResultInMonitor(testRunResult *testRunResultHandle, monitorRecorder monitorapi.Recorder, at time.Time) {
 	if testRunResult == nil {
 		fmt.Fprintln(os.Stderr, "testRunResult is nil")
 		return
@@ -417,17 +403,15 @@ func (c *commandContext) RunTestInNewProcess(ctx context.Context, test *testCase
 // effectiveTimeout returns the timeout of a test. For a group unit it is the sum of the timeouts
 // of its members, since they run one after another in a single process.
 func (c *commandContext) effectiveTimeout(test *testCase) time.Duration {
-	if test.isOrderedGroup() {
-		var total time.Duration
-		for _, m := range test.members {
-			total += c.effectiveTimeout(m)
+	var total time.Duration
+	for _, tc := range test.tests() {
+		if tc.testTimeout > 0 {
+			total += tc.testTimeout
+		} else {
+			total += c.timeout
 		}
-		return total
 	}
-	if test.testTimeout > 0 {
-		return test.testTimeout
-	}
-	return c.timeout
+	return total
 }
 
 // applyExtensionResult maps the result reported by an extension binary onto ret.

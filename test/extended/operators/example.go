@@ -16,8 +16,6 @@ var _ = g.Describe("[sig-arch][OCPFeatureGate:Example]", g.Ordered, func() {
 // OrderedGroup makes openshift-tests run all specs of the container in one process, in definition
 // order, so BeforeAll/AfterAll run once and the specs can share state. Plain g.Ordered does not.
 var _ = g.Describe("[sig-arch][OCPFeatureGate:Example] ordered group", g.OrderedGroup(), func() {
-	defer g.GinkgoRecover()
-
 	var shared []string
 
 	g.BeforeAll(func() {
@@ -35,7 +33,9 @@ var _ = g.Describe("[sig-arch][OCPFeatureGate:Example] ordered group", g.Ordered
 		shared = append(shared, "step 2")
 	})
 
+	// AfterAll runs once, after the last spec that ran, also when a spec failed or only some
+	// specs were selected, so it should clean up rather than assert.
 	g.AfterAll(func() {
-		o.Expect(shared).To(o.Equal([]string{"setup", "step 1", "step 2"}))
+		shared = nil
 	})
 })

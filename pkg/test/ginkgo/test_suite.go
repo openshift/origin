@@ -84,6 +84,9 @@ type testCase struct {
 	// specs of a Ginkgo OrderedGroup container, which must run in a single process.
 	// The members carry the per-test results.
 	members []*testCase
+	// inOrderedGroupUnit is set on the members of a group unit. Retrying them is not supported yet,
+	// see performRetries.
+	inOrderedGroupUnit bool
 }
 
 func (t *testCase) Retry() *testCase {
@@ -116,10 +119,13 @@ func (t *testCase) tests() []*testCase {
 	return []*testCase{t}
 }
 
-// isOrderedGroupMember returns true for tests that are part of an Ginkgo OrderedGroup container.
-// Retries of such tests are not supported yet, see performRetries.
-func isOrderedGroupMember(t *testCase) bool {
-	return t.spec != nil && t.spec.ExtensionTestSpec != nil && t.spec.OrderedGroup != nil
+// orderedGroupKeyOf returns the key of the Ginkgo OrderedGroup container t belongs to, and false
+// when it doesn't belong to one.
+func orderedGroupKeyOf(t *testCase) (orderedGroupKey, bool) {
+	if t.spec == nil || t.spec.ExtensionTestSpec == nil || t.spec.OrderedGroup == nil {
+		return orderedGroupKey{}, false
+	}
+	return orderedGroupKey{binary: t.binary, id: t.spec.OrderedGroup.ID}, true
 }
 
 var tagRegexp = regexp.MustCompile(`\[[^\]]*\]`)
@@ -146,15 +152,15 @@ var schedulingTags = []string{"[Serial]", "[Early]", "[Late]", "[Disruptive]"}
 
 // collapseOrderedGroups replaces all members of each OrderedGroup container with a single group
 // unit, so that they get scheduled, sharded and executed together. The unit takes the place of
-// its first member. Containers with NodeResource tests are left alone.
+// its first member. Containers with NodeResource tests are left alone, and so is a group with a
+// single remaining member, which runs correctly on its own.
 //
 // totals holds the number of members each group has before any filtering, and is used to warn
 // about partial groups. It may be nil.
 func collapseOrderedGroups(tests []*testCase, totals map[orderedGroupKey]int) []*testCase {
 	groups := map[orderedGroupKey][]*testCase{}
 	for _, t := range tests {
-		if isOrderedGroupMember(t) {
-			key := orderedGroupKey{binary: t.binary, id: t.spec.OrderedGroup.ID}
+		if key, ok := orderedGroupKeyOf(t); ok {
 			groups[key] = append(groups[key], t)
 		}
 	}
@@ -170,16 +176,15 @@ func collapseOrderedGroups(tests []*testCase, totals map[orderedGroupKey]int) []
 			logrus.Warningf("Ordered group %q was filtered down to %d of %d tests, the remaining tests will run without the steps of the missing ones",
 				members[0].spec.OrderedGroup.Name, len(members), total)
 		}
+		if len(members) == 1 {
+			continue
+		}
 		units[key] = newOrderedGroupUnit(members)
 	}
 
 	result := make([]*testCase, 0, len(tests))
 	for _, t := range tests {
-		if !isOrderedGroupMember(t) {
-			result = append(result, t)
-			continue
-		}
-		key := orderedGroupKey{binary: t.binary, id: t.spec.OrderedGroup.ID}
+		key, _ := orderedGroupKeyOf(t)
 		unit, ok := units[key]
 		switch {
 		case !ok:
@@ -207,11 +212,19 @@ func newOrderedGroupUnit(members []*testCase) *testCase {
 			}
 		}
 	}
-	name += strings.Join(tags, "")
+	if len(tags) > 0 {
+		name += " " + strings.Join(tags, "")
+	}
 	warnOnConflictingSchedulingTags(first.spec.OrderedGroup.Name, members)
+
+	for _, m := range members {
+		m.inOrderedGroupUnit = true
+	}
 
 	specCopy := *first.spec.ExtensionTestSpec
 	specCopy.Name = name
+	// The unit is not itself a member of the group.
+	specCopy.OrderedGroup = nil
 	// Conflicts and taints are united. Tolerations are intersected: the unit may only run under
 	// a taint that every member tolerates.
 	var isolation extensiontests.Isolation
@@ -266,11 +279,7 @@ func appendUnique(dst []string, values ...string) []string {
 func expandOrderedGroups(tests []*testCase) []*testCase {
 	result := make([]*testCase, 0, len(tests))
 	for _, t := range tests {
-		if t.isOrderedGroup() {
-			result = append(result, t.members...)
-		} else {
-			result = append(result, t)
-		}
+		result = append(result, t.tests()...)
 	}
 	return result
 }
@@ -279,11 +288,7 @@ func expandOrderedGroups(tests []*testCase) []*testCase {
 func countTests(tests []*testCase) int {
 	n := 0
 	for _, t := range tests {
-		if t.isOrderedGroup() {
-			n += len(t.members)
-		} else {
-			n++
-		}
+		n += len(t.tests())
 	}
 	return n
 }

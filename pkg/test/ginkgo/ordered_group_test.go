@@ -3,10 +3,12 @@ package ginkgo
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sirupsen/logrus"
@@ -14,6 +16,7 @@ import (
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/util/sets"
 
+	"github.com/openshift/origin/pkg/monitor"
 	"github.com/openshift/origin/pkg/test/extensions"
 )
 
@@ -66,23 +69,33 @@ func TestCollapseAndExpandOrderedGroups(t *testing.T) {
 					groupMember(binA, "[sig-a] Group step 2 [Disruptive][Serial]", "g1", none),
 				}
 			},
-			collapsed: []string{"x", "[sig-a] Group[Serial][Disruptive]", "y"},
+			collapsed: []string{"x", "[sig-a] Group [Serial][Disruptive]", "y"},
 			members: map[string][]string{
-				"[sig-a] Group[Serial][Disruptive]": {"[sig-a] Group step 1 [Serial]", "[sig-a] Group step 2 [Disruptive][Serial]"},
+				"[sig-a] Group [Serial][Disruptive]": {"[sig-a] Group step 1 [Serial]", "[sig-a] Group step 2 [Disruptive][Serial]"},
 			},
 		},
 		{
 			name: "partial groups only contain the remaining members",
 			input: func() []*testCase {
-				return []*testCase{groupMember(binA, "[sig-a] Group step 2", "g1", none)}
+				return []*testCase{groupMember(binA, "[sig-a] Group step 2", "g1", none), groupMember(binA, "[sig-a] Group step 3", "g1", none)}
 			},
 			collapsed: []string{"[sig-a] Group"},
-			members:   map[string][]string{"[sig-a] Group": {"[sig-a] Group step 2"}},
+			members:   map[string][]string{"[sig-a] Group": {"[sig-a] Group step 2", "[sig-a] Group step 3"}},
+		},
+		{
+			name: "a single remaining member is not collapsed",
+			input: func() []*testCase {
+				return []*testCase{groupMember(binA, "[sig-a] Group step 2", "g1", none)}
+			},
+			collapsed: []string{"[sig-a] Group step 2"},
 		},
 		{
 			name: "same id in different binaries stays separate",
 			input: func() []*testCase {
-				return []*testCase{groupMember(binA, "a1", "g1", none), groupMember(binB, "b1", "g1", none)}
+				return []*testCase{
+					groupMember(binA, "a1", "g1", none), groupMember(binB, "b1", "g1", none),
+					groupMember(binA, "a2", "g1", none), groupMember(binB, "b2", "g1", none),
+				}
 			},
 			collapsed: []string{"[sig-a] Group", "[sig-a] Group"},
 		},
@@ -109,6 +122,14 @@ func TestCollapseAndExpandOrderedGroups(t *testing.T) {
 					got := names(c.members)
 					if !reflect.DeepEqual(got, want) {
 						t.Errorf("members of %q = %v, want %v", c.name, got, want)
+					}
+				}
+				if _, ok := orderedGroupKeyOf(c); ok && c.isOrderedGroup() {
+					t.Errorf("unit %q must not itself be a group member", c.name)
+				}
+				for _, m := range c.tests() {
+					if m.inOrderedGroupUnit != c.isOrderedGroup() {
+						t.Errorf("%q: inOrderedGroupUnit = %v, want %v", m.name, m.inOrderedGroupUnit, c.isOrderedGroup())
 					}
 				}
 			}
@@ -227,9 +248,20 @@ func TestCommandStringForGroup(t *testing.T) {
 		groupMember(bin, "m1", "g", extensiontests.Isolation{}),
 		groupMember(bin, "m2", "g", extensiontests.Isolation{}),
 	}, nil)[0]
-	got := newCommandContext(nil, 0).commandString(unit)
-	if want := ` run-test "m1" "m2"`; len(got) < len(want) || got[len(got)-len(want):] != want {
-		t.Errorf("commandString = %q, want suffix %q", got, want)
+	tests := []struct {
+		name string
+		test *testCase
+		want string
+	}{
+		{name: "single test", test: &testCase{name: "single"}, want: ` run-test "single"`},
+		{name: "group", test: unit, want: ` run-test -n "m1" -n "m2"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := newCommandContext(nil, 0).commandString(tt.test); !strings.HasSuffix(got, tt.want) {
+				t.Errorf("commandString = %q, want suffix %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -285,5 +317,50 @@ func TestCollapseWarnsOnPartialGroupAndConflictingTags(t *testing.T) {
 	conflicting := strings.Contains(buf.String(), "have [Serial]")
 	if !partial || !conflicting {
 		t.Errorf("partial warning = %v, conflicting tag warning = %v, want both", partial, conflicting)
+	}
+}
+
+func TestRunOneTestAbortsOnFailedMember(t *testing.T) {
+	bin := &extensions.TestBinary{}
+	newUnit := func() *testCase {
+		return collapseOrderedGroups([]*testCase{
+			groupMember(bin, "m1", "g", extensiontests.Isolation{}),
+			groupMember(bin, "m2", "g", extensiontests.Isolation{}),
+		}, nil)[0]
+	}
+	noBinary := newUnit()
+	noBinary.binary = nil
+	skipped := newUnit()
+	skipped.skipped = true
+
+	tests := []struct {
+		name      string
+		test      *testCase
+		wantAbort bool
+	}{
+		{name: "failed members abort", test: noBinary, wantAbort: true},
+		{name: "skipped members don't abort", test: skipped, wantAbort: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			aborted := false
+			r := &testSuiteRunnerImpl{
+				commandContext:    newCommandContext(nil, 0),
+				testOutput:        newTestOutputConfig(&sync.Mutex{}, io.Discard, monitor.NewRecorder(), false),
+				testSuiteProgress: newTestSuiteProgress(2),
+				maybeAbortOnFailureFn: func(h *testRunResultHandle) {
+					aborted = aborted || isTestFailed(h.testState)
+				},
+			}
+			r.RunOneTest(context.Background(), tt.test)
+			if aborted != tt.wantAbort {
+				t.Errorf("aborted = %v, want %v", aborted, tt.wantAbort)
+			}
+			for _, m := range tt.test.members {
+				if m.failed != tt.wantAbort || m.skipped == tt.wantAbort {
+					t.Errorf("member %q: failed = %v, skipped = %v", m.name, m.failed, m.skipped)
+				}
+			}
+		})
 	}
 }
