@@ -1248,6 +1248,7 @@ func EnsureNodesReady(ctx context.Context, oc *exutil.CLI) {
 // Unlike EnsureNodesReady, parallel NodeResource tests on other pool nodes
 // may temporarily leave a node NotReady without blocking this test.
 func EnsureNodeResourceNodesReady(ctx context.Context, oc *exutil.CLI, label string) {
+	g.GinkgoHelper()
 	nodes, err := GetNodeResourceNodes(ctx, oc, label)
 	o.Expect(err).NotTo(o.HaveOccurred(), "failed to get NodeResource nodes for label %s", label)
 
