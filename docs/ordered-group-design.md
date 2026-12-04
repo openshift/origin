@@ -303,6 +303,61 @@ openshift-tests will do the same thing at a coarser level: origin hands a whole 
 
 ## 5. Design
 
+### In plain words
+
+The subsections 5.1–5.4 are detailed. This part explains the idea without the details.
+
+#### How it works today
+
+- **Test (spec).** One `It` block. openshift-tests knows it by its full name, for example `[sig-auth] OIDC step 1`.
+- **Extension binary.** A program that contains tests: `openshift-tests` itself for origin's tests, or a `*-tests-ext` binary shipped by a component. It can list its tests (`list`) and run tests by name (`run-test -n <name>`).
+- **The orchestrator.** `openshift-tests run <suite>` collects the tests of all binaries, then decides which tests run, in which order and how many at once.
+- **One test, one process.** For every test, the orchestrator starts a fresh `run-test` process with that one name. The process runs the test, prints the result and exits.
+
+Because every `It` runs in its own process, a `g.Ordered` container doesn't work as written:
+- `BeforeAll` runs again for every `It`, since every process starts from scratch;
+- state set up by one `It` is gone when the next one runs;
+- the `It`s are shuffled, so they don't run in the order they're written.
+
+```
+today:   Describe(Ordered) { BeforeAll; It 1; It 2; It 3 }
+
+         process A: BeforeAll → It 2 → AfterAll
+         process B: BeforeAll → It 3 → AfterAll      (each process starts from scratch,
+         process C: BeforeAll → It 1 → AfterAll       in shuffled order)
+```
+
+#### New concepts
+
+- **`g.OrderedGroup()`.** A decorator a test author puts on a container instead of `g.Ordered`. It means "run these `It`s together, in order, with `BeforeAll`/`AfterAll` once". It implies `Ordered`, so the test also works correctly under plain `ginkgo`.
+- **Group.** All `It`s of one `g.OrderedGroup()` container. Each test reports which group it belongs to (`orderedGroup` in `list` output). A group has an ID that is only meaningful within one listing, and a name, the container's text.
+- **Group unit.** Inside the orchestrator, a whole group is treated as one item: it is scheduled, sharded and run as if it were a single test. Results are still reported per `It`.
+- **Running a group.** The orchestrator starts one `run-test` process with all member names (`run-test -n "It 1" -n "It 2" -n "It 3"`). That process runs them as a single Ginkgo run, which is how Ginkgo itself runs an Ordered container.
+
+```
+new:     Describe(OrderedGroup) { BeforeAll; It 1; It 2; It 3 }
+
+         process A: BeforeAll → It 1 → It 2 → It 3 → AfterAll
+```
+
+If an `It` fails, the ones after it are reported as skipped, as in a normal Ginkgo run.
+
+#### What changes, per repository
+
+- **Ginkgo fork (5.1).** Gains the `g.OrderedGroup()` decorator. It can now tell which Ordered container a test belongs to, and it can run several tests in one Ginkgo run (`RunSpecGroup`) instead of only one.
+- **openshift-tests-extension (5.2).**
+  - `list` reports each test's group.
+  - `run-test` given exactly the members of one group runs them together in its own process.
+  - `run-suite`, OTE's standalone runner that origin doesn't use, can't run groups yet. It refuses to run them instead of running them wrongly.
+- **origin (5.3).** Before scheduling, the orchestrator replaces each group's tests with one group unit. It runs the unit in one `run-test` process, then splits the results back into one result per `It`. So JUnit, summaries and monitoring still see individual tests. Group members are not retried in v1.
+- **Tests (5.4).** A pilot test switches from `g.Ordered` to `g.OrderedGroup()`.
+
+#### What doesn't change
+
+- Tests that don't use `g.OrderedGroup()`, including plain `g.Ordered` ones, run exactly as today: one process per `It`.
+- Test names, JUnit entries and suite membership are unchanged. A group shows up as its individual `It`s.
+- Binaries built with an older OTE keep working with a new origin, and the other way round.
+
 ### Overview
 
 | Part | Repository | Files |
