@@ -55,16 +55,87 @@ const (
 	bgpVIPDay2IngressProbePerReset = 5 * time.Second
 )
 
+const (
+	// bgpVIPDay2CleanupProbeBudget bounds stopping one day-2 probe.
+	bgpVIPDay2CleanupProbeBudget = 30 * time.Second
+	// bgpVIPDay2CleanupPeerRemoveBudget bounds removing the paused MetalLB
+	// peers before the VIP config can be restored.
+	bgpVIPDay2CleanupPeerRemoveBudget = time.Minute
+	// bgpVIPDay2CleanupPeerRestoreBudget bounds recreating both MetalLB peers
+	// and waiting for their routes. It is reserved out of the cleanup deadline
+	// so a slow VIP restore cannot consume the peer recovery time.
+	bgpVIPDay2CleanupPeerRestoreBudget = 3 * time.Minute
+	// bgpVIPDay2CleanupVIPRestoreBudget is the remainder of the cleanup
+	// deadline for the VIP restore in the coexistence lane. Lanes without the
+	// MetalLB fixture use Timeout 0 and keep the full outer deadline.
+	bgpVIPDay2CleanupVIPRestoreBudget = bgpVIPDisruptiveCleanupTimeout -
+		2*bgpVIPDay2CleanupProbeBudget - bgpVIPDay2CleanupPeerRemoveBudget - bgpVIPDay2CleanupPeerRestoreBudget
+)
+
 // bgpVIPDay2Timers are the hold/keepalive pairs the day-2 test may set, in
 // order of preference; all are below the ToR's own timers in dev-scripts.
 var bgpVIPDay2Timers = [][2]int64{{30, 10}, {24, 8}, {36, 12}}
 
+// bgpVIPDay2CleanupPlan splits the day-2 cleanup deadline. The VIP restore
+// keeps the full outer deadline in lanes without the MetalLB fixture, matching
+// the pre-MetalLB behavior. In the coexistence lane it is capped so the peer
+// recovery keeps a reserved budget even after a slow or failed VIP restore.
+type bgpVIPDay2CleanupPlan struct {
+	ProbeBudget       time.Duration
+	VIPRestoreTimeout time.Duration
+	PeerRemoveBudget  time.Duration
+	PeerRestoreBudget time.Duration
+}
+
+func bgpVIPDay2CleanupPlanFor(coexistence bool) bgpVIPDay2CleanupPlan {
+	plan := bgpVIPDay2CleanupPlan{
+		ProbeBudget:       bgpVIPDay2CleanupProbeBudget,
+		PeerRemoveBudget:  bgpVIPDay2CleanupPeerRemoveBudget,
+		PeerRestoreBudget: bgpVIPDay2CleanupPeerRestoreBudget,
+	}
+	if coexistence {
+		plan.VIPRestoreTimeout = bgpVIPDay2CleanupVIPRestoreBudget
+	}
+	return plan
+}
+
+// bgpVIPDay2CleanupSteps builds the ordered day-2 cleanup. A zero VIP restore
+// timeout means the step keeps the outer cleanup context, which is the
+// original behavior for lanes without the MetalLB fixture. The peer steps are
+// present only when the MetalLB peers were paused.
+func bgpVIPDay2CleanupSteps(plan bgpVIPDay2CleanupPlan, peersPaused bool, apiProbe, ingressProbe **bgpVIPProbe, removePeers, restoreVIP, restorePeers func(context.Context) error) []bgpVIPCleanupStep {
+	steps := []bgpVIPCleanupStep{
+		stopBGPVIPProbeStep("API", apiProbe, plan.ProbeBudget),
+		stopBGPVIPProbeStep("ingress", ingressProbe, plan.ProbeBudget),
+	}
+	if peersPaused {
+		steps = append(steps, bgpVIPCleanupStep{
+			Name:    "remove the MetalLB peers and wait for both generated definitions to clear",
+			Timeout: plan.PeerRemoveBudget,
+			Run:     removePeers,
+		})
+	}
+	steps = append(steps, bgpVIPCleanupStep{
+		Name:    "restore the original BGPVIPConfig spec and timers",
+		Timeout: plan.VIPRestoreTimeout,
+		Run:     restoreVIP,
+	})
+	if peersPaused {
+		steps = append(steps, bgpVIPCleanupStep{
+			Name:    "restore the original MetalLB peers and the shared-session routes",
+			Timeout: plan.PeerRestoreBudget,
+			Run:     restorePeers,
+		})
+	}
+	return steps
+}
+
 // stopBGPVIPProbeStep returns the cleanup step that stops a day-2 probe and
 // removes its files. It is a no-op when the probe was never started or was
 // already stopped.
-func stopBGPVIPProbeStep(name string, probe **bgpVIPProbe) bgpVIPCleanupStep {
-	return bgpVIPCleanupStep{Name: "stop the " + name + " probe", Timeout: time.Minute, Run: func(ctx context.Context) error {
-		if *probe == nil {
+func stopBGPVIPProbeStep(name string, probe **bgpVIPProbe, timeout time.Duration) bgpVIPCleanupStep {
+	return bgpVIPCleanupStep{Name: "stop the " + name + " probe", Timeout: timeout, Run: func(ctx context.Context) error {
+		if probe == nil || *probe == nil {
 			return nil
 		}
 		samples, err := (*probe).stopAndRemove(ctx, time.Minute)
@@ -368,30 +439,20 @@ var _ = g.Describe(bgpVIPTags+" BGP VIP management [Disruptive]", func() {
 			sessionReset           bool
 		)
 
+		plan := bgpVIPDay2CleanupPlanFor(metallbPeers != nil)
 		// Register the cleanup before any mutation. It restores the VIP config
 		// and, when the fixture was paused, both original MetalLB peers even
 		// after a partial failure; every step is attempted and every error is
-		// reported.
+		// reported. In the coexistence lane the plan caps the VIP restore so
+		// the reserved peer recovery budget survives a slow restore.
 		g.DeferCleanup(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), bgpVIPDisruptiveCleanupTimeout)
 			defer cancel()
-			steps := []bgpVIPCleanupStep{
-				stopBGPVIPProbeStep("API", &apiProbe),
-				stopBGPVIPProbeStep("ingress", &ingressProbe),
-			}
-			if metallbPeersPaused {
-				steps = append(steps, bgpVIPCleanupStep{
-					Name:    "remove the MetalLB peers and wait for both generated definitions to clear",
-					Timeout: 2 * time.Minute,
-					Run: func(ctx context.Context) error {
-						return pauseBGPVIPMetalLBPeers(ctx, oc.AdminDynamicClient(), metallbPeers)
-					},
-				})
-			}
-			steps = append(steps, bgpVIPCleanupStep{
-				Name:    "restore the original BGPVIPConfig spec and timers",
-				Timeout: 7 * time.Minute,
-				Run: func(ctx context.Context) error {
+			steps := bgpVIPDay2CleanupSteps(plan, metallbPeersPaused, &apiProbe, &ingressProbe,
+				func(ctx context.Context) error {
+					return pauseBGPVIPMetalLBPeers(ctx, oc.AdminDynamicClient(), metallbPeers)
+				},
+				func(ctx context.Context) error {
 					cleanupPrior := snapshotBGPVIPSessions(ctx, oc, masters, savedPeers)
 					// Retries conflicts and transient API errors alike: the API
 					// VIP's next hops may just have changed under the client.
@@ -415,26 +476,19 @@ var _ = g.Describe(bgpVIPTags+" BGP VIP management [Disruptive]", func() {
 					_, err := waitBGPVIPNodeTimers(ctx, oc, masters, savedPeers, cleanupPrior, true)
 					return err
 				},
-			})
-			if metallbPeersPaused {
-				steps = append(steps, bgpVIPCleanupStep{
-					Name:    "restore the original MetalLB peers and the shared-session routes",
-					Timeout: 3 * time.Minute,
-					Run: func(ctx context.Context) error {
-						if err := bgpVIPEventually(ctx, bgpVIPMetalLBTransitionTimeout, "restore the original MetalLB peers", func(ctx context.Context) error {
-							return restoreBGPVIPMetalLBPeers(ctx, oc.AdminDynamicClient(), metallbPeers, savedPeers)
-						}); err != nil {
-							return err
-						}
-						if err := bgpVIPEventually(ctx, bgpVIPMetalLBTransitionTimeout, "see the MetalLB definitions restore both families with the original timers", func(ctx context.Context) error {
-							return bgpVIPMetalLBDefinitionsHavePeers(ctx, oc.AdminDynamicClient(), allNodes, savedPeers)
-						}); err != nil {
-							return err
-						}
-						return waitBGPVIPMetalLBRoutes(ctx, day2Hypervisor, oc, allNodes, savedPeers)
-					},
+				func(ctx context.Context) error {
+					if err := bgpVIPEventually(ctx, bgpVIPMetalLBTransitionTimeout, "restore the original MetalLB peers", func(ctx context.Context) error {
+						return restoreBGPVIPMetalLBPeers(ctx, oc.AdminDynamicClient(), metallbPeers, savedPeers)
+					}); err != nil {
+						return err
+					}
+					if err := bgpVIPEventually(ctx, bgpVIPMetalLBTransitionTimeout, "see the MetalLB definitions restore both families with the original timers", func(ctx context.Context) error {
+						return bgpVIPMetalLBDefinitionsHavePeers(ctx, oc.AdminDynamicClient(), allNodes, savedPeers)
+					}); err != nil {
+						return err
+					}
+					return waitBGPVIPMetalLBRoutes(ctx, day2Hypervisor, oc, allNodes, savedPeers)
 				})
-			}
 			o.Expect(runBGPVIPCleanup(ctx, steps)).To(o.Succeed())
 		})
 
