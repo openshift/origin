@@ -642,4 +642,161 @@ var _ = g.Describe("[sig-node][Suite:openshift/disruptive-longrunning][Disruptiv
 		o.Expect(registriesConfAfterIDMSDelete).To(o.ContainSubstring(`location = "registry.example.com/example/myimage"`),
 			"registries.conf should still contain ICSP2 entries for registry.example.com/example/myimage")
 	})
+
+	// author: aksjadha@redhat.com
+	// Verifies an IDMS mirror (fake mirror + real-source fallback) is honored by both
+	// CRI-O and Podman on the node: each must attempt the fake mirror, then fall back to
+	// the real source. Multi-node clusters isolate the rollout to a single-node custom MCP
+	// and wait only on that node; SNO has only the master pool, so the IDMS rolls out there
+	// directly with no segregation.
+	g.It("[Skipped:Disconnected] Verify IDMS mirror configuration applied to Podman and CRI-O with fallback behavior [OCPNODE-4812]", func(ctx context.Context) {
+		topology, err := exutil.GetControlPlaneTopology(oc)
+		o.Expect(err).NotTo(o.HaveOccurred(), "failed to get control plane topology")
+		if *topology == configv1.ExternalTopologyMode {
+			g.Skip("IDMS/MachineConfigPool rollout is not available on External topology clusters")
+		}
+		isSNO := *topology == configv1.SingleReplicaTopologyMode
+
+		configClient := oc.AdminConfigClient().ConfigV1()
+		suffix := utilrand.String(5)
+		idmsName := fmt.Sprintf("podman-crio-fallback-%s", suffix)
+		testImage := "registry.access.redhat.com/ubi9/ubi-minimal"
+		fakeMirror := "quay.io/does-not-exist-idms-test/ubi9-minimal"
+		var pullImageByDigest string
+		var testNode string
+
+		idms := &configv1.ImageDigestMirrorSet{
+			ObjectMeta: metav1.ObjectMeta{Name: idmsName},
+			Spec: configv1.ImageDigestMirrorSetSpec{
+				ImageDigestMirrors: []configv1.ImageDigestMirrors{
+					{
+						Source: testImage,
+						Mirrors: []configv1.ImageMirror{
+							configv1.ImageMirror(fakeMirror),
+							configv1.ImageMirror(testImage),
+						},
+						MirrorSourcePolicy: configv1.AllowContactingSource,
+					},
+				},
+			},
+		}
+
+		cleanupNodeImages := func(c context.Context) {
+			nodeutils.ExecOnNodeWithChroot(c, oc, testNode, "sh", "-c",
+				fmt.Sprintf("crictl rmi %s 2>/dev/null || true; podman rmi %s 2>/dev/null || true", testImage, testImage))
+			if pullImageByDigest != "" {
+				nodeutils.ExecOnNodeWithChroot(c, oc, testNode, "sh", "-c",
+					fmt.Sprintf("crictl rmi %s 2>/dev/null || true; podman rmi %s 2>/dev/null || true", pullImageByDigest, pullImageByDigest))
+			}
+		}
+
+		if isSNO {
+			g.By("SNO: using the master pool directly (no custom MCP segregation needed)")
+			masterNodes, err := oc.AdminKubeClient().CoreV1().Nodes().List(ctx, metav1.ListOptions{
+				LabelSelector: "node-role.kubernetes.io/master",
+			})
+			o.Expect(err).NotTo(o.HaveOccurred(), "failed to list master nodes")
+			o.Expect(masterNodes.Items).NotTo(o.BeEmpty(), "no master node found on SNO cluster")
+			testNode = masterNodes.Items[0].Name
+
+			initialSpec := imagepolicy.GetMCPCurrentSpecConfigName(oc, "master")
+
+			g.By("Step 1: Create ImageDigestMirrorSet with a fake mirror and the real source as fallback")
+			_, err = configClient.ImageDigestMirrorSets().Create(ctx, idms, metav1.CreateOptions{})
+			o.Expect(err).NotTo(o.HaveOccurred(), "failed to create IDMS")
+			e2e.Logf("Created IDMS %s with fake mirror %s", idmsName, fakeMirror)
+
+			g.DeferCleanup(func() {
+				cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+				defer cancel()
+				g.By("Cleanup: Delete IDMS and wait for master MCP rollout")
+				beforeDelete := imagepolicy.GetMCPCurrentSpecConfigName(oc, "master")
+				if delErr := configClient.ImageDigestMirrorSets().Delete(cleanupCtx, idmsName, metav1.DeleteOptions{}); delErr != nil {
+					e2e.Logf("Warning: failed to delete IDMS %s: %v", idmsName, delErr)
+				} else {
+					imagepolicy.WaitForMCPConfigSpecChangeAndUpdated(oc, "master", beforeDelete)
+				}
+				cleanupNodeImages(cleanupCtx)
+			})
+
+			g.By("Step 2: Wait for the master MCP to roll out the IDMS change")
+			imagepolicy.WaitForMCPConfigSpecChangeAndUpdated(oc, "master", initialSpec)
+		} else {
+			g.By("Multi-node: isolating the mirror rollout to a single-node custom MCP")
+			pool := newMirrorTestPool(oc, ctx)
+			g.DeferCleanup(pool.Teardown)
+			testNode = pool.NodeName
+
+			initialPoolSpec := pool.currentSpec()
+
+			g.By("Step 1: Create ImageDigestMirrorSet with a fake mirror and the real source as fallback")
+			_, err = configClient.ImageDigestMirrorSets().Create(ctx, idms, metav1.CreateOptions{})
+			o.Expect(err).NotTo(o.HaveOccurred(), "failed to create IDMS")
+			e2e.Logf("Created IDMS %s with fake mirror %s", idmsName, fakeMirror)
+
+			g.DeferCleanup(func() {
+				cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+				defer cancel()
+				g.By("Cleanup: Delete IDMS and wait for the custom pool to roll back")
+				beforeDeleteSpec := pool.currentSpec()
+				if delErr := configClient.ImageDigestMirrorSets().Delete(cleanupCtx, idmsName, metav1.DeleteOptions{}); delErr != nil {
+					e2e.Logf("Warning: failed to delete IDMS %s: %v", idmsName, delErr)
+				} else {
+					pool.waitForRollout(beforeDeleteSpec)
+				}
+				cleanupNodeImages(cleanupCtx)
+			})
+
+			g.By("Step 2: Wait only for the custom single-node pool to roll out the IDMS change")
+			pool.waitForRollout(initialPoolSpec)
+		}
+		e2e.Logf("IDMS MCP rollout complete; verifying on node %s", testNode)
+
+		g.By("Step 3: Verify the IDMS mirror configuration is present in the node registries.conf")
+		registriesConf, err := nodeutils.ExecOnNodeWithChroot(ctx, oc, testNode, "cat", "/etc/containers/registries.conf")
+		o.Expect(err).NotTo(o.HaveOccurred(), "failed to read registries.conf from node %s", testNode)
+		o.Expect(registriesConf).To(o.ContainSubstring(fmt.Sprintf(`location = %q`, testImage)),
+			"registries.conf should contain the IDMS source for ubi9/ubi-minimal")
+		o.Expect(registriesConf).To(o.ContainSubstring(fmt.Sprintf(`location = %q`, fakeMirror)),
+			"registries.conf should contain the fake IDMS mirror")
+		e2e.Logf("Verified IDMS mirror configuration in registries.conf")
+
+		g.By("Step 4: Clear the image from Podman and CRI-O shared storage")
+		nodeutils.ExecOnNodeWithChroot(ctx, oc, testNode, "sh", "-c",
+			fmt.Sprintf("crictl rmi %s 2>/dev/null || true; podman rmi %s 2>/dev/null || true", testImage, testImage))
+
+		g.By("Step 5: Pull via CRI-O to resolve a digest for by-digest pulls")
+		_, err = nodeutils.ExecOnNodeWithChroot(ctx, oc, testNode, "crictl", "pull", testImage)
+		o.Expect(err).NotTo(o.HaveOccurred(), "CRI-O pull failed while resolving digest")
+
+		digestHash, err := crictlImageDigest(ctx, oc, testNode, testImage)
+		o.Expect(err).NotTo(o.HaveOccurred(), "Failed to get image digest from CRI-O")
+		o.Expect(digestHash).NotTo(o.BeEmpty(), "Image digest is empty")
+		pullImageByDigest = fmt.Sprintf("%s@sha256:%s", testImage, digestHash)
+		e2e.Logf("Pull by digest reference: %s", pullImageByDigest)
+
+		g.By("Step 6: Clear cache and pull by digest via CRI-O; confirm it attempted the fake mirror")
+		nodeutils.ExecOnNodeWithChroot(ctx, oc, testNode, "sh", "-c",
+			fmt.Sprintf("crictl rmi %s 2>/dev/null || true; podman rmi %s 2>/dev/null || true", testImage, testImage))
+		_, err = nodeutils.ExecOnNodeWithChroot(ctx, oc, testNode, "crictl", "pull", pullImageByDigest)
+		o.Expect(err).NotTo(o.HaveOccurred(), "CRI-O pull by digest failed")
+
+		crioLogs, err := nodeutils.ExecOnNodeWithChroot(ctx, oc, testNode, "sh", "-c",
+			"journalctl -u crio --since '-2m'")
+		o.Expect(err).NotTo(o.HaveOccurred(), "Failed to get CRI-O journal logs")
+		o.Expect(crioLogs).To(o.ContainSubstring("does-not-exist-idms-test"),
+			"CRI-O did not attempt the fake mirror - IDMS configuration was not applied by CRI-O")
+		e2e.Logf("Verified CRI-O attempted the fake mirror and fell back to the real source")
+
+		g.By("Step 7: Clear cache and pull by digest via Podman; confirm it attempted the fake mirror")
+		nodeutils.ExecOnNodeWithChroot(ctx, oc, testNode, "sh", "-c",
+			fmt.Sprintf("crictl rmi %s 2>/dev/null || true; podman rmi %s 2>/dev/null || true", pullImageByDigest, pullImageByDigest))
+
+		podmanOutput, err := nodeutils.ExecOnNodeWithChroot(ctx, oc, testNode, "sh", "-c",
+			fmt.Sprintf("podman pull --log-level=debug %s 2>&1", pullImageByDigest))
+		o.Expect(err).NotTo(o.HaveOccurred(), "Podman pull by digest failed")
+		o.Expect(podmanOutput).To(o.ContainSubstring("does-not-exist-idms-test"),
+			"Podman did not attempt the fake mirror - IDMS configuration was not applied by Podman")
+		e2e.Logf("Verified Podman attempted the fake mirror and fell back to the real source")
+	})
 })
