@@ -46,11 +46,49 @@ const (
 	// bgpVIPAPIProbeRate is the number of new connections per API VIP and
 	// second; with port-based multipath hashing they spread over the masters.
 	bgpVIPAPIProbeRate = 10
+
+	// bgpVIPDay2APIProbePerReset bounds API probe failures around one rolling
+	// session reset, at bgpVIPAPIProbeRate new connections per second.
+	bgpVIPDay2APIProbePerReset = 5 * time.Second
+	// bgpVIPDay2IngressProbePerReset bounds ingress probe failures around one
+	// rolling session reset, at one request per second.
+	bgpVIPDay2IngressProbePerReset = 5 * time.Second
 )
 
 // bgpVIPDay2Timers are the hold/keepalive pairs the day-2 test may set, in
 // order of preference; all are below the ToR's own timers in dev-scripts.
 var bgpVIPDay2Timers = [][2]int64{{30, 10}, {24, 8}, {36, 12}}
+
+// stopBGPVIPProbeStep returns the cleanup step that stops a day-2 probe and
+// removes its files. It is a no-op when the probe was never started or was
+// already stopped.
+func stopBGPVIPProbeStep(name string, probe **bgpVIPProbe) bgpVIPCleanupStep {
+	return bgpVIPCleanupStep{Name: "stop the " + name + " probe", Timeout: time.Minute, Run: func(ctx context.Context) error {
+		if *probe == nil {
+			return nil
+		}
+		samples, err := (*probe).stopAndRemove(ctx, time.Minute)
+		for _, line := range describeBGPVIPProbeSamples(samples, 20) {
+			e2e.Logf("cleanup: %s", line)
+		}
+		*probe = nil
+		return err
+	}}
+}
+
+// checkBGPVIPDay2Probe requires each VIP to have been probed and to have no
+// more than budget failed requests. The budget covers the rolling session
+// resets; the probes prove VIP traffic stayed available through the day-2
+// timer change.
+func checkBGPVIPDay2Probe(samples []bgpVIPProbeSample, vips []string, budget int) {
+	stats := summarizeBGPVIPProbe(samples, math.Inf(-1), math.Inf(1))
+	for _, vip := range vips {
+		st := stats[vip]
+		e2e.Logf("day-2 VIP probe via %s (%s): %d requests, %d failed", vip, addressFamily(vip), st.Total, st.Failed)
+		o.Expect(st.Total).To(o.BeNumerically(">", 10), "the day-2 probe via %s barely ran", vip)
+		o.Expect(st.Failed).To(o.BeNumerically("<=", budget), "VIP traffic via %s failed %d times, budget %d", vip, st.Failed, budget)
+	}
+}
 
 var bgpVIPNftCounter = regexp.MustCompile(`packets (\d+)`)
 
@@ -298,41 +336,135 @@ var _ = g.Describe(bgpVIPTags+" BGP VIP management [Disruptive]", func() {
 		o.Expect(savedPeers).NotTo(o.BeEmpty())
 		masters := bgpVIPMasters(bodyCtx, oc)
 		bootIDs := bgpVIPBootIDs(bodyCtx, oc)
+		localASN, err := intField(savedSpec, "localASN")
+		o.Expect(err).NotTo(o.HaveOccurred())
+
+		// The MetalLB coexistence fixture shares the bgp-vip ToR sessions.
+		// Detect it positively; every other lane has no such fixture and takes
+		// the direct path. These saved peers are the only MetalLB objects this
+		// test may mutate.
+		metallbPeers, err := detectBGPVIPMetalLBFixture(bodyCtx, oc.AdminDynamicClient(), localASN, savedPeers)
+		o.Expect(err).NotTo(o.HaveOccurred())
+		var allNodes []string
+		if metallbPeers != nil {
+			nodes, err := oc.AdminKubeClient().CoreV1().Nodes().List(bodyCtx, metav1.ListOptions{})
+			o.Expect(err).NotTo(o.HaveOccurred())
+			for i := range nodes.Items {
+				allNodes = append(allNodes, nodes.Items[i].Name)
+			}
+			o.Expect(allNodes).NotTo(o.BeEmpty())
+		}
 
 		cordons := watchBGPVIPCordons(bodyCtx, oc)
 		// Only stops the poller if the body fails early; the result is
 		// checked at the end of the body.
 		defer func() { _, _ = cordons.stop() }()
 
-		var sessionReset bool
+		var (
+			apiProbe, ingressProbe *bgpVIPProbe
+			day2Hypervisor         *bgpVIPHypervisor
+			apiVIPs, ingressVIPs   []string
+			metallbPeersPaused     bool
+			sessionReset           bool
+		)
+
+		// Register the cleanup before any mutation. It restores the VIP config
+		// and, when the fixture was paused, both original MetalLB peers even
+		// after a partial failure; every step is attempted and every error is
+		// reported.
 		g.DeferCleanup(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), bgpVIPDisruptiveCleanupTimeout)
 			defer cancel()
-			g.By("restoring the original BGPVIPConfig spec")
-			cleanupPrior := snapshotBGPVIPSessions(ctx, oc, masters, savedPeers)
-			// Retries conflicts and transient API errors alike: the API VIP's
-			// next hops may just have changed under the client.
-			err := bgpVIPEventually(ctx, 2*time.Minute, "restore the BGPVIPConfig/cluster spec", func(ctx context.Context) error {
-				cr, err := getBGPVIPConfig(ctx, oc)
-				if err != nil {
+			steps := []bgpVIPCleanupStep{
+				stopBGPVIPProbeStep("API", &apiProbe),
+				stopBGPVIPProbeStep("ingress", &ingressProbe),
+			}
+			if metallbPeersPaused {
+				steps = append(steps, bgpVIPCleanupStep{
+					Name:    "remove the MetalLB peers and wait for both generated definitions to clear",
+					Timeout: 2 * time.Minute,
+					Run: func(ctx context.Context) error {
+						return pauseBGPVIPMetalLBPeers(ctx, oc.AdminDynamicClient(), metallbPeers)
+					},
+				})
+			}
+			steps = append(steps, bgpVIPCleanupStep{
+				Name:    "restore the original BGPVIPConfig spec and timers",
+				Timeout: 7 * time.Minute,
+				Run: func(ctx context.Context) error {
+					cleanupPrior := snapshotBGPVIPSessions(ctx, oc, masters, savedPeers)
+					// Retries conflicts and transient API errors alike: the API
+					// VIP's next hops may just have changed under the client.
+					if err := bgpVIPEventually(ctx, 2*time.Minute, "restore the BGPVIPConfig/cluster spec", func(ctx context.Context) error {
+						cr, err := getBGPVIPConfig(ctx, oc)
+						if err != nil {
+							return err
+						}
+						if err := unstructured.SetNestedMap(cr.Object, savedSpec, "spec"); err != nil {
+							return err
+						}
+						_, err = oc.AdminDynamicClient().Resource(bgpVIPConfigGVR).Update(ctx, cr, metav1.UpdateOptions{})
+						return err
+					}); err != nil {
+						return err
+					}
+					if err := waitBGPVIPTimersRendered(ctx, oc, savedPeers, savedTargets["worker"], 7*time.Minute); err != nil {
+						return err
+					}
+					// The restore decides on its own whether the sessions need a reset.
+					_, err := waitBGPVIPNodeTimers(ctx, oc, masters, savedPeers, cleanupPrior, true)
 					return err
-				}
-				if err := unstructured.SetNestedMap(cr.Object, savedSpec, "spec"); err != nil {
-					return err
-				}
-				_, err = oc.AdminDynamicClient().Resource(bgpVIPConfigGVR).Update(ctx, cr, metav1.UpdateOptions{})
-				return err
+				},
 			})
-			o.Expect(err).NotTo(o.HaveOccurred())
-			o.Expect(waitBGPVIPTimersRendered(ctx, oc, savedPeers, savedTargets["worker"], 7*time.Minute)).To(o.Succeed())
-			// The restore decides on its own whether the sessions need a reset.
-			_, err = waitBGPVIPNodeTimers(ctx, oc, masters, savedPeers, cleanupPrior, true)
-			o.Expect(err).NotTo(o.HaveOccurred())
+			if metallbPeersPaused {
+				steps = append(steps, bgpVIPCleanupStep{
+					Name:    "restore the original MetalLB peers and the shared-session routes",
+					Timeout: 3 * time.Minute,
+					Run: func(ctx context.Context) error {
+						if err := bgpVIPEventually(ctx, bgpVIPMetalLBTransitionTimeout, "restore the original MetalLB peers", func(ctx context.Context) error {
+							return restoreBGPVIPMetalLBPeers(ctx, oc.AdminDynamicClient(), metallbPeers, savedPeers)
+						}); err != nil {
+							return err
+						}
+						if err := bgpVIPEventually(ctx, bgpVIPMetalLBTransitionTimeout, "see the MetalLB definitions restore both families with the original timers", func(ctx context.Context) error {
+							return bgpVIPMetalLBDefinitionsHavePeers(ctx, oc.AdminDynamicClient(), allNodes, savedPeers)
+						}); err != nil {
+							return err
+						}
+						return waitBGPVIPMetalLBRoutes(ctx, day2Hypervisor, oc, allNodes, savedPeers)
+					},
+				})
+			}
+			o.Expect(runBGPVIPCleanup(ctx, steps)).To(o.Succeed())
 		})
+
+		if metallbPeers != nil {
+			day2Hypervisor = requireBGPVIPHypervisor()
+			apiVIPs = vipsWithPeerFamily(infra.Status.PlatformStatus.BareMetal.APIServerInternalIPs, savedPeers)
+			ingressVIPs = vipsWithPeerFamily(infra.Status.PlatformStatus.BareMetal.IngressIPs, savedPeers)
+			o.Expect(apiVIPs).NotTo(o.BeEmpty(), "no API VIP has a BGP peer of its address family")
+			o.Expect(ingressVIPs).NotTo(o.BeEmpty(), "no ingress VIP has a BGP peer of its address family")
+			apiURL := strings.TrimSuffix(infra.Status.APIServerURL, "/") + "/readyz"
+			ingressURL := bgpVIPIngressProbeURL(bodyCtx, oc)
+			apiProbe, err = startBGPVIPProbe(bodyCtx, day2Hypervisor, "day2-api", apiURL, apiVIPs, bgpVIPAPIProbeRate, nil)
+			o.Expect(err).NotTo(o.HaveOccurred())
+			ingressProbe, err = startBGPVIPProbe(bodyCtx, day2Hypervisor, "day2-ingress", ingressURL, ingressVIPs, 1, nil)
+			o.Expect(err).NotTo(o.HaveOccurred())
+		}
 
 		day2Hold, day2Keepalive, ok := pickBGPVIPDay2Timers(savedPeers)
 		o.Expect(ok).To(o.BeTrue(), "every candidate day-2 timer pair is already set on a default peer")
 		priorSessions := snapshotBGPVIPSessions(bodyCtx, oc, masters, savedPeers)
+
+		if metallbPeers != nil {
+			// Pause MetalLB at the BGPPeer source. Deleting the generated
+			// FRRConfiguration alone would let the speaker recreate it from the
+			// unchanged BGPPeer. bgp-vip keeps the VIP neighbor and session.
+			metallbPeersPaused = true
+			g.By("pausing MetalLB's peer definitions for both address families")
+			o.Expect(pauseBGPVIPMetalLBPeers(bodyCtx, oc.AdminDynamicClient(), metallbPeers)).To(o.Succeed())
+		}
+
 		g.By(fmt.Sprintf("setting every default peer's timers to %ds hold / %ds keepalive", day2Hold, day2Keepalive))
 		var generation int64
 		err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -399,6 +531,26 @@ var _ = g.Describe(bgpVIPTags+" BGP VIP management [Disruptive]", func() {
 		cordoned, err := cordons.stop()
 		o.Expect(err).NotTo(o.HaveOccurred())
 		o.Expect(cordoned).To(o.BeEmpty(), "nodes were cordoned for a BGP peer timer change")
+
+		if metallbPeers != nil {
+			g.By("restoring MetalLB's peer definitions with the new matching timers")
+			o.Expect(bgpVIPEventually(bodyCtx, bgpVIPMetalLBTransitionTimeout, "restore the MetalLB peers with the new timers", func(ctx context.Context) error {
+				return restoreBGPVIPMetalLBPeers(ctx, oc.AdminDynamicClient(), metallbPeers, newPeers)
+			})).To(o.Succeed())
+			o.Expect(bgpVIPEventually(bodyCtx, bgpVIPMetalLBTransitionTimeout, "see the MetalLB definitions restore both families with the new timers", func(ctx context.Context) error {
+				return bgpVIPMetalLBDefinitionsHavePeers(ctx, oc.AdminDynamicClient(), allNodes, newPeers)
+			})).To(o.Succeed())
+			o.Expect(waitBGPVIPMetalLBRoutes(bodyCtx, day2Hypervisor, oc, allNodes, newPeers)).To(o.Succeed())
+
+			apiSamples, err := apiProbe.stopAndRemove(bodyCtx, time.Minute)
+			o.Expect(err).NotTo(o.HaveOccurred())
+			apiProbe = nil
+			ingressSamples, err := ingressProbe.stopAndRemove(bodyCtx, time.Minute)
+			o.Expect(err).NotTo(o.HaveOccurred())
+			ingressProbe = nil
+			checkBGPVIPDay2Probe(apiSamples, apiVIPs, bgpVIPAPIProbeRate*int(bgpVIPDay2APIProbePerReset.Seconds())*len(masters))
+			checkBGPVIPDay2Probe(ingressSamples, ingressVIPs, int(bgpVIPDay2IngressProbePerReset.Seconds())*len(masters))
+		}
 	})
 })
 
