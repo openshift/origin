@@ -1,4 +1,4 @@
-package networking
+package opnet
 
 import (
 	"context"
