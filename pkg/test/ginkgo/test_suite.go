@@ -193,13 +193,20 @@ func collapseOrderedGroups(tests []*testCase, totals map[orderedGroupKey]int) []
 
 	result := make([]*testCase, 0, len(tests))
 	for _, t := range tests {
-		key, _ := orderedGroupKeyOf(t)
-		unit, ok := units[key]
+		// unit stays nil for tests outside of any group and for groups that were not collapsed.
+		var unit *testCase
+		if key, inGroup := orderedGroupKeyOf(t); inGroup {
+			unit = units[key]
+		}
+
 		switch {
-		case !ok:
+		case unit == nil:
 			result = append(result, t)
-		case unit.members[0] == t:
+		case t == unit.members[0]:
+			// The unit takes the place of its first member.
 			result = append(result, unit)
+		default:
+			// Any other member is represented by the unit.
 		}
 	}
 	return result
