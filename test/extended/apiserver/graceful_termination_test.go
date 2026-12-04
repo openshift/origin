@@ -3,6 +3,8 @@ package apiserver
 import (
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -48,6 +50,33 @@ func TestParseKlogTimestamp(t *testing.T) {
 			result := parseKlogTimestamp(tt.line, klogTimestampRegexp)
 			if result != tt.expected {
 				t.Errorf("parseKlogTimestamp() = %q, want %q", result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestNonGracefulTerminationLines(t *testing.T) {
+	const marker = "W0120 22:20:50.473381 Previous pod kube-apiserver-1 did not terminate gracefully"
+	longLine := strings.Repeat("x", 70*1024)
+	longMarker := "Previous pod " + longLine + " did not terminate gracefully"
+
+	tests := []struct {
+		name string
+		log  string
+		want []string
+	}{
+		{name: "oversized benign line", log: longLine + "\n"},
+		{name: "oversized matching line", log: longMarker + "\n", want: []string{longMarker}},
+		{name: "marker after oversized line", log: longLine + "\n" + marker + "\n", want: []string{marker}},
+		{name: "CRLF", log: marker + "\r\n", want: []string{marker}},
+		{name: "final line without newline", log: "benign\n" + marker, want: []string{marker}},
+		{name: "ordered markers", log: marker + "\n" + longMarker, want: []string{marker, longMarker}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := nonGracefulTerminationLines(tt.log)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("matching lines differ from expected (got %d, want %d)", len(got), len(tt.want))
 			}
 		})
 	}
