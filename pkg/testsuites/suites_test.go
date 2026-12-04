@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 	"github.com/openshift/origin/pkg/test/ginkgo"
@@ -409,5 +410,69 @@ func TestTNFObservabilitySuiteSelection(t *testing.T) {
 				t.Fatalf("suite matched %d tests, want %d; error: %v", len(filtered), tc.want, err)
 			}
 		})
+	}
+}
+
+func TestNetworkEdgeDisruptiveSuite(t *testing.T) {
+	t.Parallel()
+
+	var suite *ginkgo.TestSuite
+	for _, candidate := range InternalTestSuites() {
+		if candidate.Name == "openshift/network-edge/disruptive" {
+			suite = candidate
+			break
+		}
+	}
+	if suite == nil {
+		t.Fatal("network edge disruptive suite not found")
+	}
+	if suite.Parallelism != 1 {
+		t.Errorf("parallelism = %d, want 1 to prevent cross-component disruptions from overlapping", suite.Parallelism)
+	}
+	if suite.ClusterStabilityDuringTest != ginkgo.Disruptive {
+		t.Errorf("cluster stability = %q, want %q", suite.ClusterStabilityDuringTest, ginkgo.Disruptive)
+	}
+	if len(suite.Parents) != 0 {
+		t.Errorf("parents = %v, want no parent to keep disruptive tests out of conformance", suite.Parents)
+	}
+	if suite.TestTimeout != 90*time.Minute {
+		t.Errorf("test timeout = %s, want 90m", suite.TestTimeout)
+	}
+
+	for _, source := range []struct {
+		name     string
+		included bool
+	}{
+		{"openshift:payload:cluster-dns-operator", true},
+		{"openshift:payload:router", true},
+		{"openshift:payload:cluster-ingress-operator", true},
+		{"openshift:payload:origin", false},
+		{"openshift:payload:ipfailover", false},
+		{"openshift:payload:haproxy-router", false},
+		{"", false},
+	} {
+		for _, test := range []struct {
+			name       string
+			disruptive bool
+		}{
+			{"test [Disruptive]", true},
+			{"test [Disruptive] [Serial]", true},
+			{"test [Disruptive] [Slow]", true},
+			{"test [Serial]", false},
+			{"test [Slow]", false},
+			{"test", false},
+		} {
+			t.Run(source.name+"/"+test.name, func(t *testing.T) {
+				t.Parallel()
+				specs := extensiontests.ExtensionTestSpecs{{Source: source.name, Name: test.name}}
+				matched, err := specs.Filter(suite.Qualifiers)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, want := len(matched) == 1, source.included && test.disruptive; got != want {
+					t.Errorf("matched = %t, want %t", got, want)
+				}
+			})
+		}
 	}
 }
