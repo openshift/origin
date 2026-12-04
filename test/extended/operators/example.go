@@ -19,17 +19,17 @@ var _ = g.Describe("[sig-arch][OCPFeatureGate:Example] ordered group", g.Ordered
 	var shared []string
 
 	g.BeforeAll(func() {
-		o.Expect(shared).To(o.BeEmpty())
+		o.Expect(shared).To(o.BeEmpty(), "BeforeAll should start with empty shared state")
 		shared = append(shared, "setup")
 	})
 
 	g.It("step 1", func() {
-		o.Expect(shared).To(o.Equal([]string{"setup"}))
+		o.Expect(shared).To(o.Equal([]string{"setup"}), "step 1 should see the setup state")
 		shared = append(shared, "step 1")
 	})
 
 	g.It("step 2", func() {
-		o.Expect(shared).To(o.Equal([]string{"setup", "step 1"}))
+		o.Expect(shared).To(o.Equal([]string{"setup", "step 1"}), "step 2 should see the state from step 1")
 		shared = append(shared, "step 2")
 	})
 
