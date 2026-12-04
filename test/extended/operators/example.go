@@ -33,8 +33,6 @@ var _ = g.Describe("[sig-arch][OCPFeatureGate:Example] ordered group", g.Ordered
 		shared = append(shared, "step 2")
 	})
 
-	// AfterAll runs once, after the last spec that ran, also when a spec failed or only some
-	// specs were selected, so it should clean up rather than assert.
 	g.AfterAll(func() {
 		shared = nil
 	})
