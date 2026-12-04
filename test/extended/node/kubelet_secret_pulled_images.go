@@ -193,7 +193,7 @@ var _ = g.Describe("[sig-node][Suite:openshift/nodes/isolated][OCPFeatureGate:Ku
 		// - AlwaysVerify: requires valid credentials for all images, pod without secret is rejected
 		// Switching from NeverVerify to AlwaysVerify also verifies that the policy update takes
 		// effect after kubelet restart triggered by the MCO rollout.
-		g.It("Case 4: Credential verification policy [Slow][Skipped:SingleReplicaTopology][Timeout:60m]", func() {
+		g.It("Case 4: Credential verification policy [Slow][Skipped:SingleReplicaTopology][Timeout:60m]", g.Label("NodeResourceMCP"), func() {
 			kcName := "cred-verify-policy"
 			mcpName := "cred-verify-policy"
 			ns := "cred-verify-policy"

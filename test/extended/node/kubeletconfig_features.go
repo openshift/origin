@@ -30,7 +30,7 @@ var (
 // The primary purpose is to test applying KubeletConfig objects to nodes and verifying that
 // the kubelet configuration changes are properly applied and take effect.
 var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] KubeletConfig Features",
-	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=kubeletconfig_features"),
+	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=kubeletconfig_features", "NodeResourceMCP"),
 	func() {
 		defer g.GinkgoRecover()
 		var (
