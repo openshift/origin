@@ -83,6 +83,7 @@ NodeResource scheduler (Parallelism: 3).
 - **image_volume.go** - Tests mounting container images as volumes in pods, including subPath and error handling
 - **node_swap.go** - Tests default kubelet swap settings (failSwapOn and swapBehavior) and rejection of user overrides
 - **zstd_chunked.go** - Tests building and running images with zstd:chunked compression format
+- **kerberos_authentication.go** - Lightweight Kerberos smoke check: RuntimeDefault still denies keyring credential writes without Kerberos SPO profiles. Does not set `hostUsers: false` or exercise KEYRING:persistent isolation — those stay in the manual/full e2e plan (OCPNODE-4785)
 - **node_e2e/probe_termination.go** - (Moved to `openshift/nodes/isolated` suite)
 
 ## Directory Structure
@@ -106,7 +107,7 @@ Test Plans for Node Features are kept under `testplan/`:
 
 | Document | Description |
 |---|---|
-| [testplan/kerberos-test-plan.md](testplan/kerberos-test-plan.md) | Kerberos authentication on OpenShift (OCP 5.1): SPO SELinux/seccomp profiles, `kerberos-restricted` SCC, kernel keyring (`KEYRING:session`). |
+| [testplan/kerberos-test-plan.md](testplan/kerberos-test-plan.md) | Full Kerberos plan (OCP 5.1): SPO SELinux/seccomp, `kerberos-restricted` SCC, `KEYRING:persistent`, `hostUsers: false`. Automated smoke in `kerberos_authentication.go` covers only baseline RuntimeDefault keyring-write denial. |
 
 ## Running Tests
 
