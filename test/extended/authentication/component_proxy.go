@@ -84,7 +84,7 @@ var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authen
 	g.AfterAll(func() {
 		groupCtx := context.Background()
 		cleanupErr := removeResources(groupCtx, groupCleanups...)
-		o.Expect(cleanupErr).NotTo(o.HaveOccurred())
+		o.Expect(cleanupErr).NotTo(o.HaveOccurred(), "failed to remove the shared authentication proxy and Keycloak")
 	})
 
 	g.BeforeEach(func() {
@@ -94,7 +94,7 @@ var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authen
 		g.By("Saving auth state for restore after test")
 		originalProxy, authRestore, err := saveAndRestoreAuthState(ctx, oc)
 		cleanups = append(cleanups, authRestore)
-		o.Expect(err).NotTo(o.HaveOccurred())
+		o.Expect(err).NotTo(o.HaveOccurred(), "failed to save the authentication state for restore")
 
 		g.By("Checking that no earlier test left a component proxy behind")
 		if !reflect.DeepEqual(originalProxy, operatorv1.AuthenticationProxyConfig{}) {
@@ -150,7 +150,7 @@ func deploySpecAuthProxy(ctx context.Context, oc *exutil.CLI, cleanups *[]remova
 	*cleanups = append(*cleanups, func(ctx context.Context) error {
 		return authProxy.Delete(ctx, 5*time.Minute)
 	})
-	o.Expect(err).NotTo(o.HaveOccurred())
+	o.Expect(err).NotTo(o.HaveOccurred(), "failed to deploy the spec's authentication proxy")
 	g.GinkgoWriter.Printf("Spec Authentication Components Proxy: %q\n", authProxy)
 	return authProxy
 }

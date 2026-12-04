@@ -140,7 +140,8 @@ Steps this design adds are marked `(new)`.
 ║                                         │ group IDs are valid only for this listing     │ ║
 ║                                         └───────────────────────────────────────────────┘ ║
 ║                                                                                           ║
-║  filter by suite → collapse ordered groups into units (new) → shuffle → shard → bucket    ║
+║  filter by suite → collapse ordered groups into units (new) → shuffle → split off         ║
+║  [Early]/[Late] (run in every shard) → shard the rest → bucket                            ║
 ║                                                                                           ║
 ║  queue: up to --max-parallel-tests P2 children at a time, one per test or unit:           ║
 ║    ┌─ P2: <binary> run-test -n <name> [-n <name> …] -o jsonl ── OTE + Ginkgo fork ──────┐ ║
@@ -714,6 +715,7 @@ The approach is correct if these hold. Each one says why it holds and where to c
 
 7. **The group lands in one shard and one bucket, and runs in one process.**
    Why: `collapseOrderedGroups` runs before shuffling, sharding and bucketing. After that, the unit is a single `testCase`.
+   Exception: a unit with an `[Early]` or `[Late]` member is split off before sharding, like any `[Early]`/`[Late]` test, and runs in **every** shard. So with several shards its setup and its tests run once per shard, each time still as one unit in one process.
    Check: the origin sharding unit test. In a real run, there is one `run-test` child command line listing all member names.
 
 8. **The group gets enough time.**
