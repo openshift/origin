@@ -31,7 +31,8 @@ import (
 
 // OrderedGroup runs all specs in one process, so the authentication proxy and Keycloak are deployed
 // once for the whole group instead of once per spec. Everything the specs change on the cluster
-// (authentication/cluster, oauth/cluster, users) is still restored after each spec.
+// (authentication/cluster, oauth/cluster, users) is still restored after each spec. Specs that delete
+// the proxy or rotate its certificates deploy their own, so the shared one stays intact.
 // ContinueOnFailure keeps a failing spec from hiding the results of the remaining ones.
 var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authentication\"][OCPFeatureGate:AuthenticationComponentProxy][Serial]", g.OrderedGroup(), g.ContinueOnFailure, func() {
 	oc := exutil.NewCLIWithoutNamespace("component-proxy")
@@ -127,18 +128,32 @@ var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authen
 		testOIDCIdPThroughComponentProxy(ctx, oc, kcSetup, authProxyComponent.HttpsUrl, authProxyComponent.CACertPEM, authProxyComponent)
 	})
 	g.It("operator should fall back to original configuration on spec.proxy removal", func() {
-		testFallbackOnProxyRemoval(ctx, oc, &cleanups, kcSetup, authProxyComponent, oauthServerProxyConfig)
+		testFallbackOnProxyRemoval(ctx, oc, &cleanups, kcSetup, deploySpecAuthProxy(ctx, oc, &cleanups), oauthServerProxyConfig)
 	})
 	g.It("oauth-server should perform full OIDC login flow through the proxy when auth proxy config is applied", func() {
 		testProxyConfigPerformOIDCLogin(ctx, oc, &cleanups, kcSetup, authProxyComponent)
 	})
 	g.It("oauth-server/operator should hot-reload mounted CA file on change when spec.proxy.trustedCA is set", func() {
-		testHotReloadCAFileChange(ctx, oc, &cleanups, kcSetup, authProxyComponent)
+		testHotReloadCAFileChange(ctx, oc, &cleanups, kcSetup, deploySpecAuthProxy(ctx, oc, &cleanups))
 	})
 	g.It("oauth-server should bypass proxy by directly connecting to idp to perform OIDC login flow when spec.proxy.noProxy contains idp", func() {
-		testBypassProxyNoProxyHost(ctx, oc, &cleanups, kcSetup, authProxyComponent)
+		testBypassProxyNoProxyHost(ctx, oc, &cleanups, kcSetup, deploySpecAuthProxy(ctx, oc, &cleanups))
 	})
 })
+
+// deploySpecAuthProxy deploys an authentication proxy used only by the current spec, for specs that
+// delete the proxy or rotate its certificates. It is removed with the spec's cleanups.
+func deploySpecAuthProxy(ctx context.Context, oc *exutil.CLI, cleanups *[]removalFunc) authproxy.AuthenticationProxyComponent {
+	g.GinkgoHelper()
+	g.By("Deploying an authentication forward proxy for this spec only")
+	authProxy, err := authproxy.DeployAuthProxyComponent(ctx, oc)
+	*cleanups = append(*cleanups, func(ctx context.Context) error {
+		return authProxy.Delete(ctx, 5*time.Minute)
+	})
+	o.Expect(err).NotTo(o.HaveOccurred())
+	g.GinkgoWriter.Printf("Spec Authentication Components Proxy: %q\n", authProxy)
+	return authProxy
+}
 
 func testProxyConfigPerformOIDCLogin(ctx context.Context, oc *exutil.CLI, cleanups *[]removalFunc, kcSetup *keycloakProxySetup, authProxy authproxy.AuthenticationProxyComponent) {
 	const namespace, name = "openshift-authentication", "oauth-openshift"

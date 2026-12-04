@@ -60,7 +60,7 @@ func TestCollapseAndExpandOrderedGroups(t *testing.T) {
 			collapsed: []string{"a", "b"},
 		},
 		{
-			name: "members collapse at the first member position with tag union",
+			name: "members collapse at the first member position under the group name",
 			input: func() []*testCase {
 				return []*testCase{
 					groupMember(binA, "x", "", none),
@@ -69,9 +69,9 @@ func TestCollapseAndExpandOrderedGroups(t *testing.T) {
 					groupMember(binA, "[sig-a] Group step 2 [Disruptive][Serial]", "g1", none),
 				}
 			},
-			collapsed: []string{"x", "[sig-a] Group [Serial][Disruptive]", "y"},
+			collapsed: []string{"x", "[sig-a] Group", "y"},
 			members: map[string][]string{
-				"[sig-a] Group [Serial][Disruptive]": {"[sig-a] Group step 1 [Serial]", "[sig-a] Group step 2 [Disruptive][Serial]"},
+				"[sig-a] Group": {"[sig-a] Group step 1 [Serial]", "[sig-a] Group step 2 [Disruptive][Serial]"},
 			},
 		},
 		{
@@ -362,5 +362,32 @@ func TestRunOneTestAbortsOnFailedMember(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOrderedGroupUnitBucketing(t *testing.T) {
+	bin := &extensions.TestBinary{}
+	unit := collapseOrderedGroups([]*testCase{
+		groupMember(bin, "[sig-cli] Group step 1", "g", extensiontests.Isolation{}),
+		groupMember(bin, "[sig-cli] Group oc adm must-gather step 2 [Late]", "g", extensiontests.Isolation{}),
+	}, nil)[0]
+
+	tests := []struct {
+		substr string
+		want   bool
+	}{
+		{substr: "[Late]", want: true},
+		{substr: "[sig-cli] Group oc adm must-gather", want: true}, // text outside tags counts too
+		{substr: "[Early]", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.substr, func(t *testing.T) {
+			if got := anyTestNameContains(unit, tt.substr); got != tt.want {
+				t.Errorf("anyTestNameContains(unit, %q) = %v, want %v", tt.substr, got, tt.want)
+			}
+		})
+	}
+	if isSerialTest(unit) {
+		t.Errorf("unit without [Serial] members must not be serial")
 	}
 }

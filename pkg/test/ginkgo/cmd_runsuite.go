@@ -586,12 +586,12 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	testOutputConfig := newTestOutputConfig(testOutputLock, o.Out, monitorEventRecorder, includeSuccess)
 
 	early, notEarly := splitTests(tests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[Early]")
+		return anyTestNameContains(t, "[Early]")
 	})
 	logrus.Infof("Found %d early tests", len(early))
 
 	late, primaryTests := splitTests(notEarly, func(t *testCase) bool {
-		return strings.Contains(t.name, "[Late]")
+		return anyTestNameContains(t, "[Late]")
 	})
 	logrus.Infof("Found %d late tests", len(late))
 
@@ -612,37 +612,36 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	}
 
 	kubeTests, openshiftTests := splitTests(primaryTests, func(t *testCase) bool {
-		// All members of a group unit come from the same binary, so the first one decides.
-		return k8sTestNames[t.tests()[0].name]
+		return anyTestName(t, func(name string) bool { return k8sTestNames[name] })
 	})
 
 	storageTests, kubeTests := splitTests(kubeTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[sig-storage]")
+		return anyTestNameContains(t, "[sig-storage]")
 	})
 
 	networkK8sTests, kubeTests := splitTests(kubeTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[sig-network]")
+		return anyTestNameContains(t, "[sig-network]")
 	})
 
 	orderedNamespaceDeletionTests, kubeTests := splitTests(kubeTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "OrderedNamespaceDeletion")
+		return anyTestNameContains(t, "OrderedNamespaceDeletion")
 	})
 
 	networkTests, openshiftTests := splitTests(openshiftTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[sig-network]")
+		return anyTestNameContains(t, "[sig-network]")
 	})
 
 	netpolTests, networkK8sTests := splitTests(networkK8sTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "Netpol")
+		return anyTestNameContains(t, "Netpol")
 	})
 
 	buildsTests, openshiftTests := splitTests(openshiftTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[sig-builds]")
+		return anyTestNameContains(t, "[sig-builds]")
 	})
 
 	// separate from cliTests
 	mustGatherTests, openshiftTests := splitTests(openshiftTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[sig-cli] oc adm must-gather")
+		return anyTestNameContains(t, "[sig-cli] oc adm must-gather")
 	})
 
 	logrus.Infof("Found %d openshift tests", len(openshiftTests))

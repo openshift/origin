@@ -10,7 +10,6 @@ import (
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
-	"k8s.io/apimachinery/pkg/util/sets"
 
 	"github.com/openshift/origin/pkg/test/extensions"
 )
@@ -128,8 +127,6 @@ func orderedGroupKeyOf(t *testCase) (orderedGroupKey, bool) {
 	return orderedGroupKey{binary: t.binary, id: t.spec.OrderedGroup.ID}, true
 }
 
-var tagRegexp = regexp.MustCompile(`\[[^\]]*\]`)
-
 type orderedGroupKey struct {
 	binary *extensions.TestBinary
 	id     string
@@ -146,8 +143,8 @@ func countOrderedGroupMembers(specs extensions.ExtensionTestSpecs) map[orderedGr
 	return totals
 }
 
-// schedulingTags decide where a test runs. Members of one group that disagree on them make the
-// bucket of the group unit depend on the order of the checks.
+// schedulingTags decide where a test runs. When members of one group disagree on them, the unit
+// goes wherever the first matching check puts it (see anyTestName).
 var schedulingTags = []string{"[Serial]", "[Early]", "[Late]", "[Disruptive]"}
 
 // collapseOrderedGroups replaces all members of each OrderedGroup container with a single group
@@ -199,23 +196,10 @@ func collapseOrderedGroups(tests []*testCase, totals map[orderedGroupKey]int) []
 func newOrderedGroupUnit(members []*testCase) *testCase {
 	first := members[0]
 
-	// Name the unit after the group followed by all tags of the members, so that name-based
-	// bucketing and Serial detection work for the unit as they would for the members.
+	// Bucketing and Serial detection look at the member names (see anyTestName), so the unit name
+	// is only used for display and sharding.
 	name := first.spec.OrderedGroup.Name
-	seen := sets.New[string]()
-	var tags []string
-	for _, m := range members {
-		for _, tag := range tagRegexp.FindAllString(m.name, -1) {
-			if !seen.Has(tag) && !strings.Contains(name, tag) {
-				seen.Insert(tag)
-				tags = append(tags, tag)
-			}
-		}
-	}
-	if len(tags) > 0 {
-		name += " " + strings.Join(tags, "")
-	}
-	warnOnConflictingSchedulingTags(first.spec.OrderedGroup.Name, members)
+	warnOnConflictingSchedulingTags(name, members)
 
 	for _, m := range members {
 		m.inOrderedGroupUnit = true
@@ -273,6 +257,18 @@ func appendUnique(dst []string, values ...string) []string {
 		}
 	}
 	return dst
+}
+
+// anyTestName returns true when match returns true for the name of a test or of any member of a
+// group unit. Scheduling decisions use it, so a unit goes to the first bucket that any of its
+// members matches, and runs serially when any member is serial.
+func anyTestName(t *testCase, match func(name string) bool) bool {
+	return slices.ContainsFunc(t.tests(), func(tc *testCase) bool { return match(tc.name) })
+}
+
+// anyTestNameContains is anyTestName for a substring match.
+func anyTestNameContains(t *testCase, substr string) bool {
+	return anyTestName(t, func(name string) bool { return strings.Contains(name, substr) })
 }
 
 // expandOrderedGroups replaces each group unit with its members.

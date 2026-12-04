@@ -614,9 +614,9 @@ The idea: right after filtering, each group is collapsed into a single **group u
 - Add `members []*testCase` to `testCase`. A testCase with members is a group unit. The members hold the per-test results.
 - Add `tests()`: returns `members` for a group unit and `[]*testCase{t}` otherwise, meaning "the tests that run in this process". The runner works on `tests()` and so needs no separate group path.
 - Add `collapseOrderedGroups(tests []*testCase, totals) []*testCase`, keyed by `binary + OrderedGroup.ID`. `totals` holds the group sizes before filtering, for the partial-group warning. The unit takes the place of its first member.
-  - `name` is the group `Name`, followed by a space and the union of all `[...]` tags in the member names (`[Serial]`, `[Early]`, `[Late]`, `[sig-*]`, `[Suite:*]`, `[Disruptive]`). That way name-based bucketing (`cmd_runsuite.go:581-660`) and `isSerialTest` (`queue.go:304`) work unchanged.
+  - `name` is the group `Name`. It is only used for display and sharding.
+  - Scheduling decisions don't look at the unit's name but at its members' names, through `anyTestName`/`anyTestNameContains`: the bucket checks in `cmd_runsuite.go`, the `k8sTestNames` lookup and `isSerialTest`. **Policy:** a unit goes to the first bucket, in the order of the checks, that any of its members matches, and runs serially when any member is `[Serial]`. This covers tags and plain text alike (`oc adm must-gather`, `Netpol`, `OrderedNamespaceDeletion`). For a single test it is the same check as before.
   - Log a warning when members disagree on scheduling tags (`[Serial]`, `[Early]`, `[Late]`, `[Disruptive]`). In particular `[Early]` and `[Late]` in one group makes the bucket depend on the order of the checks. Rule for test authors: put scheduling tags on the group container.
-  - Only the tags of the members are carried over, not the rest of their text. So a bucket that matches plain text (`Netpol`, `OrderedNamespaceDeletion`, `oc adm must-gather`) only sees it in the container text. Rule for test authors: put such text in the group container.
   - `spec` is a copy of the first member's spec with `OrderedGroup` cleared (the unit is not itself a member) and the members' `Resources.Isolation` merged, so `queue.go` honours it: union of conflicts and taints, **intersection of tolerations** (the unit may only run under a taint every member tolerates).
   - `binary` is shared by all members.
   - If a group contains NodeResource tests, log a warning and do not collapse it. Nothing does this today.
@@ -625,7 +625,7 @@ The idea: right after filtering, each group is collapsed into a single **group u
   - The members of a unit get `inOrderedGroupUnit` set. Retries use this flag (see below), so members of groups that were not collapsed are retried as usual.
 - Add `expandOrderedGroups(tests)`, which replaces each unit with its members, and `countTests(tests)`, which counts members.
 - Make `copyTests` deep-copy `members`.
-- `k8sTestNames` lookups use the first member's name (`t.tests()[0].name`); all members of a unit come from the same binary.
+- `k8sTestNames` lookups go through `anyTestName` too; all members of a unit come from the same binary anyway.
 
 #### Wiring (`pkg/test/ginkgo/cmd_runsuite.go`)
 
@@ -657,7 +657,8 @@ One path for single tests and groups, using `tests()`:
 #### Unit tests (table-driven, in `pkg/test/ginkgo/`)
 
 - Collapse and expand:
-  - name/tag union and the conflicting-tag warning;
+  - the unit name and the conflicting-tag warning;
+  - bucket checks and `isSerialTest` match on any member's name, including text outside tags;
   - isolation merge;
   - partial groups;
   - groups from different binaries with the same ID kept separate;
@@ -672,7 +673,7 @@ One path for single tests and groups, using `tests()`:
 
 ### 5.4 Pilot conversion (separate PR)
 
-Convert one test to `g.OrderedGroup()` and add an example in `test/extended/operators/example.go`. The pilot is `test/extended/authentication/component_proxy.go`: it deploys the authentication proxy and Keycloak once in `BeforeAll` instead of once per spec, keeps restoring cluster state per spec in `BeforeEach`/`AfterEach`, and uses `ContinueOnFailure`.
+Convert one test to `g.OrderedGroup()` and add an example in `test/extended/operators/example.go`. The pilot is `test/extended/authentication/component_proxy.go`: it deploys the authentication proxy and Keycloak once in `BeforeAll` instead of once per spec, keeps restoring cluster state per spec in `BeforeEach`/`AfterEach`, and uses `ContinueOnFailure`. The specs that delete the proxy (fallback on `spec.proxy` removal, `noProxy` bypass) or rotate its certificates (CA hot reload) deploy their own proxy, so later specs still get an intact shared one. That is the general rule for a group: shared state set up in `BeforeAll` must not be destroyed or changed by a spec.
 
 Risk: members of a group are not retried in v1, while the converted tests could be retried before. A flaky pilot test therefore fails the serial suite where it used to pass on retry. Watch it on CI and revert the conversion if needed until group retries land.
 
@@ -726,9 +727,8 @@ The approach is correct if these hold. Each one says why it holds and where to c
 ### Known limits (by design in v1)
 
 - If filtering removes the first members of a group, the remaining members run without the state those members would have set up. This is logged. It matches today's behaviour.
-- `[Early]`/`[Late]`/`[Serial]` tags that differ between members are merged into the unit name. A warning is logged. Put these tags on the container.
+- When members match different buckets, the unit goes to the first matching one (for example `[Early]` wins over `[Late]`). For scheduling tags a warning is logged. Put these tags on the container.
 - A failed member is not retried, and neither are the members skipped after it.
-- Name-based buckets only see the members' tags and the container text, not the rest of the `It` text.
 - `run-suite` can't run groups. It fails when the selected tests include two or more members of one group.
 
 ---
