@@ -95,9 +95,9 @@ var _ = g.Describe("[sig-etcd][OCPFeatureGate:DualReplica][Suite:openshift/two-n
 		g.DeferCleanup(func() {
 			o.Expect(utils.IsClusterHealthyWithTimeout(oc, clusterOperatorStabilizationTimeout)).To(o.Succeed())
 		})
-		holdTNFKubelet(oc, nodes[0], nodes[1])
+		releaseKubelet := holdTNFKubelet(oc, nodes[0], nodes[1])
 		o.Consistently(checkCompletion, time.Minute, utils.FiveSecondPollInterval).Should(o.Succeed())
-		o.Expect(utils.RemoveConstraint(oc, nodes[1].Name, "kubelet-clone")).To(o.Succeed())
+		releaseKubelet()
 		o.Eventually(func() bool { return utils.IsNodeReady(oc, nodes[0].Name) }, 5*time.Minute, utils.FiveSecondPollInterval).Should(o.BeTrue())
 
 		g.By("Re-running after-setup with only the durable completion proof")
@@ -133,7 +133,7 @@ var _ = g.Describe("[sig-etcd][OCPFeatureGate:DualReplica][Suite:openshift/two-n
 			o.Expect(apis.WaitForAndApproveNodeBootstrapperCSR(ctx, oc, target.Name, 10*time.Minute)).To(o.Succeed())
 			o.Expect(utils.IsClusterHealthyWithTimeout(oc, clusterOperatorStabilizationTimeout)).To(o.Succeed())
 		})
-		holdTNFKubelet(oc, target, survivor)
+		releaseKubelet := holdTNFKubelet(oc, target, survivor)
 		setWindow := func(bool) {}
 		if !interrupt {
 			// Hold only the acknowledgment: the drain controller queues changes to desiredDrain.
@@ -144,7 +144,9 @@ var _ = g.Describe("[sig-etcd][OCPFeatureGate:DualReplica][Suite:openshift/two-n
 				if active {
 					value = "tnf-lifecycle-held"
 				}
-				o.Expect(oc.Run("annotate").Args("node", survivor.Name, tnfDrainAck+"="+value, "--overwrite").Execute()).To(o.Succeed())
+				o.Eventually(func() error {
+					return oc.Run("annotate").Args("node", survivor.Name, tnfDrainAck+"="+value, "--overwrite", "--request-timeout=30s").Execute()
+				}, 3*time.Minute, utils.FiveSecondPollInterval).Should(o.Succeed())
 			}
 			g.DeferCleanup(func() { setWindow(false) })
 			setWindow(true)
@@ -198,7 +200,7 @@ var _ = g.Describe("[sig-etcd][OCPFeatureGate:DualReplica][Suite:openshift/two-n
 			finishInterruption = tnfInterruptAdd(oc, remoteSurvivor, target, survivor)
 		}
 		setWindow(true)
-		o.Expect(utils.RemoveConstraint(oc, survivor.Name, "kubelet-clone")).To(o.Succeed())
+		releaseKubelet()
 		if interrupt {
 			// Keep the new member ineligible as an executor until retry starts its kubelet.
 			// Otherwise a collector refresh can change executors and cancel the held attempt.
@@ -344,13 +346,23 @@ func tnfTransition(oc *exutil.CLI) operatorv1.OperatorCondition {
 	return operatorv1.OperatorCondition{}
 }
 
-func holdTNFKubelet(oc *exutil.CLI, target, survivor corev1.Node) {
-	g.DeferCleanup(func() { o.Expect(utils.RemoveConstraint(oc, survivor.Name, "kubelet-clone")).To(o.Succeed()) })
+func holdTNFKubelet(oc *exutil.CLI, target, survivor corev1.Node) func() {
+	released := false
+	release := func() {
+		if !released {
+			// pcs resource clear ignores bans for members already removed from the CIB.
+			output, err := exutil.DebugNodeRetryWithOptionsAndChroot(oc, survivor.Name, "default", "pcs", "constraint", "remove", "cli-ban-kubelet-clone-on-"+target.Name)
+			o.Expect(err).NotTo(o.HaveOccurred(), output)
+			released = true
+		}
+	}
+	g.DeferCleanup(release)
 	o.Expect(utils.AddConstraint(oc, survivor.Name, "kubelet-clone", target.Name)).To(o.Succeed())
 	o.Eventually(func() bool {
 		node, err := oc.AdminKubeClient().CoreV1().Nodes().Get(context.Background(), target.Name, metav1.GetOptions{})
 		return err == nil && !nodeutil.IsNodeReady(node)
 	}, 5*time.Minute, utils.FiveSecondPollInterval).Should(o.BeTrue())
+	return release
 }
 
 func tnfNodeSSH(node corev1.Node) func(string) (string, error) {
