@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -293,10 +294,12 @@ func recordTestResultInMonitor(testRunResult *testRunResultHandle, monitorRecord
 		msg = msg.WithAnnotation(monitorapi.AnnotationStatus, "Skipped")
 	case TestFailed:
 		eventLevel = monitorapi.Error
-		msg = msg.WithAnnotation(monitorapi.AnnotationStatus, "Failed")
+		msg = msg.WithAnnotation(monitorapi.AnnotationStatus, "Failed").
+			WithAnnotations(failureAnnotations(testRunResult.testOutputBytes))
 	case TestFailedTimeout:
 		eventLevel = monitorapi.Error
-		msg = msg.WithAnnotation(monitorapi.AnnotationStatus, "Failed").Reason(monitorapi.Timeout)
+		msg = msg.WithAnnotation(monitorapi.AnnotationStatus, "Failed").Reason(monitorapi.Timeout).
+			WithAnnotations(failureAnnotations(testRunResult.testOutputBytes))
 	default:
 		msg.HumanMessagef("with unexpected state: %s", testRunResult.testState)
 		eventLevel = monitorapi.Error
@@ -308,6 +311,38 @@ func recordTestResultInMonitor(testRunResult *testRunResultHandle, monitorRecord
 	monitorRecorder.AddIntervals(monitorapi.NewInterval(monitorapi.SourceE2ETest, eventLevel).
 		Locator(monitorapi.NewLocator().E2ETest(testRunResult.name)).
 		Message(msg.HumanMessage("finished").Reason(monitorapi.E2ETestFinished)).BuildNow())
+}
+
+// ginkgo prints the time a spec failed, e.g.
+// "[FAILED] in [BeforeEach] - k8s.io/kubernetes/openshift-hack/e2e/namespace.go:86 @ 12/06/26 10:58:11.736"
+var ginkgoFailedAtRegex = regexp.MustCompile(`\[FAILED\][^\n]* @ (\d{2}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}\.\d{3})`)
+
+const maxFailureAnnotationLength = 512
+
+// failureAnnotations extracts the summary failure line and the time of the first failure from a failed
+// test's output, so monitor tests can correlate test failures with cluster events. It returns only the
+// annotations it could find.
+func failureAnnotations(testOutput []byte) map[monitorapi.AnnotationKey]string {
+	ret := map[monitorapi.AnnotationKey]string{}
+
+	// the first [FAILED] is the original failure; later ones are usually from cleanup.
+	if m := ginkgoFailedAtRegex.FindSubmatch(testOutput); m != nil {
+		// ginkgo formats this time in the local time zone of the test process, which is this process.
+		if failedAt, err := time.ParseInLocation("01/02/06 15:04:05.000", string(m[1]), time.Local); err == nil {
+			ret[monitorapi.AnnotationFailedAt] = failedAt.UTC().Format(time.RFC3339Nano)
+		}
+	}
+
+	// the same line the junit failure message starts with.
+	failure := lastLinesUntil(string(testOutput), 100, "fail [")
+	if strings.HasPrefix(failure, "fail [") {
+		failure, _, _ = strings.Cut(failure, "\n")
+		if len(failure) > maxFailureAnnotationLength {
+			failure = failure[:maxFailureAnnotationLength]
+		}
+		ret[monitorapi.AnnotationFailure] = failure
+	}
+	return ret
 }
 
 // RunTestInNewProcess runs a test case in a different process and returns a result

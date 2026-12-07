@@ -315,6 +315,12 @@ const (
 	AnnotationPriority         AnnotationKey = "priority"
 	AnnotationPreviousPriority AnnotationKey = "prev-priority"
 	AnnotationVIP              AnnotationKey = "vip"
+	// AnnotationFailure is the summary failure line of a failed e2e test, e.g.
+	// "fail [k8s.io/kubernetes/openshift-hack/e2e/namespace.go:86]: etcdserver: request timed out"
+	AnnotationFailure AnnotationKey = "failure"
+	// AnnotationFailedAt is the RFC3339 time at which ginkgo recorded the first failure of an e2e test.
+	// This is usually earlier than the end of the test, which also includes cleanup.
+	AnnotationFailedAt AnnotationKey = "failed-at"
 )
 
 // ConstructionOwner was originally meant to signify that an interval was derived from other intervals.
