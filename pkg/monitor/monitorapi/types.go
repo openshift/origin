@@ -246,6 +246,11 @@ const (
 	E2ETestStarted  IntervalReason = "E2ETestStarted"
 	E2ETestFinished IntervalReason = "E2ETestFinished"
 
+	// EtcdSlowFdatasync and EtcdLeadershipTransfer mark individual etcd log events recorded with their
+	// exact start and end, in addition to the per-minute batches of etcd log messages.
+	EtcdSlowFdatasync      IntervalReason = "SlowFdatasync"
+	EtcdLeadershipTransfer IntervalReason = "LeadershipTransfer"
+
 	CloudMetricsExtrenuous                IntervalReason = "CloudMetricsExtrenuous"
 	CloudMetricsLBAvailability            IntervalReason = "CloudMetricsLBAvailability"
 	CloudMetricsLBHealthEvent             IntervalReason = "CloudMetricsLBHealthEvent"

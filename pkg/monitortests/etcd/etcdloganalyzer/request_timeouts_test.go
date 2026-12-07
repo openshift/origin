@@ -94,11 +94,15 @@ func e2eInforming(t *testing.T, name, failure, failedAt string) monitorapi.Inter
 }
 
 func e2ePassed(name string, at time.Time) monitorapi.Interval {
+	return e2eRetried(name, "Passed", at)
+}
+
+func e2eRetried(name, status string, at time.Time) monitorapi.Interval {
 	return monitorapi.NewInterval(monitorapi.SourceE2ETest, monitorapi.Info).
 		Locator(monitorapi.NewLocator().E2ETest(name)).
 		Message(monitorapi.NewMessage().
 			Reason(monitorapi.E2ETestFinished).
-			WithAnnotation(monitorapi.AnnotationStatus, "Passed").
+			WithAnnotation(monitorapi.AnnotationStatus, status).
 			HumanMessage("finished")).
 		Build(at, at)
 }
@@ -140,6 +144,13 @@ func TestE2EFailuresCausedByEtcdTimeouts(t *testing.T) {
 				e2ePassed("test-f", mustTime(t, "2026-12-06T11:30:00Z"))},
 			wantFlaked:   map[string]bool{leadershipTransferTimeoutTestName: true},
 			wantInOutput: `e2e test "test-f"`,
+		},
+		{
+			name: "failure whose retry skipped only flakes",
+			intervals: monitorapi.Intervals{transfer, e2eFinished(t, "test-g", timedOut, "2026-12-06T10:58:11.736Z"),
+				e2eRetried("test-g", "Skipped", mustTime(t, "2026-12-06T11:30:00Z"))},
+			wantFlaked:   map[string]bool{leadershipTransferTimeoutTestName: true},
+			wantInOutput: `e2e test "test-g"`,
 		},
 		{
 			name:      "timeout too long after the transfer",

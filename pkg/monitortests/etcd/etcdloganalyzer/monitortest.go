@@ -445,8 +445,8 @@ func (g *etcdRecorder) HandleLogLine(logLine podaccess.LogLineContent) {
 }
 
 const (
-	reasonSlowFdatasync      monitorapi.IntervalReason = "SlowFdatasync"
-	reasonLeadershipTransfer monitorapi.IntervalReason = "LeadershipTransfer"
+	reasonSlowFdatasync      = monitorapi.EtcdSlowFdatasync
+	reasonLeadershipTransfer = monitorapi.EtcdLeadershipTransfer
 
 	// fdatasyncStallThreshold is the shortest WAL fsync recorded as an individual interval. etcd logs every
 	// fsync over 1s, which can be frequent on slow disks. The leader stalls seen to cause elections and

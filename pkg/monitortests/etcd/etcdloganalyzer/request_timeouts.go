@@ -30,18 +30,23 @@ type etcdTimeoutFailure struct {
 	failure  string
 	failedAt time.Time
 	// failsSuite is true when this failure fails the suite on its own: the test is not informing and
-	// did not pass on a retry.
+	// did not pass or skip on a retry.
 	failsSuite bool
 }
 
 // etcdTimeoutFailures returns the e2e tests that failed because etcd timed out a request.
 func etcdTimeoutFailures(intervals monitorapi.Intervals) []etcdTimeoutFailure {
-	passed := map[string]bool{}
+	// A retry that passed makes the test a flake, and a retry that skipped removes the failure from the
+	// suite, so in either case this failure does not fail the suite on its own.
+	notFailing := map[string]bool{}
 	for _, interval := range intervals {
-		if interval.Source == monitorapi.SourceE2ETest && interval.Message.Reason == monitorapi.E2ETestFinished &&
-			interval.Message.Annotations[monitorapi.AnnotationStatus] == "Passed" {
+		if interval.Source != monitorapi.SourceE2ETest || interval.Message.Reason != monitorapi.E2ETestFinished {
+			continue
+		}
+		switch interval.Message.Annotations[monitorapi.AnnotationStatus] {
+		case "Passed", "Skipped":
 			testName, _ := monitorapi.E2ETestFromLocator(interval.Locator)
-			passed[testName] = true
+			notFailing[testName] = true
 		}
 	}
 
@@ -63,7 +68,7 @@ func etcdTimeoutFailures(intervals monitorapi.Intervals) []etcdTimeoutFailure {
 			testName:   testName,
 			failure:    failure,
 			failedAt:   failedAt,
-			failsSuite: !passed[testName] && interval.Message.Annotations[monitorapi.AnnotationInforming] != "true",
+			failsSuite: !notFailing[testName] && interval.Message.Annotations[monitorapi.AnnotationInforming] != "true",
 		})
 	}
 	sort.Slice(ret, func(i, j int) bool { return ret[i].failedAt.Before(ret[j].failedAt) })

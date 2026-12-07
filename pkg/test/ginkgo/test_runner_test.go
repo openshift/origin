@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 
@@ -38,6 +39,30 @@ second line of the message
 	long := failureAnnotations(&testRunResult{testOutputBytes: []byte("fail [x.go:1]: " + strings.Repeat("a", 2000))})
 	if len(long[monitorapi.AnnotationFailure]) != maxFailureAnnotationLength {
 		t.Errorf("expected failure truncated to %d, got %d", maxFailureAnnotationLength, len(long[monitorapi.AnnotationFailure]))
+	}
+
+	// ginkgo drops trailing zeros in the fraction, and the first failure wins over later cleanup failures
+	for _, tc := range []struct{ printed, want string }{
+		{"10:58:11.73", "2026-12-06T10:58:11.73"},
+		{"10:58:11.7", "2026-12-06T10:58:11.7"},
+		{"10:58:11", "2026-12-06T10:58:11"},
+	} {
+		out := "  [FAILED] in [It] - foo.go:1 @ 12/06/26 " + tc.printed + "\n" +
+			"  [FAILED] in [AfterEach] - bar.go:2 @ 12/06/26 10:59:00.123\n" +
+			"fail [foo.go:1]: etcdserver: request timed out\n"
+		want, err := time.ParseInLocation("2006-01-02T15:04:05", tc.want, time.Local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := failureAnnotations(&testRunResult{testOutputBytes: []byte(out)})[monitorapi.AnnotationFailedAt]; got != want.UTC().Format(time.RFC3339Nano) {
+			t.Errorf("failed-at for %q = %q, want %q", tc.printed, got, want.UTC().Format(time.RFC3339Nano))
+		}
+	}
+
+	// truncation never splits a multi-byte rune
+	euro := failureAnnotations(&testRunResult{testOutputBytes: []byte("fail [x.go:1]: " + strings.Repeat("a", maxFailureAnnotationLength-len("fail [x.go:1]: ")-1) + "€€€")})
+	if f := euro[monitorapi.AnnotationFailure]; !utf8.ValidString(f) || len(f) > maxFailureAnnotationLength {
+		t.Errorf("truncated failure is invalid UTF-8 or too long (%d bytes)", len(f))
 	}
 
 	informing := failureAnnotations(&testRunResult{

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 
@@ -315,7 +316,8 @@ func recordTestResultInMonitor(testRunResult *testRunResultHandle, monitorRecord
 
 // ginkgo prints the time a spec failed, e.g.
 // "[FAILED] in [BeforeEach] - k8s.io/kubernetes/openshift-hack/e2e/namespace.go:86 @ 12/06/26 10:58:11.736"
-var ginkgoFailedAtRegex = regexp.MustCompile(`\[FAILED\][^\n]* @ (\d{2}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}\.\d{3})`)
+// Its time format, "01/02/06 15:04:05.999", drops trailing zeros, so the fraction has 0-3 digits.
+var ginkgoFailedAtRegex = regexp.MustCompile(`\[FAILED\][^\n]* @ (\d{2}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)`)
 
 const maxFailureAnnotationLength = 512
 
@@ -333,7 +335,8 @@ func failureAnnotations(result *testRunResult) map[monitorapi.AnnotationKey]stri
 	// the first [FAILED] is the original failure; later ones are usually from cleanup.
 	if m := ginkgoFailedAtRegex.FindSubmatch(testOutput); m != nil {
 		// ginkgo formats this time in the local time zone of the test process, which is this process.
-		if failedAt, err := time.ParseInLocation("01/02/06 15:04:05.000", string(m[1]), time.Local); err == nil {
+		// time.Parse accepts an optional fractional second after the seconds field.
+		if failedAt, err := time.ParseInLocation("01/02/06 15:04:05", string(m[1]), time.Local); err == nil {
 			ret[monitorapi.AnnotationFailedAt] = failedAt.UTC().Format(time.RFC3339Nano)
 		}
 	}
@@ -343,7 +346,12 @@ func failureAnnotations(result *testRunResult) map[monitorapi.AnnotationKey]stri
 	if strings.HasPrefix(failure, "fail [") {
 		failure, _, _ = strings.Cut(failure, "\n")
 		if len(failure) > maxFailureAnnotationLength {
-			failure = failure[:maxFailureAnnotationLength]
+			// cut at a rune boundary so the annotation stays valid UTF-8
+			cut := maxFailureAnnotationLength
+			for cut > 0 && !utf8.RuneStart(failure[cut]) {
+				cut--
+			}
+			failure = failure[:cut]
 		}
 		ret[monitorapi.AnnotationFailure] = failure
 	}
