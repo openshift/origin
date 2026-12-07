@@ -4,7 +4,7 @@ set -euo pipefail
 if [[ "${SKIP_GO_TOOLS_INSTALL:-}" != "true" ]]; then
   echo "==> Installing Go IDE tools..."
   go install golang.org/x/tools/gopls@v0.21.1
-  go install github.com/go-delve/delve/cmd/dlv@v1.27.0
+  go install github.com/go-delve/delve/cmd/dlv@v1.27.2
   go install honnef.co/go/tools/cmd/staticcheck@v0.7.0
 fi
 
