@@ -321,6 +321,9 @@ const (
 	// AnnotationFailedAt is the RFC3339 time at which ginkgo recorded the first failure of an e2e test.
 	// This is usually earlier than the end of the test, which also includes cleanup.
 	AnnotationFailedAt AnnotationKey = "failed-at"
+	// AnnotationInforming is "true" on a failed e2e test whose lifecycle is informing, so its failure does
+	// not fail the suite.
+	AnnotationInforming AnnotationKey = "informing"
 )
 
 // ConstructionOwner was originally meant to signify that an interval was derived from other intervals.

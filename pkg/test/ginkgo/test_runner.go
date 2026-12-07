@@ -295,11 +295,11 @@ func recordTestResultInMonitor(testRunResult *testRunResultHandle, monitorRecord
 	case TestFailed:
 		eventLevel = monitorapi.Error
 		msg = msg.WithAnnotation(monitorapi.AnnotationStatus, "Failed").
-			WithAnnotations(failureAnnotations(testRunResult.testOutputBytes))
+			WithAnnotations(failureAnnotations(testRunResult.testRunResult))
 	case TestFailedTimeout:
 		eventLevel = monitorapi.Error
 		msg = msg.WithAnnotation(monitorapi.AnnotationStatus, "Failed").Reason(monitorapi.Timeout).
-			WithAnnotations(failureAnnotations(testRunResult.testOutputBytes))
+			WithAnnotations(failureAnnotations(testRunResult.testRunResult))
 	default:
 		msg.HumanMessagef("with unexpected state: %s", testRunResult.testState)
 		eventLevel = monitorapi.Error
@@ -320,10 +320,15 @@ var ginkgoFailedAtRegex = regexp.MustCompile(`\[FAILED\][^\n]* @ (\d{2}/\d{2}/\d
 const maxFailureAnnotationLength = 512
 
 // failureAnnotations extracts the summary failure line and the time of the first failure from a failed
-// test's output, so monitor tests can correlate test failures with cluster events. It returns only the
-// annotations it could find.
-func failureAnnotations(testOutput []byte) map[monitorapi.AnnotationKey]string {
+// test's output, and whether the test is informing, so monitor tests can correlate test failures with
+// cluster events. It returns only the annotations it could find.
+func failureAnnotations(result *testRunResult) map[monitorapi.AnnotationKey]string {
 	ret := map[monitorapi.AnnotationKey]string{}
+	testOutput := result.testOutputBytes
+
+	if result.extensionTestResult != nil && result.extensionTestResult.Lifecycle == extensiontests.LifecycleInforming {
+		ret[monitorapi.AnnotationInforming] = "true"
+	}
 
 	// the first [FAILED] is the original failure; later ones are usually from cleanup.
 	if m := ginkgoFailedAtRegex.FindSubmatch(testOutput); m != nil {

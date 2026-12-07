@@ -5,7 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
+
 	"github.com/openshift/origin/pkg/monitor/monitorapi"
+	"github.com/openshift/origin/pkg/test/extensions"
 )
 
 func TestFailureAnnotations(t *testing.T) {
@@ -17,7 +20,7 @@ func TestFailureAnnotations(t *testing.T) {
 fail [k8s.io/kubernetes/openshift-hack/e2e/namespace.go:86]: etcdserver: request timed out
 second line of the message
 `
-	got := failureAnnotations([]byte(output))
+	got := failureAnnotations(&testRunResult{testOutputBytes: []byte(output)})
 
 	wantFailedAt := time.Date(2026, 12, 6, 10, 58, 11, 736000000, time.Local).UTC().Format(time.RFC3339Nano)
 	if got[monitorapi.AnnotationFailedAt] != wantFailedAt {
@@ -28,12 +31,23 @@ second line of the message
 		t.Errorf("failure = %q, want %q", got[monitorapi.AnnotationFailure], wantFailure)
 	}
 
-	if got := failureAnnotations([]byte("panic: something\n")); len(got) != 0 {
+	if got := failureAnnotations(&testRunResult{testOutputBytes: []byte("panic: something\n")}); len(got) != 0 {
 		t.Errorf("expected no annotations for output without a failure line, got %v", got)
 	}
 
-	long := failureAnnotations([]byte("fail [x.go:1]: " + strings.Repeat("a", 2000)))
+	long := failureAnnotations(&testRunResult{testOutputBytes: []byte("fail [x.go:1]: " + strings.Repeat("a", 2000))})
 	if len(long[monitorapi.AnnotationFailure]) != maxFailureAnnotationLength {
 		t.Errorf("expected failure truncated to %d, got %d", maxFailureAnnotationLength, len(long[monitorapi.AnnotationFailure]))
+	}
+
+	informing := failureAnnotations(&testRunResult{
+		testOutputBytes:     []byte(output),
+		extensionTestResult: &extensions.ExtensionTestResult{ExtensionTestResult: &extensiontests.ExtensionTestResult{Lifecycle: extensiontests.LifecycleInforming}},
+	})
+	if informing[monitorapi.AnnotationInforming] != "true" {
+		t.Errorf("expected informing annotation, got %v", informing)
+	}
+	if _, ok := got[monitorapi.AnnotationInforming]; ok {
+		t.Errorf("expected no informing annotation for a blocking test, got %v", got)
 	}
 }

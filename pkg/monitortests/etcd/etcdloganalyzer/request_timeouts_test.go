@@ -87,6 +87,22 @@ func e2eFinished(t *testing.T, name, failure, failedAt string) monitorapi.Interv
 		Build(at.Add(5*time.Second), at.Add(5*time.Second))
 }
 
+func e2eInforming(t *testing.T, name, failure, failedAt string) monitorapi.Interval {
+	interval := e2eFinished(t, name, failure, failedAt)
+	interval.Message.Annotations[monitorapi.AnnotationInforming] = "true"
+	return interval
+}
+
+func e2ePassed(name string, at time.Time) monitorapi.Interval {
+	return monitorapi.NewInterval(monitorapi.SourceE2ETest, monitorapi.Info).
+		Locator(monitorapi.NewLocator().E2ETest(name)).
+		Message(monitorapi.NewMessage().
+			Reason(monitorapi.E2ETestFinished).
+			WithAnnotation(monitorapi.AnnotationStatus, "Passed").
+			HumanMessage("finished")).
+		Build(at, at)
+}
+
 func TestE2EFailuresCausedByEtcdTimeouts(t *testing.T) {
 	// leader stall and transfer taken from real 5.1 Azure and GCP runs, with the failures they caused
 	stall := etcdEvent(t, `{"level":"warn","ts":"2026-12-03T20:29:01.392Z","msg":"slow fdatasync","took":"3.664874002s"}`)
@@ -96,30 +112,42 @@ func TestE2EFailuresCausedByEtcdTimeouts(t *testing.T) {
 	tests := []struct {
 		name         string
 		intervals    monitorapi.Intervals
+		wantFailed   map[string]bool
 		wantFlaked   map[string]bool
 		wantInOutput string
 	}{
 		{
 			name:         "failure 26.5s after a leader disk stall",
 			intervals:    monitorapi.Intervals{stall, transfer, e2eFinished(t, "test-a", timedOut, "2026-12-03T20:29:27.900Z")},
-			wantFlaked:   map[string]bool{leaderDiskStallTimeoutTestName: true},
+			wantFailed:   map[string]bool{leaderDiskStallTimeoutTestName: true},
 			wantInOutput: `e2e test "test-a" failed at 20:29:27.900`,
 		},
 		{
 			name:         "failure 27.0s after a leadership transfer",
 			intervals:    monitorapi.Intervals{stall, transfer, e2eFinished(t, "test-b", timedOut, "2026-12-06T10:58:11.736Z")},
-			wantFlaked:   map[string]bool{leadershipTransferTimeoutTestName: true},
+			wantFailed:   map[string]bool{leadershipTransferTimeoutTestName: true},
 			wantInOutput: "leadership transferred from 50c3e711c90e09bf to 521ae5fc9a9fbfdd",
 		},
 		{
-			name:       "timeout too long after the transfer",
-			intervals:  monitorapi.Intervals{transfer, e2eFinished(t, "test-c", timedOut, "2026-12-06T10:59:30Z")},
-			wantFlaked: map[string]bool{},
+			name:         "informing test failure only flakes",
+			intervals:    monitorapi.Intervals{transfer, e2eInforming(t, "test-e", timedOut, "2026-12-06T10:58:11.736Z")},
+			wantFlaked:   map[string]bool{leadershipTransferTimeoutTestName: true},
+			wantInOutput: `e2e test "test-e"`,
 		},
 		{
-			name:       "failure that is not an etcd timeout",
-			intervals:  monitorapi.Intervals{transfer, e2eFinished(t, "test-d", "fail [foo.go:1]: timed out waiting for the condition", "2026-12-06T10:58:11.736Z")},
-			wantFlaked: map[string]bool{},
+			name: "failure that passed on retry only flakes",
+			intervals: monitorapi.Intervals{transfer, e2eFinished(t, "test-f", timedOut, "2026-12-06T10:58:11.736Z"),
+				e2ePassed("test-f", mustTime(t, "2026-12-06T11:30:00Z"))},
+			wantFlaked:   map[string]bool{leadershipTransferTimeoutTestName: true},
+			wantInOutput: `e2e test "test-f"`,
+		},
+		{
+			name:      "timeout too long after the transfer",
+			intervals: monitorapi.Intervals{transfer, e2eFinished(t, "test-c", timedOut, "2026-12-06T10:59:30Z")},
+		},
+		{
+			name:      "failure that is not an etcd timeout",
+			intervals: monitorapi.Intervals{transfer, e2eFinished(t, "test-d", "fail [foo.go:1]: timed out waiting for the condition", "2026-12-06T10:58:11.736Z")},
 		},
 	}
 	for _, tt := range tests {
@@ -137,11 +165,14 @@ func TestE2EFailuresCausedByEtcdTimeouts(t *testing.T) {
 				}
 			}
 			for _, name := range []string{leaderDiskStallTimeoutTestName, leadershipTransferTimeoutTestName} {
-				if !passed[name] {
-					t.Errorf("expected a passing result for %q so the test always flakes rather than fails", name)
+				gotFailed := flaked[name] && !passed[name]
+				gotFlaked := flaked[name] && passed[name]
+				if !flaked[name] && !passed[name] {
+					t.Errorf("no result for %q", name)
 				}
-				if flaked[name] != tt.wantFlaked[name] {
-					t.Errorf("%q flaked = %v, want %v\n%s", name, flaked[name], tt.wantFlaked[name], output)
+				if gotFailed != tt.wantFailed[name] || gotFlaked != tt.wantFlaked[name] {
+					t.Errorf("%q failed=%v flaked=%v, want failed=%v flaked=%v\n%s",
+						name, gotFailed, gotFlaked, tt.wantFailed[name], tt.wantFlaked[name], output)
 				}
 			}
 			if !strings.Contains(output, tt.wantInOutput) {

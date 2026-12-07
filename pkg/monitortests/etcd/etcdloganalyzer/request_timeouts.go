@@ -29,10 +29,22 @@ type etcdTimeoutFailure struct {
 	testName string
 	failure  string
 	failedAt time.Time
+	// failsSuite is true when this failure fails the suite on its own: the test is not informing and
+	// did not pass on a retry.
+	failsSuite bool
 }
 
 // etcdTimeoutFailures returns the e2e tests that failed because etcd timed out a request.
 func etcdTimeoutFailures(intervals monitorapi.Intervals) []etcdTimeoutFailure {
+	passed := map[string]bool{}
+	for _, interval := range intervals {
+		if interval.Source == monitorapi.SourceE2ETest && interval.Message.Reason == monitorapi.E2ETestFinished &&
+			interval.Message.Annotations[monitorapi.AnnotationStatus] == "Passed" {
+			testName, _ := monitorapi.E2ETestFromLocator(interval.Locator)
+			passed[testName] = true
+		}
+	}
+
 	var ret []etcdTimeoutFailure
 	for _, interval := range intervals {
 		if interval.Source != monitorapi.SourceE2ETest || interval.Message.Reason != monitorapi.E2ETestFinished {
@@ -47,7 +59,12 @@ func etcdTimeoutFailures(intervals monitorapi.Intervals) []etcdTimeoutFailure {
 			continue
 		}
 		testName, _ := monitorapi.E2ETestFromLocator(interval.Locator)
-		ret = append(ret, etcdTimeoutFailure{testName: testName, failure: failure, failedAt: failedAt})
+		ret = append(ret, etcdTimeoutFailure{
+			testName:   testName,
+			failure:    failure,
+			failedAt:   failedAt,
+			failsSuite: !passed[testName] && interval.Message.Annotations[monitorapi.AnnotationInforming] != "true",
+		})
 	}
 	sort.Slice(ret, func(i, j int) bool { return ret[i].failedAt.Before(ret[j].failedAt) })
 	return ret
@@ -56,7 +73,10 @@ func etcdTimeoutFailures(intervals monitorapi.Intervals) []etcdTimeoutFailure {
 // testE2EFailuresCausedByEtcdTimeouts attributes e2e test failures caused by etcd request timeouts to the
 // etcd event that caused them: a leader stalled on a WAL fsync (usually a slow or shared disk), or a
 // planned leadership transfer, which cluster-etcd-operator does before defragmenting the leader.
-// Each cause gets its own test so the rate of each can be tracked separately. Both always flake.
+// Each cause gets its own test so the rate of each can be tracked separately.
+//
+// A test fails only when an e2e test it attributes already fails the suite, so it never fails a job
+// that would otherwise pass. When every attributed e2e failure is informing or passed on a retry, it flakes.
 func testE2EFailuresCausedByEtcdTimeouts(intervals monitorapi.Intervals) []*junitapi.JUnitTestCase {
 	failures := etcdTimeoutFailures(intervals)
 
@@ -77,18 +97,20 @@ func testE2EFailuresCausedByEtcdTimeouts(intervals monitorapi.Intervals) []*juni
 	return append(ret, attributeEtcdTimeouts(leadershipTransferTimeoutTestName, "a leadership transfer", failures, transfers)...)
 }
 
-// attributeEtcdTimeouts flakes testName if any failure has a cause interval overlapping the window
-// before it, and passes it otherwise.
+// attributeEtcdTimeouts fails testName if any failure has a cause interval overlapping the window before
+// it. The failure is a flake unless one of those e2e failures fails the suite.
 func attributeEtcdTimeouts(testName, cause string, failures []etcdTimeoutFailure, causes monitorapi.Intervals) []*junitapi.JUnitTestCase {
 	passed := &junitapi.JUnitTestCase{Name: testName}
 
 	var matches []string
+	failsSuite := false
 	for _, failure := range failures {
 		windowStart, windowEnd := failure.failedAt.Add(-causeWindowStart), failure.failedAt.Add(-causeWindowEnd)
 		for _, event := range causes {
 			if event.From.After(windowEnd) || event.To.Before(windowStart) {
 				continue
 			}
+			failsSuite = failsSuite || failure.failsSuite
 			matches = append(matches, fmt.Sprintf("e2e test %q failed at %s, %.1fs after %s: %s\n  %s",
 				failure.testName,
 				failure.failedAt.UTC().Format("15:04:05.000"),
@@ -110,6 +132,8 @@ func attributeEtcdTimeouts(testName, cause string, failures []etcdTimeoutFailure
 				causeWindowEnd, causeWindowStart, cause, strings.Join(matches, "\n\n")),
 		},
 	}
-	// Always a flake: the e2e tests themselves already fail. This test exists to attribute the cause.
+	if failsSuite {
+		return []*junitapi.JUnitTestCase{failed}
+	}
 	return []*junitapi.JUnitTestCase{failed, passed}
 }
