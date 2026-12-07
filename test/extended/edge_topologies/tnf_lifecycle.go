@@ -21,6 +21,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	nodeutil "k8s.io/kubernetes/pkg/util/node"
@@ -162,7 +163,15 @@ var _ = g.Describe("[sig-etcd][OCPFeatureGate:DualReplica][Suite:openshift/two-n
 			return err
 		}
 		g.By("Deleting the stopped Node from Kubernetes")
-		o.Expect(oc.AdminKubeClient().CoreV1().Nodes().Delete(ctx, target.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &target.UID}})).To(o.Succeed())
+		o.Eventually(func() error {
+			requestCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			err := oc.AdminKubeClient().CoreV1().Nodes().Delete(requestCtx, target.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &target.UID}})
+			if apierrors.IsNotFound(err) {
+				return nil
+			}
+			return err
+		}, 3*time.Minute, utils.FiveSecondPollInterval).Should(o.Succeed())
 		if !interrupt {
 			o.Eventually(func() bool {
 				cm, err := latestTNFRecord(oc)
@@ -205,19 +214,54 @@ var _ = g.Describe("[sig-etcd][OCPFeatureGate:DualReplica][Suite:openshift/two-n
 			// Keep the new member ineligible as an executor until retry starts its kubelet.
 			// Otherwise a collector refresh can change executors and cancel the held attempt.
 			g.By("Publishing a replacement Node identity while its kubelet remains stopped")
-			node, err := oc.AdminKubeClient().CoreV1().Nodes().Create(ctx, &corev1.Node{
+			fixture := &corev1.Node{
 				ObjectMeta: metav1.ObjectMeta{Name: target.Name, Labels: target.Labels, Annotations: target.Annotations},
 				Spec:       target.Spec,
-			}, metav1.CreateOptions{})
-			o.Expect(err).NotTo(o.HaveOccurred())
-			node.Status = target.Status
-			for i := range node.Status.Conditions {
-				if node.Status.Conditions[i].Type == corev1.NodeReady {
-					node.Status.Conditions[i].Status = corev1.ConditionFalse
+			}
+			var node *corev1.Node
+			o.Eventually(func() error {
+				requestCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				defer cancel()
+				current, err := oc.AdminKubeClient().CoreV1().Nodes().Get(requestCtx, target.Name, metav1.GetOptions{})
+				if apierrors.IsNotFound(err) {
+					current, err = oc.AdminKubeClient().CoreV1().Nodes().Create(requestCtx, fixture, metav1.CreateOptions{FieldManager: oc.Namespace()})
+				}
+				if err != nil {
+					return err
+				}
+				if current.UID == target.UID {
+					return fmt.Errorf("waiting for the original Node to be deleted")
+				}
+				// Recover a successful create whose API response was lost without adopting another writer's Node.
+				if !slices.ContainsFunc(current.ManagedFields, func(entry metav1.ManagedFieldsEntry) bool { return entry.Manager == oc.Namespace() }) || nodeutil.IsNodeReady(current) {
+					return o.StopTrying("replacement Node was not created by this fixture or its kubelet restarted")
+				}
+				node = current
+				return nil
+			}, 3*time.Minute, utils.FiveSecondPollInterval).Should(o.Succeed())
+			status := target.DeepCopy().Status
+			for i := range status.Conditions {
+				if status.Conditions[i].Type == corev1.NodeReady {
+					status.Conditions[i].Status = corev1.ConditionFalse
 				}
 			}
-			node, err = oc.AdminKubeClient().CoreV1().Nodes().UpdateStatus(ctx, node, metav1.UpdateOptions{})
-			o.Expect(err).NotTo(o.HaveOccurred())
+			o.Eventually(func() error {
+				requestCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				defer cancel()
+				current, err := oc.AdminKubeClient().CoreV1().Nodes().Get(requestCtx, target.Name, metav1.GetOptions{})
+				if err != nil {
+					return err
+				}
+				if current.UID != node.UID {
+					return o.StopTrying("replacement Node UID changed before publishing its status")
+				}
+				current.Status = status
+				current, err = oc.AdminKubeClient().CoreV1().Nodes().UpdateStatus(requestCtx, current, metav1.UpdateOptions{})
+				if err == nil {
+					node = current
+				}
+				return err
+			}, 3*time.Minute, utils.FiveSecondPollInterval).Should(o.Succeed())
 			o.Expect(node.UID).NotTo(o.Equal(target.UID))
 			target = *node
 		} else {
