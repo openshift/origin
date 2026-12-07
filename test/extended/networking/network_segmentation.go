@@ -484,6 +484,8 @@ var _ = Describe("[sig-network][OCPFeatureGate:NetworkSegmentation][Feature:User
 						userDefinedv6Subnet string,
 
 					) {
+						Skip("OCPBUGS-128289: skipping overlapping CIDRs test to isolate host connection black-hole trigger")
+
 						l := map[string]string{
 							"e2e-framework":           f.BaseName,
 							RequiredUDNNamespaceLabel: "",
