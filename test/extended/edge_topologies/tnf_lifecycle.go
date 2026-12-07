@@ -391,17 +391,27 @@ func tnfTransition(oc *exutil.CLI) operatorv1.OperatorCondition {
 }
 
 func holdTNFKubelet(oc *exutil.CLI, target, survivor corev1.Node) func() {
+	// Resolve before disruption so a failed lookup cannot select an external fallback image.
+	image, err := exutil.SearchLatestImage(oc, "tools")
+	o.Expect(err).NotTo(o.HaveOccurred())
+	runPCS := func(args ...string) (string, error) {
+		command := []string{"node/" + survivor.Name, "-n", "default", "--image=" + image, "--", "chroot", "/host", "pcs"}
+		return oc.AsAdmin().WithoutNamespace().Run("debug").Args(append(command, args...)...).Output()
+	}
 	released := false
 	release := func() {
 		if !released {
 			// pcs resource clear ignores bans for members already removed from the CIB.
-			output, err := exutil.DebugNodeRetryWithOptionsAndChroot(oc, survivor.Name, "default", "pcs", "constraint", "remove", "cli-ban-kubelet-clone-on-"+target.Name)
-			o.Expect(err).NotTo(o.HaveOccurred(), output)
+			o.Eventually(func() error {
+				_, err := runPCS("constraint", "remove", "cli-ban-kubelet-clone-on-"+target.Name)
+				return err
+			}, 3*time.Minute, utils.FiveSecondPollInterval).Should(o.Succeed())
 			released = true
 		}
 	}
 	g.DeferCleanup(release)
-	o.Expect(utils.AddConstraint(oc, survivor.Name, "kubelet-clone", target.Name)).To(o.Succeed())
+	output, err := runPCS("resource", "ban", "kubelet-clone", target.Name)
+	o.Expect(err).NotTo(o.HaveOccurred(), output)
 	o.Eventually(func() bool {
 		node, err := oc.AdminKubeClient().CoreV1().Nodes().Get(context.Background(), target.Name, metav1.GetOptions{})
 		return err == nil && !nodeutil.IsNodeReady(node)
