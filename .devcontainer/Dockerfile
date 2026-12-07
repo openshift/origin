@@ -1,6 +1,6 @@
 FROM registry.fedoraproject.org/fedora:44
 
-ARG GOLANGCI_LINT_VERSION=2.10.1
+ARG GOLANGCI_LINT_VERSION=2.15.0
 
 RUN dnf install -y \
     git \
@@ -21,7 +21,7 @@ RUN dnf install -y \
 # go.mod declares the required Go version; dnf golang tracks Fedora's default.
 # Fedora 44 ships Go 1.26. Bump the base image if go.mod moves ahead.
 
-ARG GH_VERSION=2.92.0
+ARG GH_VERSION=2.106.1
 RUN ARCH=$(uname -m) && \
     if [ "$ARCH" = "aarch64" ]; then GO_ARCH="arm64"; else GO_ARCH="amd64"; fi && \
     rpm -i "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-${GO_ARCH}.rpm" && \
