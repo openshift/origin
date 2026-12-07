@@ -413,22 +413,21 @@ func tnfInterruptAdd(oc *exutil.CLI, remote func(string) (string, error), target
 		return remote("printf '%s' '" + base64.StdEncoding.EncodeToString([]byte("set -euo pipefail\nd="+dir+"\n"+script)) + "' | base64 -d | sudo bash")
 	}
 	g.DeferCleanup(func() {
-		_, err := run(`if test -f "$d/wrapper" && mountpoint -q /usr/sbin/pcs; then umount /usr/sbin/pcs; fi
-if test -s "$d/checkpoint"; then
+		_, err := run(`if test -s "$d/checkpoint"; then
   pid=$(cat "$d/checkpoint")
   if test -r "/proc/$pid/cmdline"; then
     read -r -d '' argv0 < "/proc/$pid/cmdline" || true
     if test "$argv0" = "$d/checkpoint"; then kill -KILL "$pid"; fi
   fi
 fi
-if mountpoint -q "$d/pcs"; then umount "$d/pcs"; fi
+if test -f "$d/wrapper" && mountpoint -q /usr/sbin/pcs; then umount -l /usr/sbin/pcs; fi
 rm -rf "$d"`)
 		o.Expect(err).NotTo(o.HaveOccurred(), "restore the host pcs executable")
 	})
 	_, err := run(`! mountpoint -q /usr/sbin/pcs
 mkdir -m 700 "$d"
-touch "$d/pcs"
-mount --bind /usr/sbin/pcs "$d/pcs"
+# A shared bind alias can receive the wrapper overmount and recurse.
+cp --dereference --preserve=mode,context /usr/sbin/pcs "$d/pcs"
 cat > "$d/wrapper" <<'WRAPPER'
 #!/bin/bash
 d=` + dir + `
