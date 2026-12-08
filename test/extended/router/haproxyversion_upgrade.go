@@ -307,21 +307,11 @@ func getHAProxyVersionConfig(ctx context.Context, oc *exutil.CLI) (haproxyVersio
 	// command:
 	// - ...
 	// - --haproxy-image
-	// - "2.8=$(HAPROXY_28_IMAGE)"
+	// - "2.8=$(HAPROXY_28_IMAGE)[,...]"
 	// - --haproxy-image
-	// - "3.2=$(HAPROXY_32_IMAGE)"
+	// - "3.2=$(HAPROXY_32_IMAGE)[,...]"
 	//
-	var availableVersions []operatorv1.HAProxyVersion
-	cmds := operator.Command
-	for i := range cmds {
-		if cmds[i] == "--haproxy-image" && len(cmds) > i+1 {
-			// "2.8=$(HAPROXY_28_IMAGE)"
-			value := cmds[i+1]
-			// ["2.8", "$(HAPROXY_28_IMAGE)"]
-			version := strings.Split(value, "=")
-			availableVersions = append(availableVersions, operatorv1.HAProxyVersion(version[0]))
-		}
-	}
+	availableVersions := parseHAProxyImageVersions(operator.Command)
 	if len(availableVersions) == 0 {
 		// --haproxy-image not configured, so this is pre 4.23/5.0, assume [defaultVersion]
 		availableVersions = []operatorv1.HAProxyVersion{defaultVersion}
@@ -344,6 +334,29 @@ func getHAProxyVersionConfig(ctx context.Context, oc *exutil.CLI) (haproxyVersio
 		deprecatedVersions: deprecatedVersions,
 		availableVersions:  availableVersions,
 	}, nil
+}
+
+// parseHAProxyImageVersions extracts the HAProxy versions from the --haproxy-image arguments of the
+// ingress operator command. Each argument may hold a single "version=image" pair or a comma-separated list.
+func parseHAProxyImageVersions(cmds []string) []operatorv1.HAProxyVersion {
+	var versions []operatorv1.HAProxyVersion
+	for i := range cmds {
+		arg := strings.TrimSpace(cmds[i])
+		params, found := strings.CutPrefix(arg, "--haproxy-image=")
+		if !found {
+			if arg != "--haproxy-image" || len(cmds) <= i+1 {
+				continue
+			}
+			params = cmds[i+1]
+		}
+		for entry := range strings.SplitSeq(params, ",") {
+			v, _, _ := strings.Cut(strings.TrimSpace(entry), "=")
+			if v != "" {
+				versions = append(versions, operatorv1.HAProxyVersion(v))
+			}
+		}
+	}
+	return versions
 }
 
 // getNonDefaultVersions creates a list of non default versions, derived from the default and the available ones.
