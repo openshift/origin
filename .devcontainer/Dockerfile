@@ -1,6 +1,6 @@
 FROM registry.fedoraproject.org/fedora:44
 
-ARG GOLANGCI_LINT_VERSION=2.15.0
+ARG GOLANGCI_LINT_VERSION=2.16.0
 
 RUN dnf install -y \
     git \
