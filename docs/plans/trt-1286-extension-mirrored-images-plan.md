@@ -191,8 +191,10 @@ Extend `InitializeImages()` or add a companion function (e.g.,
 2. Merges those mappings into the global `images` map, with mirrored entries
    taking precedence.
 
-Call this in `RunSuiteOptions.Run()` and `RunUpgradeSuiteOptions.Run()` after
-`image.InitializeImages(o.FromRepository)`, and in the `BeforeAll` hook in
+Call this in `RunSuiteOptions.Run()` and `RunUpgradeSuiteOptions.Run()` **after
+`k8simage.Init("")`** (not after `image.InitializeImages`), because both run
+commands call `k8simage.Init("")` which rebuilds the upstream image maps and
+would discard any earlier overrides. Also call it in the `BeforeAll` hook in
 `pkg/test/extensions/binary.go` via `os.Getenv("MIRRORED_IMAGES_FILE")`.
 
 #### Upstream k8s image resolution (`k8simage.GetE2EImage`)
@@ -208,14 +210,62 @@ the env var `KUBE_TEST_REPO` handles upstream k8s images, but
 To fully cover mirrored images, the implementation must also apply mappings
 to the upstream k8s image resolver. Options:
 
-- **Option 1 (recommended)**: After loading the mirrored-images JSON, iterate
-  the upstream image configs (`k8simage.GetOriginalImageConfigs()`) and apply
-  overrides via `k8simage.SetConfig()` or equivalent for any images present
-  in the JSON mapping. This keeps the override centralized in the same
-  initialization path as `InitializeMirroredImages`.
+- **Option 1 (recommended)**: After loading the mirrored-images JSON, build a
+  **separate override map** for the upstream images by iterating
+  `k8simage.GetOriginalImageConfigs()`, matching each original pull spec
+  against the JSON mapping, and constructing new `Config` entries for
+  matches. Write these overrides **only into the active configs map**
+  (`k8simage.GetImageConfigs()`), leaving `GetOriginalImageConfigs()`
+  unchanged. This is critical because:
+    - `VerifyImages` (`pkg/clioptions/imagesetup/images.go`) compares each
+      original config's pull spec against the test image list — a mirrored
+      spec in the original map would cause false rejections.
+    - Disruption monitors (`disruptionpodnetwork`, `disruptionserviceloadbalancer`)
+      pass original Agnhost pull specs to `image.LocationFor` — corrupted
+      originals would change the lookup key.
+
+  Note: The vendored `k8s.io/kubernetes/test/utils/image` package does **not**
+  expose a `SetConfig()` function. When `KUBE_TEST_REPO` is not set,
+  `initImageConfigs()` assigns `originalImageConfigs := configs` (a map
+  variable assignment, so both point to the same underlying map), meaning
+  `GetImageConfigs()` and `GetOriginalImageConfigs()` share one map. When
+  `KUBE_TEST_REPO` **is** set, `GetMappedImageConfigs` creates a new map for
+  active configs while originals remain separate.
+
+  To safely apply mirrored overrides, the implementation must either:
+    - (a) Copy the active configs map before writing overrides (ensuring
+      originals are never aliased), then write into the copy.
+    - (b) Add a small helper (or unexported setter) in the vendored package
+      that writes only to the active configs map after ensuring it is a
+      distinct allocation from the originals map.
+
+  Approach (a) is preferred since it requires no vendored-code changes.
+
 - **Option 2**: Callers of `k8simage.GetE2EImage` are gradually migrated to
   use origin's `LocationFor` instead. This is a larger refactor and not
   required for MVP.
+
+#### Upstream manifest image replacement (`ReplaceRegistryInImageURL`)
+
+`k8simage.ReplaceRegistryInImageURL` is used by CSI test provisioning
+(e.g., `hello-populator` in `test/e2e/storage/utils/create.go`) and DRA
+deploy utilities (`test/e2e/dra/utils/deploy.go`). When `KUBE_TEST_REPO`
+is set, this function recomputes a repository-mapped destination from the
+`KUBE_TEST_REPO` base and the original image spec — it does **not** consult
+the mirrored-images JSON. With both `--from-repository` and
+`--mirrored-images` set, the JSON override should take precedence for any
+image present in the mapping.
+
+The implementation should intercept `ReplaceRegistryInImageURL` calls by
+checking the mirrored-images JSON for an exact match on the input image URL
+before falling through to the existing `KUBE_TEST_REPO`-based rewrite.
+Options:
+- (a) Wrap `ReplaceRegistryInImageURL` in an origin-level helper that
+  checks the mirrored-images map first.
+- (b) Patch the vendored `ReplaceRegistryInImageURL` to consult a
+  package-level mirrored map (set during initialization).
+
+Option (a) is preferred to avoid vendored-code changes.
 
 When both `KUBE_TEST_REPO` and `MIRRORED_IMAGES_FILE` are set,
 `MIRRORED_IMAGES_FILE` entries take precedence for any image present in both.
