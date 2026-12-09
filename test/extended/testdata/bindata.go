@@ -464,6 +464,7 @@
 // test/extended/testdata/node/cnv-swap/cnv-subscription.yaml
 // test/extended/testdata/node/cnv-swap/kubelet-limitedswap-dropin.yaml
 // test/extended/testdata/node/cnv-swap/kubelet-noswap-dropin.yaml
+// test/extended/testdata/node/kerberos/Dockerfile
 // test/extended/testdata/node/kubeletconfig/loggingKC.yaml
 // test/extended/testdata/node/machineconfigpool/customMCP.yaml
 // test/extended/testdata/node/nested_container/Dockerfile
@@ -51405,6 +51406,38 @@ func testExtendedTestdataNodeCnvSwapKubeletNoswapDropinYaml() (*asset, error) {
 	return a, nil
 }
 
+var _testExtendedTestdataNodeKerberosDockerfile = []byte(`FROM registry.access.redhat.com/ubi10/ubi-minimal
+
+# Kerberos client tools (kinit, ktutil) used by the Kerberos authentication
+# smoke test. No KDC is set up anywhere: the test generates a throwaway keytab
+# locally and points kinit at an unreachable KDC (127.0.0.1:88), so the only
+# thing missing for a successful login is a reachable KDC.
+# shadow-utils is needed for useradd (not in the ubi10-minimal base).
+RUN microdnf -y install krb5-workstation shadow-utils && \
+    microdnf clean all
+
+# The e2e pod runs restricted (RunAsNonRoot); OpenShift assigns a
+# namespace-scoped UID anyway, this is only a sane default for local runs.
+RUN useradd -u 1000 kerberos
+USER 1000
+WORKDIR /tmp
+`)
+
+func testExtendedTestdataNodeKerberosDockerfileBytes() ([]byte, error) {
+	return _testExtendedTestdataNodeKerberosDockerfile, nil
+}
+
+func testExtendedTestdataNodeKerberosDockerfile() (*asset, error) {
+	bytes, err := testExtendedTestdataNodeKerberosDockerfileBytes()
+	if err != nil {
+		return nil, err
+	}
+
+	info := bindataFileInfo{name: "test/extended/testdata/node/kerberos/Dockerfile", size: 0, mode: os.FileMode(0), modTime: time.Unix(0, 0)}
+	a := &asset{bytes: bytes, info: info}
+	return a, nil
+}
+
 var _testExtendedTestdataNodeKubeletconfigLoggingkcYaml = []byte(`apiVersion: machineconfiguration.openshift.io/v1
 kind: KubeletConfig
 metadata:
@@ -57994,6 +58027,7 @@ var _bindata = map[string]func() (*asset, error){
 	"test/extended/testdata/node/cnv-swap/cnv-subscription.yaml":                                             testExtendedTestdataNodeCnvSwapCnvSubscriptionYaml,
 	"test/extended/testdata/node/cnv-swap/kubelet-limitedswap-dropin.yaml":                                   testExtendedTestdataNodeCnvSwapKubeletLimitedswapDropinYaml,
 	"test/extended/testdata/node/cnv-swap/kubelet-noswap-dropin.yaml":                                        testExtendedTestdataNodeCnvSwapKubeletNoswapDropinYaml,
+	"test/extended/testdata/node/kerberos/Dockerfile":                                                        testExtendedTestdataNodeKerberosDockerfile,
 	"test/extended/testdata/node/kubeletconfig/loggingKC.yaml":                                               testExtendedTestdataNodeKubeletconfigLoggingkcYaml,
 	"test/extended/testdata/node/machineconfigpool/customMCP.yaml":                                           testExtendedTestdataNodeMachineconfigpoolCustommcpYaml,
 	"test/extended/testdata/node/nested_container/Dockerfile":                                                testExtendedTestdataNodeNested_containerDockerfile,
@@ -58806,6 +58840,9 @@ var _bintree = &bintree{nil, map[string]*bintree{
 						"cnv-subscription.yaml":           {testExtendedTestdataNodeCnvSwapCnvSubscriptionYaml, map[string]*bintree{}},
 						"kubelet-limitedswap-dropin.yaml": {testExtendedTestdataNodeCnvSwapKubeletLimitedswapDropinYaml, map[string]*bintree{}},
 						"kubelet-noswap-dropin.yaml":      {testExtendedTestdataNodeCnvSwapKubeletNoswapDropinYaml, map[string]*bintree{}},
+					}},
+					"kerberos": {nil, map[string]*bintree{
+						"Dockerfile": {testExtendedTestdataNodeKerberosDockerfile, map[string]*bintree{}},
 					}},
 					"kubeletconfig": {nil, map[string]*bintree{
 						"loggingKC.yaml": {testExtendedTestdataNodeKubeletconfigLoggingkcYaml, map[string]*bintree{}},
