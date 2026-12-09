@@ -17,6 +17,7 @@ import (
 	"k8s.io/client-go/util/retry"
 
 	"github.com/openshift/origin/test/extended/authentication/authproxy"
+	operatorwait "github.com/openshift/origin/test/extended/authentication/operatorwait"
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
@@ -81,7 +82,7 @@ func saveAndRestoreAuthState(ctx context.Context, oc *exutil.CLI) (originalProxy
 
 		if changed {
 			g.GinkgoWriter.Println("cleanup: waiting for operator to stabilize")
-			if err := waitForOperatorToPickUpChanges(ctx, oc, "authentication"); err != nil {
+			if err := operatorwait.WaitForOperatorToPickUpChanges(ctx, oc, "authentication"); err != nil {
 				g.GinkgoWriter.Printf("cleanup: operator did not recover: %v\n", err)
 			}
 		}
