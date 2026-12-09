@@ -152,10 +152,18 @@ structure, the serialization step adjusts accordingly.
    `imageMapping`, the key is the original pullspec (`source` before community-mirror
    rewrite) and the value is the `destination`. Origin's own static images
    (from `originMappingsFromUpstream` / `originMappingsFromCommunityMirror`) should
-   also be included.
-3. Serialize as JSON and write to the specified file path.
-4. Add unit tests covering the mapping generation with extension images, Origin
-   static images, and edge cases (duplicates, exceptions).
+   also be included. For Origin static images in community-mirror mode,
+   `originMappingsFromCommunityMirror()` puts the community pullspec in `source`,
+   not the original upstream pullspec. The mapping must retain each image's original
+   pullspec as the key (available via `image.OriginalImages()`), since extension
+   binaries call `images.LocationFor(originalPullspec)` at runtime.
+3. Apply `applyExceptions()` to the mapping set before writing, using the same
+   `image.Exceptions.List()` as `buildImageMirrorLines()`. This ensures the runtime
+   map does not reference images that the mirror list excludes (e.g. images under
+   `invalid.registry.k8s.io/invalid`).
+4. Serialize as JSON and write to the specified file path.
+5. Add unit tests covering the mapping generation with extension images, Origin
+   static images, and edge cases (duplicates, exceptions, exception filtering).
 
 **Design choice:** The mapping must preserve the **original** pullspec as the key
 (the upstream image location as declared by the extension), not the
@@ -251,9 +259,10 @@ matches what `images.LocationFor()` will look up at runtime.
 - Run `openshift-tests images --to-repository <repo> --to-mapping-file /tmp/map.json`
   and verify the mapping JSON is well-formed, contains entries for extension and
   Origin images, and that each key is a valid original pullspec.
-- Run `openshift-tests run <suite> --mirrored-images /tmp/map.json --dry-run` with
-  `-v=4` logging to confirm the flag is threaded through and would appear in
-  extension binary invocations.
+- Verify `--mirrored-images` propagation with a unit test that instruments
+  `TestBinary.RunTests()` to capture the actual `run-test` command arguments,
+  confirming the flag reaches the extension invocation. (`--dry-run` exits before
+  `RunTests()` constructs extension arguments, so it cannot confirm propagation.)
 - Against a cluster with a mirrored registry, run a small test suite with
   `--mirrored-images` and verify that tests use the mirrored pullspecs.
 
