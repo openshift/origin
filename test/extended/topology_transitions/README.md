@@ -1,9 +1,11 @@
 # Topology transition suites
 
-These suites cover SNO to compact HA on platform `None`. Enable the
+These suites cover SNO to compact HA and standalone infrastructure
+SingleReplica to HA on platform `None`. Enable the
 `MutableTopology` feature gate. The cluster needs the API and CCO code that
 reports `Infrastructure.status.topologyTransitionStatus`. The `oc` binary on
-`PATH` must provide `oc adm transition topology`.
+`PATH` must provide `oc adm transition topology`; the standalone path requires
+an `oc` that accepts `--infrastructure` without `--control-plane`.
 
 Set all six variables before either suite:
 
@@ -28,7 +30,7 @@ export TARGET_CONTROL_PLANE_NODES_SCHEDULABLE=3
 Counts are required non-negative integers. Zero means exactly zero.
 The schedulable count cannot exceed the control-plane count.
 
-## Four-step workflow
+## SNO to compact HA workflow
 
 1. Install SNO on platform `None` with `MutableTopology` enabled.
 2. Run the preflight suite on the single-node cluster:
@@ -87,6 +89,33 @@ tests from the other. To list their tests without running them:
 ./openshift-tests run openshift/topology-transitions/preflight --dry-run
 ./openshift-tests run openshift/topology-transitions --dry-run
 ```
+
+## Standalone infrastructure transition workflow
+
+Provide a platform `None` fixture with an already HA control plane, observed
+SingleReplica infrastructure topology, and no pending topology request. It
+needs three dedicated control-plane nodes, two Ready and schedulable dedicated
+workers, no arbiters, and the registry configured for one replica. Fixture
+provisioning and feature-gate setup take place outside Origin. Provisioning
+must ensure no control-plane node carries the worker role: the schedulable
+count below does not include cordoned or NotReady nodes.
+
+Use the same target topology and control-plane/arbiter counts as above, but
+change these two values before running either suite:
+
+```bash
+export TARGET_COMPUTE_NODES=2
+export TARGET_CONTROL_PLANE_NODES_SCHEDULABLE=0
+```
+
+Run the preflight suite first. It requires a current, passing report for the
+standalone transition and leaves topology intent unchanged. Run the transition
+suite on the same source fixture. It requests only infrastructure HA through
+`oc adm transition topology --infrastructure=HighlyAvailable --confirm`.
+It checks that the control-plane intent and observed topology stay unchanged,
+that the control-plane node UIDs and voting etcd member identities match before
+and after, and that the new request completes. Use a fresh fixture for each
+consuming run.
 
 ## Add a transition type
 

@@ -7,7 +7,7 @@ import (
 )
 
 // transitionDefinition describes a supported transition and the state expected
-// before the lane provisions the extra nodes.
+// before and after the transition.
 type transitionDefinition struct {
 	Name                    string
 	Source                  configv1.TopologyState
@@ -51,6 +51,49 @@ var transitionDefinitions = []transitionDefinition{
 			"NoClusterVersionUpgradeInProgress": true,
 		},
 	},
+	{
+		Name: "infrastructure SingleReplica to HA",
+		Source: configv1.TopologyState{
+			ControlPlaneTopology:   configv1.HighlyAvailableTopologyMode,
+			InfrastructureTopology: configv1.SingleReplicaTopologyMode,
+		},
+		Target: configv1.TopologyState{
+			ControlPlaneTopology:   configv1.HighlyAvailableTopologyMode,
+			InfrastructureTopology: configv1.HighlyAvailableTopologyMode,
+		},
+		SourcePlatform: configv1.NonePlatformType,
+		SourceNodes:    nodeCounts{ControlPlaneNodes: 3, ComputeNodes: 2},
+		TargetNodes:    nodeCounts{ControlPlaneNodes: 3, ComputeNodes: 2},
+		ExpectedPreflightChecks: map[string]bool{
+			"WorkerCapableNodeCountSatisfied":   true,
+			"WorkerCapableNodesReady":           true,
+			"ClusterOperatorsStable":            true,
+			"NoClusterVersionUpgradeInProgress": true,
+		},
+	},
+}
+
+// topologyRequest sends only changing topology dimensions. The expected intent
+// retains any existing spec value for a dimension the CLI does not change.
+func (definition transitionDefinition) topologyRequest(before configv1.InfrastructureSpec) ([]string, configv1.TopologyState) {
+	expected := topologyIntent(before)
+	var args []string
+	if definition.Source.ControlPlaneTopology != definition.Target.ControlPlaneTopology {
+		expected.ControlPlaneTopology = definition.Target.ControlPlaneTopology
+		args = append(args, "--control-plane="+string(expected.ControlPlaneTopology))
+	}
+	if definition.Source.InfrastructureTopology != definition.Target.InfrastructureTopology {
+		expected.InfrastructureTopology = definition.Target.InfrastructureTopology
+		args = append(args, "--infrastructure="+string(expected.InfrastructureTopology))
+	}
+	return append(args, "--confirm"), expected
+}
+
+func topologyIntent(spec configv1.InfrastructureSpec) configv1.TopologyState {
+	return configv1.TopologyState{
+		ControlPlaneTopology:   spec.ControlPlaneTopology,
+		InfrastructureTopology: spec.InfrastructureTopology,
+	}
 }
 
 func (definition transitionDefinition) matchesSource(infra *configv1.Infrastructure) bool {

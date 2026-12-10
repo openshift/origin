@@ -468,9 +468,9 @@ var staticSuites = []ginkgo.TestSuite{
 	{
 		Name: "openshift/topology-transitions/preflight",
 		Description: templates.LongDesc(`
-		This suite checks expected topology preflight failures on the initial SNO
-		cluster without submitting a transition request. Requires MutableTopology
-		and the TARGET_* topology and node-count variables.
+		This suite checks the expected preflight report for the configured topology
+		transition without submitting a request. Requires MutableTopology and the
+		TARGET_* topology and node-count variables.
 		`),
 		Qualifiers: []string{
 			`name.contains("[Suite:openshift/topology-transitions/preflight]") && name.contains("[OCPFeatureGate:MutableTopology]")`,
