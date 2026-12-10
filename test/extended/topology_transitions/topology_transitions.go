@@ -17,7 +17,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -52,6 +51,10 @@ func registerTargetError(suite, timeout, extraTags string, err error) {
 }
 
 func selectTransitionForCluster(ctx context.Context, oc *exutil.CLI, target transitionTarget) (*transitionDefinition, *configv1.Infrastructure) {
+	gateEnabled, err := exutil.IsFeatureGateEnabled(ctx, oc.AdminConfigClient(), "MutableTopology")
+	o.Expect(err == nil).To(o.BeTrue(), "failed to read the effective MutableTopology feature gate")
+	o.Expect(gateEnabled).To(o.BeTrue(), "the fixture must have MutableTopology enabled")
+
 	infra, err := getInfrastructure(ctx, oc)
 	o.Expect(err).NotTo(o.HaveOccurred(), "failed to get cluster Infrastructure")
 
@@ -100,6 +103,8 @@ func registerPreflightTest(target transitionTarget) {
 			after, err := getInfrastructure(ctx, oc)
 			o.Expect(err).NotTo(o.HaveOccurred(), "failed to get cluster Infrastructure")
 			requireIdleSource(after, definition)
+			o.Expect(after.UID).To(o.Equal(before.UID), "the Infrastructure resource changed identity during preflight")
+			o.Expect(after.Generation).To(o.Equal(before.Generation), "preflight must leave the Infrastructure generation unchanged")
 			o.Expect(equality.Semantic.DeepEqual(after.Spec, before.Spec)).To(o.BeTrue(), "preflight must leave the topology request unchanged")
 		})
 	})
@@ -110,7 +115,7 @@ func registerTransitionTest(target transitionTarget) {
 		oc := exutil.NewCLI("topology-transitions").AsAdmin()
 
 		g.It("completes the configured topology transition [Timeout:195m][apigroup:config.openshift.io][apigroup:operator.openshift.io]", func(ctx context.Context) {
-			definition, _ := selectTransitionForCluster(ctx, oc, target)
+			definition, source := selectTransitionForCluster(ctx, oc, target)
 
 			g.By("checking the exact target node counts before the transition")
 			o.Expect(checkNodeCounts(ctx, oc, target.nodeCounts)).To(o.Succeed(), "target node counts do not match before the transition")
@@ -124,22 +129,29 @@ func registerTransitionTest(target transitionTarget) {
 				return checkBaselineWorkloadReady(ctx, oc.AdminKubeClient().AppsV1().Deployments(oc.Namespace()))
 			}).WithContext(ctx).WithTimeout(5*time.Minute).WithPolling(2*time.Second).Should(o.Succeed(), "baseline deployment did not become ready before the transition")
 
+			factory := etcdhelpers.NewEtcdClientFactory(oc.AdminKubeClient())
+			var beforeControlPlane controlPlaneSnapshot
+			preserveControlPlane := definition.Source.ControlPlaneTopology == definition.Target.ControlPlaneTopology
+			if preserveControlPlane {
+				g.By("recording control-plane node identities and voting etcd members")
+				beforeControlPlane = captureControlPlane(ctx, oc, factory, definition.SourceNodes.ControlPlaneNodes)
+			}
+
 			// Refresh the generation and recheck the source and absence of a pending
 			// request after the waits, just before submitting our own request.
 			before, err := getInfrastructure(ctx, oc)
 			o.Expect(err).NotTo(o.HaveOccurred(), "failed to get cluster Infrastructure")
 			requireIdleSource(before, definition)
+			o.Expect(before.UID).To(o.Equal(source.UID), "the Infrastructure resource changed identity before the request")
+			o.Expect(checkTransitionEvaluation(before, definition, expectAllChecksToPass)).To(o.Succeed(), "preflight must still pass for the current generation before submitting the request")
+			args, expectedIntent := definition.topologyRequest(before.Spec)
 
 			g.By("requesting the topology transition through oc adm")
 			// Output logs raw stdout and stderr on failure; keep them out of suite logs.
 			commandCtx, cancelCommand := context.WithTimeout(ctx, 5*time.Minute)
 			defer cancelCommand()
 
-			command, _, _, err := oc.Run("adm", "transition", "topology").Args(
-				"--control-plane="+string(target.Topology.ControlPlaneTopology),
-				"--infrastructure="+string(target.Topology.InfrastructureTopology),
-				"--confirm",
-			).EnvVar("OC_ENABLE_CMD_TRANSITION_TOPOLOGY", "true").Background()
+			command, _, _, err := oc.Run("adm", "transition", "topology").Args(args...).EnvVar("OC_ENABLE_CMD_TRANSITION_TOPOLOGY", "true").Background()
 			o.Expect(err == nil).To(o.BeTrue(), "could not start oc adm transition topology; check that oc is installed and executable")
 
 			stop := context.AfterFunc(commandCtx, func() {
@@ -162,8 +174,8 @@ func registerTransitionTest(target transitionTarget) {
 
 			requested, err := getInfrastructure(ctx, oc)
 			o.Expect(err).NotTo(o.HaveOccurred(), "failed to get cluster Infrastructure")
-			o.Expect(requested.Spec.ControlPlaneTopology).To(o.Equal(target.Topology.ControlPlaneTopology), "requested control-plane topology was not recorded")
-			o.Expect(requested.Spec.InfrastructureTopology).To(o.Equal(target.Topology.InfrastructureTopology), "requested infrastructure topology was not recorded")
+			o.Expect(requested.UID).To(o.Equal(before.UID), "the Infrastructure resource changed identity after submitting the request")
+			o.Expect(topologyIntent(requested.Spec)).To(o.Equal(expectedIntent), "the CLI did not record the expected topology request")
 			o.Expect(requested.Generation).To(o.BeNumerically(">", before.Generation), "the CLI must submit a new request")
 			requestGeneration := requested.Generation
 
@@ -173,20 +185,11 @@ func registerTransitionTest(target transitionTarget) {
 				if err != nil {
 					return err
 				}
-				completed := meta.FindStatusCondition(infra.Status.TopologyTransitionStatus.Conditions, configv1.TopologyTransitionCompletedConditionType)
-				if infra.Generation != requestGeneration ||
-					infra.Spec.ControlPlaneTopology != target.Topology.ControlPlaneTopology ||
-					infra.Spec.InfrastructureTopology != target.Topology.InfrastructureTopology {
-					return o.StopTrying("the topology request changed during the transition")
+				err = checkTransitionCompleted(infra, requested.UID, requestGeneration, expectedIntent, definition)
+				if errors.Is(err, errTransitionRequestChanged) || errors.Is(err, errControlPlaneTopologyChanged) {
+					return o.StopTrying(err.Error())
 				}
-				if completed == nil || completed.ObservedGeneration != requestGeneration || completed.Status != metav1.ConditionTrue {
-					return fmt.Errorf("waiting for TopologyTransitionCompleted=True for generation %d", requestGeneration)
-				}
-				if infra.Status.ControlPlaneTopology != target.Topology.ControlPlaneTopology || infra.Status.InfrastructureTopology != target.Topology.InfrastructureTopology {
-					return fmt.Errorf("topology status has not reached both targets")
-				}
-
-				return nil
+				return err
 			}).WithContext(ctx).WithTimeout(90*time.Minute).WithPolling(15*time.Second).Should(o.Succeed(), "topology transition did not complete with both target topologies for the current request")
 
 			g.By("waiting for operators and exact node counts to settle")
@@ -198,11 +201,16 @@ func registerTransitionTest(target transitionTarget) {
 			}).WithContext(ctx).WithTimeout(10*time.Minute).WithPolling(15*time.Second).Should(o.Succeed(), "target node counts did not settle after the transition")
 
 			g.By("checking etcd voting members and health")
-			factory := etcdhelpers.NewEtcdClientFactory(oc.AdminKubeClient())
 			o.Expect(etcdhelpers.EnsureVotingMembersCount(ctx, g.GinkgoT(), factory, oc.AdminKubeClient(), target.ControlPlaneNodes+target.ArbiterNodes)).To(o.Succeed(), "etcd voting member count did not reach the target after the transition")
 			o.Eventually(func() error {
 				return checkEtcdHealthy(ctx, oc)
 			}).WithContext(ctx).WithTimeout(10*time.Minute).WithPolling(15*time.Second).Should(o.Succeed(), "etcd did not become healthy after the transition")
+
+			if preserveControlPlane {
+				g.By("verifying the same control-plane nodes and voting etcd members remain")
+				afterControlPlane := captureControlPlane(ctx, oc, factory, definition.TargetNodes.ControlPlaneNodes)
+				o.Expect(afterControlPlane.checkUnchanged(beforeControlPlane)).To(o.Succeed())
+			}
 
 			g.By("checking the baseline workload after the transition")
 			o.Eventually(func() error {
@@ -215,6 +223,10 @@ func registerTransitionTest(target transitionTarget) {
 			o.Eventually(func() error {
 				return checkNodeWorkloadReady(ctx, oc.AdminKubeClient().AppsV1().DaemonSets(oc.Namespace()), expectedNodes)
 			}).WithContext(ctx).WithTimeout(5*time.Minute).WithPolling(2*time.Second).Should(o.Succeed(), "node workload did not become ready on every target node after the transition")
+
+			final, err := getInfrastructure(ctx, oc)
+			o.Expect(err).NotTo(o.HaveOccurred(), "failed to get final cluster Infrastructure")
+			o.Expect(checkTransitionCompleted(final, requested.UID, requestGeneration, expectedIntent, definition)).To(o.Succeed(), "this request must still be complete at the end of the test")
 		})
 	})
 }

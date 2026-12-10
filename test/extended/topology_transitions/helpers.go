@@ -2,17 +2,23 @@ package topology_transitions
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"time"
 
+	g "github.com/onsi/ginkgo/v2"
 	o "github.com/onsi/gomega"
 	configv1 "github.com/openshift/api/config/v1"
 	operatorv1 "github.com/openshift/api/operator/v1"
 	configclient "github.com/openshift/client-go/config/clientset/versioned/typed/config/v1"
 	"github.com/openshift/library-go/pkg/operator/v1helpers"
+	etcdhelpers "github.com/openshift/origin/test/extended/etcd/helpers"
 	exutil "github.com/openshift/origin/test/extended/util"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	appsclient "k8s.io/client-go/kubernetes/typed/apps/v1"
 )
 
@@ -103,6 +109,95 @@ func checkTransitionEvaluation(infra *configv1.Infrastructure, definition *trans
 	}
 
 	return nil
+}
+
+var (
+	errTransitionRequestChanged    = errors.New("the topology request changed during the transition")
+	errControlPlaneTopologyChanged = errors.New("the observed control-plane topology changed during an infrastructure-only transition")
+)
+
+func checkTransitionCompleted(infra *configv1.Infrastructure, uid types.UID, generation int64, intent configv1.TopologyState, definition *transitionDefinition) error {
+	if infra.UID != uid || infra.Generation != generation || topologyIntent(infra.Spec) != intent {
+		return errTransitionRequestChanged
+	}
+	if definition.Source.ControlPlaneTopology == definition.Target.ControlPlaneTopology &&
+		infra.Status.ControlPlaneTopology != definition.Target.ControlPlaneTopology {
+		return errControlPlaneTopologyChanged
+	}
+	completed := meta.FindStatusCondition(infra.Status.TopologyTransitionStatus.Conditions, configv1.TopologyTransitionCompletedConditionType)
+	if completed == nil || completed.ObservedGeneration != generation || completed.Status != metav1.ConditionTrue {
+		return fmt.Errorf("waiting for TopologyTransitionCompleted=True for generation %d", generation)
+	}
+	if infra.Status.ControlPlaneTopology != definition.Target.ControlPlaneTopology ||
+		infra.Status.InfrastructureTopology != definition.Target.InfrastructureTopology {
+		return fmt.Errorf("topology status has not reached both targets")
+	}
+	return nil
+}
+
+// Compare identities as well as counts so a same-sized replacement cannot pass.
+type controlPlaneSnapshot struct {
+	nodes        map[string]types.UID
+	votingMember map[uint64]string
+}
+
+func (after controlPlaneSnapshot) checkUnchanged(before controlPlaneSnapshot) error {
+	if !maps.Equal(before.nodes, after.nodes) {
+		return fmt.Errorf("control-plane node identities changed")
+	}
+	if !maps.Equal(before.votingMember, after.votingMember) {
+		return fmt.Errorf("voting etcd member identities changed")
+	}
+	return nil
+}
+
+func captureControlPlane(ctx context.Context, oc *exutil.CLI, factory *etcdhelpers.EtcdClientFactoryImpl, expected int) controlPlaneSnapshot {
+	var snapshot controlPlaneSnapshot
+	o.Eventually(func() error {
+		var err error
+		snapshot, err = readControlPlane(ctx, oc, factory, expected)
+		return err
+	}).WithContext(ctx).WithTimeout(5*time.Minute).WithPolling(15*time.Second).Should(o.Succeed(), "could not observe the expected control-plane nodes and voting etcd members")
+	g.GinkgoT().Logf("Observed %d control-plane node identities and %d voting etcd members", len(snapshot.nodes), len(snapshot.votingMember))
+	return snapshot
+}
+
+func readControlPlane(ctx context.Context, oc *exutil.CLI, factory *etcdhelpers.EtcdClientFactoryImpl, expected int) (controlPlaneSnapshot, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	snapshot := controlPlaneSnapshot{nodes: map[string]types.UID{}, votingMember: map[uint64]string{}}
+	nodes, err := oc.AdminKubeClient().CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return snapshot, fmt.Errorf("failed to list control-plane nodes")
+	}
+	for _, node := range nodes.Items {
+		_, arbiter := node.Labels["node-role.kubernetes.io/arbiter"]
+		if !arbiter && isControlPlaneNode(node.Labels) {
+			snapshot.nodes[node.Name] = node.UID
+		}
+	}
+	if len(snapshot.nodes) != expected {
+		return snapshot, fmt.Errorf("observed %d control-plane nodes; want %d", len(snapshot.nodes), expected)
+	}
+
+	client, closeClient, err := factory.NewEtcdClientWithContext(ctx)
+	if err != nil {
+		return snapshot, fmt.Errorf("failed to open an etcd client for the membership check")
+	}
+	defer closeClient()
+	members, err := client.MemberList(ctx)
+	if err != nil {
+		return snapshot, fmt.Errorf("failed to list voting etcd members")
+	}
+	for _, member := range members.Members {
+		if !member.IsLearner {
+			snapshot.votingMember[member.ID] = member.Name
+		}
+	}
+	if len(snapshot.votingMember) != expected {
+		return snapshot, fmt.Errorf("observed %d voting etcd members; want %d", len(snapshot.votingMember), expected)
+	}
+	return snapshot, nil
 }
 
 func checkNodeCounts(ctx context.Context, oc *exutil.CLI, expected nodeCounts) error {
