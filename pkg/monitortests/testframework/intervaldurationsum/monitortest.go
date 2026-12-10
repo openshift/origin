@@ -63,6 +63,11 @@ func (w *intervalDurationSum) WriteContentToStorage(ctx context.Context, storage
 		monitorapi.SourceCPUMonitor,
 		monitorapi.SourceMemoryMonitor,
 		monitorapi.SourceCPUSaturation,
+		// time each etcd disk latency p99 spent above its warning and critical thresholds, see etcddiskmetricsintervals
+		monitorapi.SourceEtcdDiskCommitDuration,
+		monitorapi.SourceEtcdDiskCommitDurationCritical,
+		monitorapi.SourceEtcdDiskWalFsyncDuration,
+		monitorapi.SourceEtcdDiskWalFsyncDurationCritical,
 	}
 
 	// Calculate total duration for each source
