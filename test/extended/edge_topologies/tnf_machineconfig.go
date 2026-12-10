@@ -24,13 +24,18 @@ import (
 var _ = g.Describe("[sig-etcd][OCPFeatureGate:DualReplica][Suite:openshift/two-node][Serial][Disruptive] TNF MachineConfig rollout", func() {
 	oc := exutil.NewCLI("tnf-machineconfig").AsAdmin()
 
-	g.It("preserves Pacemaker membership through a reboot-required rollout on one node [apigroup:machineconfiguration.openshift.io]", func() {
+	g.BeforeEach(func() {
 		utils.SkipIfNotTopology(oc, configv1.DualReplicaTopologyMode)
 		utils.SkipIfClusterIsNotHealthy(oc, helpers.NewEtcdClientFactory(oc.KubeClient()))
+		utils.SkipIfPacemakerHealthCheckBaselineNotReady(oc, func() error {
+			return apis.ExpectPacemakerBaseline(oc)
+		})
+	})
+
+	g.It("preserves Pacemaker membership through a reboot-required rollout on one node [apigroup:machineconfiguration.openshift.io]", func() {
 		nodes, err := utils.GetNodes(oc, utils.LabelNodeRoleControlPlane)
 		o.Expect(err).NotTo(o.HaveOccurred())
 		o.Expect(nodes.Items).To(o.HaveLen(2))
-		o.Expect(apis.ExpectPacemakerBaseline(oc)).To(o.Succeed())
 
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -116,6 +121,29 @@ var _ = g.Describe("[sig-etcd][OCPFeatureGate:DualReplica][Suite:openshift/two-n
 		}
 
 		g.DeferCleanup(func() {
+			g.By("Unpausing the master pool after confirming its original configuration")
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_, err := configs.MachineConfigs().Get(ctx, mc.Name, metav1.GetOptions{})
+			o.Expect(apierrors.IsNotFound(err)).To(o.BeTrue(), "master pool remains paused until the test MachineConfig is removed: %v", err)
+			pool, err := configs.MachineConfigPools().Get(ctx, "master", metav1.GetOptions{})
+			o.Expect(err).NotTo(o.HaveOccurred())
+			o.Expect(pool.Spec.Configuration.Name).To(o.Equal(originalConfig), "master pool remains paused until its original render is restored")
+			o.Expect(oc.Run("patch").Args("machineconfigpool", "master", "--type=merge", "-p", `{"spec":{"paused":false}}`).Execute()).To(o.Succeed())
+			o.Eventually(func() bool {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				pool, err := configs.MachineConfigPools().Get(ctx, "master", metav1.GetOptions{})
+				return err == nil && pool.Status.ObservedGeneration >= pool.Generation && pool.Status.Configuration.Name == originalConfig &&
+					pool.Status.UpdatedMachineCount == 2 && pool.Status.ReadyMachineCount == 2 &&
+					slices.ContainsFunc(pool.Status.Conditions, func(condition machineconfigv1.MachineConfigPoolCondition) bool {
+						return condition.Type == machineconfigv1.MachineConfigPoolUpdated && condition.Status == corev1.ConditionTrue
+					})
+			}, 5*time.Minute, utils.FiveSecondPollInterval).Should(o.BeTrue(), "master pool must return to its original config")
+			o.Expect(utils.IsClusterHealthyWithTimeout(oc, clusterOperatorStabilizationTimeout)).To(o.Succeed())
+		})
+		// Ginkgo runs both cleanups in reverse order, including after a rollback assertion fails.
+		g.DeferCleanup(func() {
 			g.By("Restoring the rendered config and target node before unpausing the master pool")
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
@@ -124,20 +152,6 @@ var _ = g.Describe("[sig-etcd][OCPFeatureGate:DualReplica][Suite:openshift/two-n
 				o.Expect(err).NotTo(o.HaveOccurred())
 			}
 			waitForRender(false)
-			defer func() {
-				o.Expect(oc.Run("patch").Args("machineconfigpool", "master", "--type=merge", "-p", `{"spec":{"paused":false}}`).Execute()).To(o.Succeed())
-				o.Eventually(func() bool {
-					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-					defer cancel()
-					pool, err := configs.MachineConfigPools().Get(ctx, "master", metav1.GetOptions{})
-					return err == nil && pool.Status.ObservedGeneration >= pool.Generation && pool.Status.Configuration.Name == originalConfig &&
-						pool.Status.UpdatedMachineCount == 2 && pool.Status.ReadyMachineCount == 2 &&
-						slices.ContainsFunc(pool.Status.Conditions, func(condition machineconfigv1.MachineConfigPoolCondition) bool {
-							return condition.Type == machineconfigv1.MachineConfigPoolUpdated && condition.Status == corev1.ConditionTrue
-						})
-				}, 5*time.Minute, utils.FiveSecondPollInterval).Should(o.BeTrue(), "master pool must return to its original config")
-				o.Expect(utils.IsClusterHealthyWithTimeout(oc, clusterOperatorStabilizationTimeout)).To(o.Succeed())
-			}()
 			setDesiredConfig(originalConfig)
 			waitForRollout(originalConfig, false)
 		})
