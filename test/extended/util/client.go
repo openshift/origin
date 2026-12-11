@@ -116,6 +116,7 @@ type CLI struct {
 	withoutNamespace     bool
 	withManagedNamespace bool
 	kubeFramework        *framework.Framework
+	skipNamespaceDump    bool
 
 	// read from a static manifest directory (set through STATIC_CONFIG_MANIFEST_DIR env)
 	configObjects     []runtime.Object
@@ -725,9 +726,16 @@ func (c *CLI) setupNamespacePodSecurity(ns string) error {
 	})
 }
 
+// SkipNamespaceDumpOnFailure keeps automatic namespace diagnostics out of the current spec's logs.
+func (c *CLI) SkipNamespaceDumpOnFailure() {
+	previous := c.skipNamespaceDump
+	c.skipNamespaceDump = true
+	g.DeferCleanup(func() { c.skipNamespaceDump = previous })
+}
+
 // TeardownProject removes projects created by this test.
 func (c *CLI) TeardownProject() {
-	if len(c.Namespace()) > 0 && g.CurrentSpecReport().Failed() && framework.TestContext.DumpLogsOnFailure {
+	if !c.skipNamespaceDump && len(c.Namespace()) > 0 && g.CurrentSpecReport().Failed() && framework.TestContext.DumpLogsOnFailure {
 		e2edebug.DumpAllNamespaceInfo(context.TODO(), c.kubeFramework.ClientSet, c.Namespace())
 	}
 
