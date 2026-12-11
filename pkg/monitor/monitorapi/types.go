@@ -410,15 +410,11 @@ const (
 	SourceCPUSaturation            IntervalSource = "CPUSaturation"
 	SourceEtcdDiskCommitDuration   IntervalSource = "EtcdDiskCommitDuration"
 	SourceEtcdDiskWalFsyncDuration IntervalSource = "EtcdDiskWalFsyncDuration"
-	// SourceEtcdDiskCommitDurationCritical and SourceEtcdDiskWalFsyncDurationCritical mark the periods above the
-	// critical threshold, which are also inside a warning period of the non-critical source.
-	SourceEtcdDiskCommitDurationCritical   IntervalSource = "EtcdDiskCommitDurationCritical"
-	SourceEtcdDiskWalFsyncDurationCritical IntervalSource = "EtcdDiskWalFsyncDurationCritical"
-	SourceTestBucket                       IntervalSource = "TestBucket"
-	SourceKernelLog                        IntervalSource = "KernelLog"
-	KubeletPanic                           IntervalReason = "KubeletPanic"
-	CrioPanic                              IntervalReason = "CrioPanic"
-	VirtioBalloonOutOfPuff                 IntervalReason = "VirtioBalloonOutOfPuff"
+	SourceTestBucket               IntervalSource = "TestBucket"
+	SourceKernelLog                IntervalSource = "KernelLog"
+	KubeletPanic                   IntervalReason = "KubeletPanic"
+	CrioPanic                      IntervalReason = "CrioPanic"
+	VirtioBalloonOutOfPuff         IntervalReason = "VirtioBalloonOutOfPuff"
 )
 
 type Interval struct {
