@@ -24,6 +24,7 @@ func NewRunTestCommand(registry *extension.Registry) *cobra.Command {
 		nameFlags        *flags.NamesFlags
 		outputFlags      *flags.OutputFlags
 		timeout          time.Duration
+		requireGroup     bool
 	}{
 		componentFlags:   flags.NewComponentFlags(),
 		nameFlags:        flags.NewNamesFlags(),
@@ -36,6 +37,9 @@ func NewRunTestCommand(registry *extension.Registry) *cobra.Command {
 		Short:        "Runs tests by name",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if opts.concurrencyFlags.MaxConcurency < 1 {
+				return fmt.Errorf("max concurrency must be positive, got %d", opts.concurrencyFlags.MaxConcurency)
+			}
 			ctx, cancelCause := context.WithCancelCause(context.Background())
 			defer cancelCause(errors.New("exiting"))
 			if opts.timeout > 0 {
@@ -95,7 +99,17 @@ func NewRunTestCommand(registry *extension.Registry) *cobra.Command {
 				return fmt.Errorf("must specify at least one test")
 			}
 
-			specs, err := ext.FindSpecsByName(opts.nameFlags.Names...)
+			// A dispatched group (origin or run-suite sends one child per multi-member unit) must be valid,
+			// or the members would silently run without the state shared by their group.
+			var specs extensiontests.ExtensionTestSpecs
+			if opts.requireGroup {
+				specs, err = ext.FindSpecsByNameExact(opts.nameFlags.Names...)
+				if err == nil {
+					_, err = specs.RequireGroup()
+				}
+			} else {
+				specs, err = ext.FindSpecsByName(opts.nameFlags.Names...)
+			}
 			if err != nil {
 				return err
 			}
@@ -106,11 +120,18 @@ func NewRunTestCommand(registry *extension.Registry) *cobra.Command {
 			}
 			defer w.Flush()
 
-			_, err = specs.Run(ctx, w, opts.concurrencyFlags.MaxConcurency)
+			// Several members of one group run together in this process, so the group's BeforeAll/AfterAll run
+			// once. Any other selection plans its own units and may dispatch them to children.
+			if opts.requireGroup || specs.SharedGroup() != nil {
+				_, err = specs.RunGroup(ctx, w)
+			} else {
+				_, err = specs.Run(ctx, w, opts.concurrencyFlags.MaxConcurency)
+			}
 			return err
 		},
 	}
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", 0, "Maximum duration for the test. When set, the test context will have a deadline, causing blocking operations like PollUntilDone to fail cleanly instead of hanging until the parent kills the process.")
+	cmd.Flags().BoolVar(&opts.requireGroup, "require-group", false, "Require the named tests to be two or more members of one group, and run them together in this process. Used by parents that dispatch a group to a child.")
 	opts.componentFlags.BindFlags(cmd.Flags())
 	opts.nameFlags.BindFlags(cmd.Flags())
 	opts.outputFlags.BindFlags(cmd.Flags())
