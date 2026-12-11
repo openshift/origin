@@ -33,17 +33,23 @@ func NewEtcdClientFactory(kubeClient kubernetes.Interface) *EtcdClientFactoryImp
 }
 
 func (e *EtcdClientFactoryImpl) NewEtcdClient() (*clientv3.Client, func(), error) {
-	return e.newEtcdClientForTarget("service/etcd")
+	return e.NewEtcdClientWithContext(context.Background())
+}
+
+// NewEtcdClientWithContext ties the port-forward lifetime and setup to ctx.
+// Call the returned cleanup function even if ctx was already cancelled.
+func (e *EtcdClientFactoryImpl) NewEtcdClientWithContext(ctx context.Context) (*clientv3.Client, func(), error) {
+	return e.newEtcdClientForTarget(ctx, "service/etcd")
 }
 
 func (e *EtcdClientFactoryImpl) NewEtcdClientForMember(memberName string) (*clientv3.Client, func(), error) {
-	return e.newEtcdClientForTarget(fmt.Sprintf("pod/etcd-%v", memberName))
+	return e.newEtcdClientForTarget(context.Background(), fmt.Sprintf("pod/etcd-%v", memberName))
 }
 
 // newEtcdClientForTarget opens a local port-forward to an etcd target and
 // returns a TLS-configured client plus its cleanup function.
-func (e *EtcdClientFactoryImpl) newEtcdClientForTarget(target string) (*clientv3.Client, func(), error) {
-	ctx, cancel := context.WithCancel(context.Background())
+func (e *EtcdClientFactoryImpl) newEtcdClientForTarget(parent context.Context, target string) (*clientv3.Client, func(), error) {
+	ctx, cancel := context.WithCancel(parent)
 	cmd := exec.CommandContext(ctx, "oc", "port-forward", target, ":2379", "-n", "openshift-etcd")
 
 	cmdDone := func() {
@@ -51,28 +57,32 @@ func (e *EtcdClientFactoryImpl) newEtcdClientForTarget(target string) (*clientv3
 		_ = cmd.Wait() // wait to clean up resources but ignore returned error since cancel kills the process
 	}
 
-	var err error // so we can clean up on error
+	stdOut, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return nil, nil, err
+	}
+
+	startedClient := false
 	defer func() {
-		if err != nil {
+		if !startedClient {
 			cmdDone()
 		}
 	}()
-
-	stdOut, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, nil, err
-	}
-
-	if err = cmd.Start(); err != nil {
-		return nil, nil, err
-	}
-
 	scanner := bufio.NewScanner(stdOut)
 	if !scanner.Scan() {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		if err := scanner.Err(); err != nil {
+			return nil, nil, err
+		}
 		return nil, nil, fmt.Errorf("failed to scan port forward std out")
-	}
-	if err = scanner.Err(); err != nil {
-		return nil, nil, err
 	}
 	output := scanner.Text()
 
@@ -106,6 +116,7 @@ func (e *EtcdClientFactoryImpl) newEtcdClientForTarget(target string) (*clientv3
 		Endpoints:   []string{"https://" + endpoint},
 		DialTimeout: 30 * time.Second,
 		TLS:         tlsConfig,
+		Context:     ctx,
 		// Membership checks report counts without exposing connection details.
 		Logger: zap.NewNop(),
 	})
@@ -118,6 +129,7 @@ func (e *EtcdClientFactoryImpl) newEtcdClientForTarget(target string) (*clientv3
 		etcdClient3.Close() // ignore the errors
 	}
 
+	startedClient = true
 	return etcdClient3, done, nil
 }
 
