@@ -357,7 +357,7 @@ func (c *commandContext) RunTestInNewProcess(ctx context.Context, unit *testUnit
 		}
 	}
 
-	// if the test was already marked as skipped, skip it.
+	// A test already marked as skipped is not run. A unit runs as a whole, so a skipped member skips it.
 	if slices.ContainsFunc(tests, func(tc *testCase) bool { return tc.skipped }) {
 		setAll(TestSkipped, "")
 		return rets
@@ -381,33 +381,21 @@ func (c *commandContext) RunTestInNewProcess(ctx context.Context, unit *testUnit
 		fmt.Fprintf(os.Stderr, "warning: expected %d results from external binary; received %d\n", len(tests), len(results))
 	}
 
-	applyResults(tests, rets, results)
+	applyResults(rets, results)
 	return rets
 }
 
-// applyResults maps the results of the binary onto rets, one per test. A test without a result is failed.
-func applyResults(tests []*testCase, rets []*testRunResult, results []*extensions.ExtensionTestResult) {
-	byName := make(map[string]*extensions.ExtensionTestResult, len(results))
-	for _, result := range results {
-		byName[result.Name] = result
-	}
+// applyResults maps the results of the binary, which come in member order, onto rets. A test without a
+// result is failed.
+func applyResults(rets []*testRunResult, results []*extensions.ExtensionTestResult) {
 	for i, ret := range rets {
-		name := tests[i].rawName
-		if name == "" {
-			name = ret.name
-		}
-		result, ok := byName[name]
-		if !ok && len(tests) == 1 && len(results) == 1 {
-			// A single test is not matched by name, as it never was.
-			result, ok = results[0], true
-		}
-		if !ok {
+		if i >= len(results) || results[i] == nil {
 			ret.testState = TestFailed
 			ret.end = time.Now()
 			ret.testOutputBytes = []byte("no result from external binary")
 			continue
 		}
-		applyExtensionResult(rets[i], result)
+		applyExtensionResult(ret, results[i])
 	}
 }
 

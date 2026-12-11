@@ -1,4 +1,5 @@
-// A cluster-free extension used by TestOrderedGroupExtension.
+// A cluster-free extension used by TestOrderedGroupExtension. Its group has two members: A records that
+// it ran, B fails unless A ran before it in the same process. ORDERED_GROUP_SCENARIO selects a failure.
 package main
 
 import (
@@ -22,9 +23,9 @@ var _ = g.Describe("ordered", g.OrderedGroup(), func() {
 		}
 		ready = os.Getenv("ORDERED_GROUP_SCENARIO") == "singleton retry"
 	})
-	g.It("A", adapter.Informing(), func() {
-		if os.Getenv("ORDERED_GROUP_SCENARIO") == "informing failure" {
-			g.Fail("setup failed")
+	g.It("A", func() {
+		if os.Getenv("ORDERED_GROUP_SCENARIO") == "first member fails" {
+			g.Fail("step A failed")
 		}
 		ready = true
 	})

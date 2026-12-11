@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"sync"
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/execution"
 )
@@ -18,8 +17,8 @@ type parallelByFileTestQueue struct {
 	commandContext *commandContext
 }
 
-// TestScheduler hands out single tests. The NodeResource runner has its own implementation; the ordinary
-// queue schedules units through execution.ResourceScheduler directly.
+// TestScheduler hands out single tests. Only the NodeResource runner implements it; the ordinary queue
+// schedules units through execution.ResourceScheduler.
 type TestScheduler interface {
 	// GetNextTestToRun blocks until a test is available, then returns it.
 	// Returns nil when all tests have been distributed (queue is empty) or context is cancelled.
@@ -31,45 +30,6 @@ type TestScheduler interface {
 	// This may unblock other tests that were waiting.
 	// This method can be safely called from multiple goroutines concurrently.
 	MarkTestComplete(test *testCase)
-}
-
-// testScheduler adapts execution.ResourceScheduler, which schedules units, to TestScheduler: every test is a
-// unit of its own.
-type testScheduler struct {
-	units *execution.ResourceScheduler[*testCase]
-
-	mu         sync.Mutex
-	dispatched map[*testCase]*testUnit
-}
-
-// newTestScheduler creates a scheduler over single tests, in the given order.
-func newTestScheduler(tests []*testCase) TestScheduler {
-	rs, err := execution.NewResourceScheduler(singletonUnits(tests), nil)
-	if err != nil {
-		// Without pools, validation only rejects empty and repeated units, which can't happen here.
-		panic(err)
-	}
-	return &testScheduler{units: rs, dispatched: map[*testCase]*testUnit{}}
-}
-
-func (ts *testScheduler) GetNextTestToRun(ctx context.Context) *testCase {
-	unit, ok := ts.units.Next(ctx)
-	if !ok {
-		return nil
-	}
-	test := unit.Members[0]
-	ts.mu.Lock()
-	ts.dispatched[test] = unit
-	ts.mu.Unlock()
-	return test
-}
-
-func (ts *testScheduler) MarkTestComplete(test *testCase) {
-	ts.mu.Lock()
-	unit := ts.dispatched[test]
-	delete(ts.dispatched, test)
-	ts.mu.Unlock()
-	ts.units.Done(unit)
 }
 
 func newParallelTestQueue(commandContext *commandContext) *parallelByFileTestQueue {

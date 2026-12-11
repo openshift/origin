@@ -43,3 +43,40 @@ func TestSingletonWithUnsuccessfulExit(t *testing.T) {
 		})
 	}
 }
+
+// Results are returned in member order, one slot per member, so callers can apply them by position.
+func TestInMemberOrder(t *testing.T) {
+	result := func(name string) *ExtensionTestResult {
+		return &ExtensionTestResult{ExtensionTestResult: &extensiontests.ExtensionTestResult{Name: name}}
+	}
+	names := func(results []*ExtensionTestResult) []string {
+		var out []string
+		for _, r := range results {
+			if r == nil {
+				out = append(out, "<nil>")
+				continue
+			}
+			out = append(out, r.Name)
+		}
+		return out
+	}
+	members := extensiontests.ExtensionTestSpecs{{Name: "a"}, {Name: "b"}}
+	tests := []struct {
+		name    string
+		results []string
+		want    []string
+	}{
+		{name: "reordered like the members", results: []string{"b", "a"}, want: []string{"a", "b"}},
+		{name: "unrequested results go last", results: []string{"x", "b", "a"}, want: []string{"a", "b", "x"}},
+		{name: "a member without a result keeps its slot", results: []string{"b"}, want: []string{"<nil>", "b"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var in []*ExtensionTestResult
+			for _, n := range tt.results {
+				in = append(in, result(n))
+			}
+			require.Equal(t, tt.want, names(inMemberOrder(members, in)))
+		})
+	}
+}

@@ -23,6 +23,9 @@ import (
 	"github.com/openshift/origin/pkg/test/extensions"
 )
 
+// TestOrderedGroupExtension builds a real extension (testdata/orderedgroup) and runs its group through
+// origin's discovery, planning and RunUnit, without a cluster: per-member results, timestamps and monitor
+// events for each failure scenario, and per-occurrence retry histories.
 func TestOrderedGroupExtension(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "extension")
 	build := exec.Command("go", "build", "-o", binary, "./testdata/orderedgroup")
@@ -42,6 +45,7 @@ func TestOrderedGroupExtension(t *testing.T) {
 	require.Len(t, specs, 2)
 	slices.SortFunc(specs, func(a, b *extensions.ExtensionTestSpec) int { return strings.Compare(b.Name, a.Name) })
 
+	// The parent requests B before A; the child still runs A first. b and a are the expected results.
 	for _, tt := range []struct {
 		scenario   string
 		b, a       extensiontests.Result
@@ -49,9 +53,9 @@ func TestOrderedGroupExtension(t *testing.T) {
 	}{
 		{"complete", extensiontests.ResultPassed, extensiontests.ResultPassed, ""},
 		{"partial output", extensiontests.ResultPassed, extensiontests.ResultFailed, "no result"},
-		{"informing failure", extensiontests.ResultFailed, extensiontests.ResultFailed, "informing member"},
+		{"first member fails", extensiontests.ResultSkipped, extensiontests.ResultFailed, "step A failed"},
 		{"suite hook failure", extensiontests.ResultFailed, extensiontests.ResultFailed, "publication failed"},
-		{"failed BeforeAll", extensiontests.ResultFailed, extensiontests.ResultFailed, "informing member"},
+		{"failed BeforeAll", extensiontests.ResultSkipped, extensiontests.ResultFailed, "setup failed in BeforeAll"},
 		{"precondition skip", extensiontests.ResultSkipped, extensiontests.ResultPassed, "precondition not met"},
 	} {
 		t.Run(tt.scenario, func(t *testing.T) {
@@ -75,7 +79,7 @@ func TestOrderedGroupExtension(t *testing.T) {
 			for i, tc := range tests {
 				require.NotNil(t, tc.extensionTestResult)
 				require.Equal(t, []extensiontests.Result{tt.b, tt.a}[i], tc.extensionTestResult.Result, "%s", tc.testOutputBytes)
-				require.Equal(t, i == 0, isBlockingFailure(tc))
+				require.True(t, isBlockingFailure(tc), "members keep the blocking lifecycle from the listing")
 				require.False(t, tc.start.IsZero())
 				require.False(t, tc.end.Before(tc.start))
 				got := map[monitorapi.IntervalReason]time.Time{}

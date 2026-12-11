@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -604,7 +605,10 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	// may carry NodeResource labels without triggering pool provisioning.
 	var nodeResourceTests []*testUnit
 	if suite.Name == nodeResourceSuiteName {
-		nodeResourceTests, primaryTests = splitTests(primaryTests, func(u *testUnit) bool { return needsDedicatedPool(u.Members[0]) })
+		nodeResourceTests, primaryTests = splitTests(primaryTests, func(u *testUnit) bool {
+			// planUnits only lets such a test through as a singleton.
+			return slices.ContainsFunc(u.Members, needsDedicatedPool)
+		})
 		logrus.Infof("Found %d node resource tests", countTests(nodeResourceTests))
 	}
 

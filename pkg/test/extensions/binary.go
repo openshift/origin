@@ -499,8 +499,10 @@ func (b *TestBinary) RunTests(ctx context.Context, timeout time.Duration, env []
 	return b.RunTestSpecs(ctx, timeout, env, members)
 }
 
-// RunTestSpecs dispatches a planned unit. Multi-member units with group metadata
-// require group validation. RunTests callers can still request arbitrary names.
+// RunTestSpecs runs the members in one child and returns one result per member, in member order,
+// followed by failures for any results the child reported under names nobody requested. A planned
+// multi-member group is dispatched with --require-group; other lists of names keep the legacy
+// invocation. The listed lifecycles are kept on the results.
 func (b *TestBinary) RunTestSpecs(ctx context.Context, timeout time.Duration, env []string, members extensiontests.ExtensionTestSpecs) []*ExtensionTestResult {
 	if len(members) == 0 {
 		return nil
@@ -642,7 +644,29 @@ func (b *TestBinary) RunTestSpecs(ctx context.Context, timeout time.Duration, en
 			info.Source,
 		})
 	}
-	return results
+	return inMemberOrder(members, results)
+}
+
+// inMemberOrder returns one slot per member, holding its result or nil, followed by the results that
+// match no member.
+func inMemberOrder(members extensiontests.ExtensionTestSpecs, results []*ExtensionTestResult) []*ExtensionTestResult {
+	ordered := make([]*ExtensionTestResult, len(members))
+	used := make([]bool, len(results))
+	for m, member := range members {
+		for i, result := range results {
+			if !used[i] && result.Name == member.Name {
+				ordered[m] = result
+				used[i] = true
+				break
+			}
+		}
+	}
+	for i, result := range results {
+		if !used[i] {
+			ordered = append(ordered, result)
+		}
+	}
+	return ordered
 }
 
 // missingResultMessage explains why a test has no result, using the child's output.

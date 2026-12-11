@@ -10,6 +10,7 @@ import (
 
 	_ "embed"
 
+	"github.com/openshift-eng/openshift-tests-extension/pkg/execution"
 	extensiontests "github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 	"github.com/openshift/origin/pkg/test/extensions"
 )
@@ -168,6 +169,45 @@ func (r *trackingTestRunner) wereTestsRunningSimultaneously(test1, test2 string)
 
 	// Tests overlap if one starts before the other ends
 	return (start1.Before(end2) && start2.Before(end1))
+}
+
+// testScheduler exposes the production scheduler (execution.ResourceScheduler, which hands out units) as a
+// TestScheduler over single tests, so the scheduler tests below can drive it one test at a time.
+type testScheduler struct {
+	units *execution.ResourceScheduler[*testCase]
+
+	mu         sync.Mutex
+	dispatched map[*testCase]*testUnit
+}
+
+// newTestScheduler creates a scheduler over single tests, in the given order.
+func newTestScheduler(tests []*testCase) TestScheduler {
+	rs, err := execution.NewResourceScheduler(singletonUnits(tests), nil)
+	if err != nil {
+		// Without pools, validation only rejects empty and repeated units, which can't happen here.
+		panic(err)
+	}
+	return &testScheduler{units: rs, dispatched: map[*testCase]*testUnit{}}
+}
+
+func (ts *testScheduler) GetNextTestToRun(ctx context.Context) *testCase {
+	unit, ok := ts.units.Next(ctx)
+	if !ok {
+		return nil
+	}
+	test := unit.Members[0]
+	ts.mu.Lock()
+	ts.dispatched[test] = unit
+	ts.mu.Unlock()
+	return test
+}
+
+func (ts *testScheduler) MarkTestComplete(test *testCase) {
+	ts.mu.Lock()
+	unit := ts.dispatched[test]
+	delete(ts.dispatched, test)
+	ts.mu.Unlock()
+	ts.units.Done(unit)
 }
 
 // tryScheduleAndRunNext is a test helper that attempts to get and run the next test from a scheduler

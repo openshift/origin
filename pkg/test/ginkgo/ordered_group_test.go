@@ -1,3 +1,6 @@
+// Unit tests of ordered group planning and dispatch in origin: building units from listed tests, their
+// placement (buckets, serial, shards, NodeResource), copies and retries, and running one unit. The
+// end-to-end path with a real extension binary is in ordered_group_binary_test.go.
 package ginkgo
 
 import (
@@ -20,11 +23,11 @@ import (
 	"github.com/openshift/origin/pkg/test/extensions"
 )
 
-func groupMember(binary *extensions.TestBinary, name, groupID string, iso extensiontests.Isolation) *testCase {
+// newTC returns a test case listed by binary. Options put it in a group or give it isolation requirements.
+func newTC(binary *extensions.TestBinary, name string, opts ...func(*extensiontests.ExtensionTestSpec)) *testCase {
 	spec := &extensiontests.ExtensionTestSpec{Name: name, Labels: sets.New[string]()}
-	spec.Resources.Isolation = iso
-	if groupID != "" {
-		spec.Group = extensiontests.NewGroup(groupID, "[sig-a] Group "+groupID, "ordered", nil)
+	for _, opt := range opts {
+		opt(spec)
 	}
 	return &testCase{
 		name:    name,
@@ -32,6 +35,18 @@ func groupMember(binary *extensions.TestBinary, name, groupID string, iso extens
 		binary:  binary,
 		spec:    &extensions.ExtensionTestSpec{ExtensionTestSpec: spec, Binary: binary},
 	}
+}
+
+// inGroup makes the test a member of the group with the given listing-local ID. Its display name is
+// "[sig-a] Group <id>".
+func inGroup(id string) func(*extensiontests.ExtensionTestSpec) {
+	return func(spec *extensiontests.ExtensionTestSpec) {
+		spec.Group = extensiontests.NewGroup(id, "[sig-a] Group "+id, "ordered", nil)
+	}
+}
+
+func withIsolation(iso extensiontests.Isolation) func(*extensiontests.ExtensionTestSpec) {
+	return func(spec *extensiontests.ExtensionTestSpec) { spec.Resources.Isolation = iso }
 }
 
 func unitNames(units []*testUnit) []string {
@@ -52,78 +67,65 @@ func memberNames(u *testUnit) []string {
 
 func TestPlanUnits(t *testing.T) {
 	binA, binB := &extensions.TestBinary{}, &extensions.TestBinary{}
-	none := extensiontests.Isolation{}
+	sameName := func(tc *testCase) *testCase { tc.spec.Group.Name = "same"; return tc }
 
 	tests := []struct {
-		name    string
-		input   func() []*testCase
-		units   []string
-		members map[string][]string
+		name  string
+		input []*testCase
+		units []string   // unit names, in order
+		want  [][]string // member names of each unit
 	}{
 		{
-			name: "ungrouped tests are one unit each",
-			input: func() []*testCase {
-				return []*testCase{groupMember(binA, "a", "", none), groupMember(binA, "b", "", none)}
-			},
+			name:  "ungrouped tests are one unit each",
+			input: []*testCase{newTC(binA, "a"), newTC(binA, "b")},
 			units: []string{"a", "b"},
+			want:  [][]string{{"a"}, {"b"}},
 		},
 		{
 			name: "members form one unit at the position of the first member, named after the group",
-			input: func() []*testCase {
-				return []*testCase{
-					groupMember(binA, "x", "", none),
-					groupMember(binA, "g1 step 2", "g1", none),
-					groupMember(binA, "y", "", none),
-					groupMember(binA, "g1 step 1", "g1", none),
-				}
+			input: []*testCase{
+				newTC(binA, "x"),
+				newTC(binA, "g1 step 2", inGroup("g1")),
+				newTC(binA, "y"),
+				newTC(binA, "g1 step 1", inGroup("g1")),
 			},
-			units:   []string{"x", "[sig-a] Group g1", "y"},
-			members: map[string][]string{"[sig-a] Group g1": {"g1 step 2", "g1 step 1"}},
+			units: []string{"x", "[sig-a] Group g1", "y"},
+			want:  [][]string{{"x"}, {"g1 step 2", "g1 step 1"}, {"y"}},
 		},
 		{
-			name: "the same group ID in different binaries is not one group",
-			input: func() []*testCase {
-				return []*testCase{groupMember(binA, "a1", "g", none), groupMember(binB, "b1", "g", none), groupMember(binA, "a2", "g", none)}
-			},
-			units:   []string{"[sig-a] Group g", "b1"},
-			members: map[string][]string{"[sig-a] Group g": {"a1", "a2"}},
+			name:  "the same group ID in different binaries is not one group",
+			input: []*testCase{newTC(binA, "a1", inGroup("g")), newTC(binB, "b1", inGroup("g")), newTC(binA, "a2", inGroup("g"))},
+			units: []string{"[sig-a] Group g", "b1"},
+			want:  [][]string{{"a1", "a2"}, {"b1"}},
 		},
 		{
 			name: "groups with the same display name but different IDs stay separate",
-			input: func() []*testCase {
-				a1, a2 := groupMember(binA, "a1", "g1", none), groupMember(binA, "a2", "g1", none)
-				b1, b2 := groupMember(binA, "b1", "g2", none), groupMember(binA, "b2", "g2", none)
-				b1.spec.Group.Name, b2.spec.Group.Name = "same", "same"
-				a1.spec.Group.Name, a2.spec.Group.Name = "same", "same"
-				return []*testCase{a1, b1, a2, b2}
+			input: []*testCase{
+				sameName(newTC(binA, "a1", inGroup("g1"))), sameName(newTC(binA, "b1", inGroup("g2"))),
+				sameName(newTC(binA, "a2", inGroup("g1"))), sameName(newTC(binA, "b2", inGroup("g2"))),
 			},
 			units: []string{"same", "same"},
+			want:  [][]string{{"a1", "a2"}, {"b1", "b2"}},
 		},
 		{
-			name: "a group filtered down to one test is a singleton unit named after the test",
-			input: func() []*testCase {
-				return []*testCase{groupMember(binA, "g1 step 2", "g1", none)}
-			},
+			name:  "a group filtered down to one test is a singleton unit named after the test",
+			input: []*testCase{newTC(binA, "g1 step 2", inGroup("g1"))},
 			units: []string{"g1 step 2"},
+			want:  [][]string{{"g1 step 2"}},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			units, err := planUnits(tt.input(), nil, "openshift/conformance/parallel")
-			if tt.name == "groups with the same display name but different IDs stay separate" {
-				if len(units) == 2 && (!slices.Equal(memberNames(units[0]), []string{"a1", "a2"}) || !slices.Equal(memberNames(units[1]), []string{"b1", "b2"})) {
-					t.Errorf("members = %v, %v", memberNames(units[0]), memberNames(units[1]))
-				}
-			}
+			units, err := planUnits(tt.input, nil, "openshift/conformance/parallel")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if got := unitNames(units); !slices.Equal(got, tt.units) {
 				t.Fatalf("units = %v, want %v", got, tt.units)
 			}
-			for _, u := range units {
-				if want, ok := tt.members[u.Name]; ok && !slices.Equal(memberNames(u), want) {
-					t.Errorf("members of %q = %v, want %v", u.Name, memberNames(u), want)
+			for i, u := range units {
+				if !slices.Equal(memberNames(u), tt.want[i]) {
+					t.Errorf("members of unit %d = %v, want %v", i, memberNames(u), tt.want[i])
 				}
 			}
 		})
@@ -133,8 +135,8 @@ func TestPlanUnits(t *testing.T) {
 func TestPlanUnitsMergesRequirements(t *testing.T) {
 	bin := &extensions.TestBinary{}
 	units, err := planUnits([]*testCase{
-		groupMember(bin, "m1", "g", extensiontests.Isolation{Conflict: []string{"a", "b"}, Taint: []string{"t1"}, Toleration: []string{"x", "y"}}),
-		groupMember(bin, "m2", "g", extensiontests.Isolation{Conflict: []string{"b", "c"}, Taint: []string{"t2"}, Toleration: []string{"y", "z"}}),
+		newTC(bin, "m1", inGroup("g"), withIsolation(extensiontests.Isolation{Conflict: []string{"a", "b"}, Taint: []string{"t1"}, Toleration: []string{"x", "y"}})),
+		newTC(bin, "m2", inGroup("g"), withIsolation(extensiontests.Isolation{Conflict: []string{"b", "c"}, Taint: []string{"t2"}, Toleration: []string{"y", "z"}})),
 	}, nil, "s")
 	if err != nil {
 		t.Fatal(err)
@@ -151,8 +153,8 @@ func TestPlanUnitsMergesRequirements(t *testing.T) {
 func TestPlanUnitsNodeResource(t *testing.T) {
 	bin := &extensions.TestBinary{}
 	build := func() []*testCase {
-		m1 := groupMember(bin, "m1", "g", extensiontests.Isolation{})
-		m2 := groupMember(bin, "m2 [Serial]", "g", extensiontests.Isolation{})
+		m1 := newTC(bin, "m1", inGroup("g"))
+		m2 := newTC(bin, "m2 [Serial]", inGroup("g"))
 		m2.spec.Labels.Insert(NodeResourceLabel)
 		return []*testCase{m1, m2}
 	}
@@ -213,8 +215,8 @@ func TestPlanUnitsWarnings(t *testing.T) {
 	logrus.SetOutput(&buf)
 	defer logrus.SetOutput(saved)
 
-	m1 := groupMember(bin, "m1 [Serial]", "g", extensiontests.Isolation{})
-	m2 := groupMember(bin, "m2", "g", extensiontests.Isolation{})
+	m1 := newTC(bin, "m1 [Serial]", inGroup("g"))
+	m2 := newTC(bin, "m2", inGroup("g"))
 	if _, err := planUnits([]*testCase{m1, m2}, map[groupKey]int{{binary: bin, id: "g"}: 3}, "s"); err != nil {
 		t.Fatal(err)
 	}
@@ -236,8 +238,8 @@ func TestPlanUnitsWarnings(t *testing.T) {
 func TestUnitPlacementUsesMemberNames(t *testing.T) {
 	bin := &extensions.TestBinary{}
 	units, _ := planUnits([]*testCase{
-		groupMember(bin, "[sig-cli] Group step 1", "g", extensiontests.Isolation{}),
-		groupMember(bin, "[sig-cli] Group oc adm must-gather step 2 [Late]", "g", extensiontests.Isolation{}),
+		newTC(bin, "[sig-cli] Group step 1", inGroup("g")),
+		newTC(bin, "[sig-cli] Group oc adm must-gather step 2 [Late]", inGroup("g")),
 	}, nil, "s")
 	unit := units[0]
 
@@ -261,8 +263,8 @@ func TestUnitPlacementUsesMemberNames(t *testing.T) {
 	}
 
 	serial, _ := planUnits([]*testCase{
-		groupMember(bin, "m1", "g", extensiontests.Isolation{}),
-		groupMember(bin, "m2 [Serial]", "g", extensiontests.Isolation{}),
+		newTC(bin, "m1", inGroup("g")),
+		newTC(bin, "m2 [Serial]", inGroup("g")),
 	}, nil, "s")
 	if !isSerialUnit(serial[0]) {
 		t.Errorf("a unit with a [Serial] member must be serial")
@@ -275,8 +277,8 @@ func TestShardingKeepsUnitsWhole(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		id := string(rune('A'+i%26)) + string(rune('a'+i/26))
 		tests = append(tests,
-			groupMember(bin, "g"+id+" one", id, extensiontests.Isolation{}),
-			groupMember(bin, "g"+id+" two", id, extensiontests.Isolation{}))
+			newTC(bin, "g"+id+" one", inGroup(id)),
+			newTC(bin, "g"+id+" two", inGroup(id)))
 	}
 	units, err := planUnits(tests, nil, "s")
 	if err != nil {
@@ -309,9 +311,9 @@ func TestShardingKeepsUnitsWhole(t *testing.T) {
 func TestCopyUnitsAreIndependent(t *testing.T) {
 	bin := &extensions.TestBinary{}
 	units, _ := planUnits([]*testCase{
-		groupMember(bin, "m1", "g", extensiontests.Isolation{Conflict: []string{"c"}}),
-		groupMember(bin, "m2", "g", extensiontests.Isolation{}),
-		groupMember(bin, "solo", "", extensiontests.Isolation{}),
+		newTC(bin, "m1", inGroup("g"), withIsolation(extensiontests.Isolation{Conflict: []string{"c"}})),
+		newTC(bin, "m2", inGroup("g")),
+		newTC(bin, "solo"),
 	}, nil, "s")
 
 	copied := copyUnits(units)
@@ -337,9 +339,9 @@ func TestCopyUnitsAreIndependent(t *testing.T) {
 
 func TestMultiMemberTests(t *testing.T) {
 	bin := &extensions.TestBinary{}
-	solo := groupMember(bin, "solo", "", extensiontests.Isolation{})
-	filtered := groupMember(bin, "filtered", "h", extensiontests.Isolation{}) // the rest of its group was filtered out
-	g1, g2 := groupMember(bin, "g1", "g", extensiontests.Isolation{}), groupMember(bin, "g2", "g", extensiontests.Isolation{})
+	solo := newTC(bin, "solo")
+	filtered := newTC(bin, "filtered", inGroup("h")) // the rest of its group was filtered out
+	g1, g2 := newTC(bin, "g1", inGroup("g")), newTC(bin, "g2", inGroup("g"))
 	units, _ := planUnits([]*testCase{solo, filtered, g1, g2}, nil, "s")
 
 	set := multiMemberTests(units)
@@ -369,9 +371,9 @@ func (s *recordingStrategy) GetMaxRetries(tc *testCase) int {
 
 func TestPerformRetriesSkipsGroupedMembers(t *testing.T) {
 	bin := &extensions.TestBinary{}
-	solo := groupMember(bin, "solo", "", extensiontests.Isolation{})
-	g1 := groupMember(bin, "g1", "g", extensiontests.Isolation{})
-	g2 := groupMember(bin, "g2", "g", extensiontests.Isolation{})
+	solo := newTC(bin, "solo")
+	g1 := newTC(bin, "g1", inGroup("g"))
+	g2 := newTC(bin, "g2", inGroup("g"))
 	for _, tc := range []*testCase{solo, g1, g2} {
 		tc.failed = true
 	}
@@ -392,8 +394,8 @@ func TestRunUnitAbortsOnFailedMember(t *testing.T) {
 	bin := &extensions.TestBinary{}
 	newGroupUnit := func() *testUnit {
 		units, _ := planUnits([]*testCase{
-			groupMember(bin, "m1", "g", extensiontests.Isolation{}),
-			groupMember(bin, "m2", "g", extensiontests.Isolation{}),
+			newTC(bin, "m1", inGroup("g")),
+			newTC(bin, "m2", inGroup("g")),
 		}, nil, "s")
 		return units[0]
 	}
@@ -411,6 +413,7 @@ func TestRunUnitAbortsOnFailedMember(t *testing.T) {
 		unit      *testUnit
 		wantAbort bool
 	}{
+		// A unit without a binary is the simplest way to make every member fail without a child process.
 		{name: "failed members abort", unit: noBinary, wantAbort: true},
 		{name: "skipped members don't abort", unit: skipped, wantAbort: false},
 	}
@@ -438,22 +441,13 @@ func TestRunUnitAbortsOnFailedMember(t *testing.T) {
 	}
 }
 
+// RunTestSpecs returns results in member order, so they are applied by position.
 func TestApplyResults(t *testing.T) {
-	bin := &extensions.TestBinary{}
-	tests := []*testCase{
-		groupMember(bin, "m1", "g", extensiontests.Isolation{}),
-		groupMember(bin, "m2", "g", extensiontests.Isolation{}),
-		groupMember(bin, "m3", "g", extensiontests.Isolation{}),
+	rets := []*testRunResult{{name: "m1"}, {name: "m2"}, {name: "m3"}}
+	result := func(r extensiontests.Result) *extensions.ExtensionTestResult {
+		return &extensions.ExtensionTestResult{ExtensionTestResult: &extensiontests.ExtensionTestResult{Result: r}}
 	}
-	rets := make([]*testRunResult, len(tests))
-	for i, tc := range tests {
-		rets[i] = &testRunResult{name: tc.name, testState: TestUnknown}
-	}
-	result := func(name string, r extensiontests.Result) *extensions.ExtensionTestResult {
-		return &extensions.ExtensionTestResult{ExtensionTestResult: &extensiontests.ExtensionTestResult{Name: name, Result: r}}
-	}
-	// Results arrive in another order than the members; m3 has none.
-	applyResults(tests, rets, []*extensions.ExtensionTestResult{result("m2", extensiontests.ResultSkipped), result("m1", extensiontests.ResultPassed)})
+	applyResults(rets, []*extensions.ExtensionTestResult{result(extensiontests.ResultPassed), result(extensiontests.ResultSkipped)})
 
 	want := []TestState{TestSucceeded, TestSkipped, TestFailed}
 	for i, ret := range rets {
@@ -462,28 +456,59 @@ func TestApplyResults(t *testing.T) {
 		}
 	}
 	if !strings.Contains(string(rets[2].testOutputBytes), "no result") {
-		t.Errorf("missing result output = %q", rets[2].testOutputBytes)
+		t.Errorf("a test without a result must say so, got %q", rets[2].testOutputBytes)
 	}
 }
 
-func TestGroupTimeoutAndCommandString(t *testing.T) {
+// Members run one after another in one child, so a unit's budget is the sum of its members' budgets.
+func TestEffectiveTimeout(t *testing.T) {
 	bin := &extensions.TestBinary{}
-	m1 := groupMember(bin, "m1", "g", extensiontests.Isolation{})
-	m2 := groupMember(bin, "m2", "g", extensiontests.Isolation{})
-	m2.testTimeout = time.Hour
-	units, _ := planUnits([]*testCase{m1, m2}, nil, "s")
+	withTimeout := func(tc *testCase, d time.Duration) *testCase { tc.testTimeout = d; return tc }
 	c := newCommandContext(nil, 15*time.Minute)
+	tests := []struct {
+		name string
+		unit *testUnit
+		want time.Duration
+	}{
+		{name: "singleton with the suite default", unit: singletonUnit(newTC(bin, "a")), want: 15 * time.Minute},
+		{name: "singleton with its own timeout", unit: singletonUnit(withTimeout(newTC(bin, "a"), time.Hour)), want: time.Hour},
+		{
+			name: "group mixing the suite default and an override",
+			unit: newUnit("g", []*testCase{newTC(bin, "m1", inGroup("g")), withTimeout(newTC(bin, "m2", inGroup("g")), time.Hour)}),
+			want: 75 * time.Minute,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := c.effectiveTimeout(tt.unit); got != tt.want {
+				t.Errorf("effectiveTimeout = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
 
-	if got := c.effectiveTimeout(units[0]); got != 75*time.Minute {
-		t.Errorf("group timeout = %v, want 75m", got)
+// --print-commands shows how each unit is dispatched.
+func TestCommandString(t *testing.T) {
+	bin := &extensions.TestBinary{}
+	c := newCommandContext(nil, time.Minute)
+	tests := []struct {
+		name string
+		unit *testUnit
+		want string // suffix of the command
+	}{
+		{name: "singleton keeps the positional name", unit: singletonUnit(newTC(bin, "m1")), want: `run-test "m1"`},
+		{
+			name: "group requires the group and names every member",
+			unit: newUnit("g", []*testCase{newTC(bin, "m1", inGroup("g")), newTC(bin, "m2", inGroup("g"))}),
+			want: `run-test --require-group -n "m1" -n "m2"`,
+		},
 	}
-	cmd := c.commandString(units[0])
-	if !strings.Contains(cmd, `run-test --require-group -n "m1" -n "m2"`) {
-		t.Errorf("command = %q", cmd)
-	}
-	single := c.commandString(singletonUnit(m1))
-	if !strings.HasSuffix(single, `run-test "m1"`) || strings.Contains(single, "--require-group") {
-		t.Errorf("singleton command = %q", single)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := c.commandString(tt.unit); !strings.HasSuffix(got, tt.want) {
+				t.Errorf("command = %q, want suffix %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -501,13 +526,12 @@ func (r *orderRecorder) RunUnit(_ context.Context, u *testUnit) {
 
 func TestExecuteRunsGroupUnitOnceWithSerialLast(t *testing.T) {
 	bin := &extensions.TestBinary{}
-	none := extensiontests.Isolation{}
 	units, _ := planUnits([]*testCase{
-		groupMember(bin, "serial-first [Serial]", "", none),
-		groupMember(bin, "g step 1", "g", none),
-		groupMember(bin, "p1", "", none),
-		groupMember(bin, "g step 2 [Serial]", "g", none), // makes the whole group serial
-		groupMember(bin, "p2", "", none),
+		newTC(bin, "serial-first [Serial]"),
+		newTC(bin, "g step 1", inGroup("g")),
+		newTC(bin, "p1"),
+		newTC(bin, "g step 2 [Serial]", inGroup("g")), // makes the whole group serial
+		newTC(bin, "p2"),
 	}, nil, "s")
 
 	r := &orderRecorder{}
@@ -530,9 +554,9 @@ func TestExecuteRunsGroupUnitOnceWithSerialLast(t *testing.T) {
 func TestExecuteReservesMergedConflictsOfAUnit(t *testing.T) {
 	bin := &extensions.TestBinary{}
 	units, _ := planUnits([]*testCase{
-		groupMember(bin, "m1", "g", extensiontests.Isolation{Conflict: []string{"x"}}),
-		groupMember(bin, "m2", "g", extensiontests.Isolation{Conflict: []string{"y"}}),
-		groupMember(bin, "other", "", extensiontests.Isolation{Conflict: []string{"y"}}),
+		newTC(bin, "m1", inGroup("g"), withIsolation(extensiontests.Isolation{Conflict: []string{"x"}})),
+		newTC(bin, "m2", inGroup("g"), withIsolation(extensiontests.Isolation{Conflict: []string{"y"}})),
+		newTC(bin, "other", withIsolation(extensiontests.Isolation{Conflict: []string{"y"}})),
 	}, nil, "s")
 
 	var mu sync.Mutex
