@@ -20,3 +20,7 @@ func (s Spec) Labels() []string {
 
 	return labels
 }
+
+func (s Spec) LeafCodeLocation() types.CodeLocation {
+	return s.FirstNodeWithType(types.NodeTypeIt).CodeLocation
+}
