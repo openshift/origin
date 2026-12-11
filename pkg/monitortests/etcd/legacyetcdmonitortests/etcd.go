@@ -32,6 +32,10 @@ func testEtcdShouldNotLogSlowFdataSyncs(events monitorapi.Intervals) []*junitapi
 
 	var failures []string
 	for _, event := range events {
+		// individual long stalls are also counted in the per-minute batches
+		if event.Message.Reason == monitorapi.EtcdSlowFdatasync {
+			continue
+		}
 		if strings.Contains(event.Message.HumanMessage, "slow fdatasync") {
 			failures = append(failures, fmt.Sprintf("%v - %v", event.Locator.OldLocator(), event.Message.OldMessage()))
 		}

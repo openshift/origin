@@ -63,6 +63,9 @@ func (w *intervalDurationSum) WriteContentToStorage(ctx context.Context, storage
 		monitorapi.SourceCPUMonitor,
 		monitorapi.SourceMemoryMonitor,
 		monitorapi.SourceCPUSaturation,
+		// member-time with etcd disk operations slower than twice the heartbeat interval, see etcddiskmetricsintervals
+		monitorapi.SourceEtcdDiskCommitDuration,
+		monitorapi.SourceEtcdDiskWalFsyncDuration,
 	}
 
 	// Calculate total duration for each source

@@ -3,6 +3,7 @@ package etcddiskmetricsintervals
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	routeclient "github.com/openshift/client-go/route/clientset/versioned"
@@ -20,17 +21,104 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+// diskMetric is an etcd disk latency histogram whose slow operations are recorded as intervals.
+type diskMetric struct {
+	name        string
+	description string
+	histogram   string
+	source      monitorapi.IntervalSource
+}
+
+// An etcd member is harmed by a single slow disk operation, not by a high p99. A blocked WAL fsync or backend
+// commit holds up the raft loop, so the leader stops sending heartbeats; once that passes twice the heartbeat
+// interval etcd reports heartbeat failures, and longer stalls fail proposals and time out apiserver requests.
+// A scan of 40 CI runs found heartbeat failures only near operations slower than twice the heartbeat
+// interval (100ms on most platforms, 500ms on Azure), while the 5m p99 often stayed below even 50ms during
+// multi-second stalls, because a few slow operations are far less than 1% of the total.
+var diskMetrics = []diskMetric{
+	{
+		name:        "backend_commit",
+		description: "disk backend commit",
+		histogram:   "etcd_disk_backend_commit_duration_seconds",
+		source:      monitorapi.SourceEtcdDiskCommitDuration,
+	},
+	{
+		name:        "wal_fsync",
+		description: "disk WAL fsync",
+		histogram:   "etcd_disk_wal_fsync_duration_seconds",
+		source:      monitorapi.SourceEtcdDiskWalFsyncDuration,
+	},
+}
+
+// histogramBuckets are the upper bounds of etcd's disk duration histogram buckets, 1ms doubling to 8.192s.
+var histogramBuckets = []string{"0.001", "0.002", "0.004", "0.008", "0.016", "0.032", "0.064", "0.128", "0.256", "0.512", "1.024", "2.048", "4.096", "8.192"}
+
+const (
+	// queryStep is the resolution of the range queries; with a 1m window each operation is seen by at least one sample.
+	queryStep = 30 * time.Second
+	// queryWindow is the window each sample counts slow operations over.
+	queryWindow = time.Minute
+	// maxSampleGap ends a slow period when samples are missing, for example while a member restarts.
+	maxSampleGap = 2 * queryStep
+	// defaultHeartbeatInterval is etcd's heartbeat interval when the etcd pods do not set one.
+	defaultHeartbeatInterval = 100 * time.Millisecond
+
+	annotationThreshold         monitorapi.AnnotationKey = "slow_op_threshold"
+	annotationHeartbeatInterval monitorapi.AnnotationKey = "heartbeat_interval"
+	annotationPeakSlowOps       monitorapi.AnnotationKey = "peak_slow_ops_per_minute"
+)
+
+// slowOpThreshold returns the smallest histogram bucket bound at or above twice the heartbeat interval, the
+// operation duration from which etcd starts failing heartbeats.
+func slowOpThreshold(heartbeat time.Duration) string {
+	limit := 2 * heartbeat.Seconds()
+	for _, bucket := range histogramBuckets {
+		if bound, _ := strconv.ParseFloat(bucket, 64); bound >= limit {
+			return bucket
+		}
+	}
+	return histogramBuckets[len(histogramBuckets)-1]
+}
+
+// slowOpsQuery counts each member's operations slower than threshold over queryWindow.
+func slowOpsQuery(metric diskMetric, threshold string) string {
+	window := fmt.Sprintf("%ds", int(queryWindow.Seconds()))
+	return fmt.Sprintf(`sum by (namespace, pod) (increase(%[1]s_count{job=~".*etcd.*"}[%[2]s])) - sum by (namespace, pod) (increase(%[1]s_bucket{job=~".*etcd.*",le="%[3]s"}[%[2]s]))`,
+		metric.histogram, window, threshold)
+}
+
+// heartbeatInterval reads ETCD_HEARTBEAT_INTERVAL, in milliseconds, from the etcd pods.
+func heartbeatInterval(ctx context.Context, kubeClient kubernetes.Interface) time.Duration {
+	pods, err := kubeClient.CoreV1().Pods("openshift-etcd").List(ctx, metav1.ListOptions{LabelSelector: "app=etcd"})
+	if err != nil {
+		logrus.WithError(err).Warnf("unable to list etcd pods, assuming the default %v heartbeat interval", defaultHeartbeatInterval)
+		return defaultHeartbeatInterval
+	}
+	for _, pod := range pods.Items {
+		for _, container := range pod.Spec.Containers {
+			if container.Name != "etcd" {
+				continue
+			}
+			for _, env := range container.Env {
+				if env.Name != "ETCD_HEARTBEAT_INTERVAL" {
+					continue
+				}
+				if ms, err := strconv.Atoi(env.Value); err == nil && ms > 0 {
+					return time.Duration(ms) * time.Millisecond
+				}
+			}
+		}
+	}
+	return defaultHeartbeatInterval
+}
+
 type etcdDiskMetricsCollector struct {
-	adminRESTConfig         *rest.Config
-	commitDurationThreshold float64
-	walFsyncThreshold       float64
+	adminRESTConfig *rest.Config
+	metrics         []diskMetric
 }
 
 func NewEtcdDiskMetricsCollector() monitortestframework.MonitorTest {
-	return &etcdDiskMetricsCollector{
-		commitDurationThreshold: 0.025, // 25ms threshold, defined upstream
-		walFsyncThreshold:       0.01,  // 10ms threshold, defined upstream
-	}
+	return &etcdDiskMetricsCollector{metrics: diskMetrics}
 }
 
 func (w *etcdDiskMetricsCollector) PrepareCollection(ctx context.Context, adminRESTConfig *rest.Config, recorder monitorapi.RecorderWriter) error {
@@ -95,134 +183,96 @@ func (w *etcdDiskMetricsCollector) buildIntervalsForEtcdDiskMetrics(ctx context.
 		return nil, err
 	}
 
+	heartbeat := heartbeatInterval(ctx, kubeClient)
+	threshold := slowOpThreshold(heartbeat)
+	logger.Infof("recording etcd disk operations slower than %ss, twice the %v heartbeat interval", threshold, heartbeat)
+
 	timeRange := prometheusv1.Range{
 		Start: startTime,
 		End:   time.Now(),
-		Step:  30 * time.Second, // Sample every 30 seconds for better granularity
+		Step:  queryStep,
 	}
 
 	var allIntervals []monitorapi.Interval
-
-	// Query for etcd disk backend commit duration over upstream guidance
-	commitDurationQuery := `histogram_quantile(0.99, rate(etcd_disk_backend_commit_duration_seconds_bucket{job=~".*etcd.*"}[5m]))`
-	commitMetrics, warningsForCommit, err := prometheusClient.QueryRange(ctx, commitDurationQuery, timeRange)
-	if err != nil {
-		return nil, err
-	}
-	if len(warningsForCommit) > 0 {
-		for _, w := range warningsForCommit {
-			logger.Warnf("Commit duration metric query warning: %s", w)
+	for _, metric := range w.metrics {
+		result, warnings, err := prometheusClient.QueryRange(ctx, slowOpsQuery(metric, threshold), timeRange)
+		if err != nil {
+			return nil, err
 		}
-	}
-
-	commitIntervals, err := w.createIntervalsFromMetrics(logger, commitMetrics, monitorapi.SourceEtcdDiskCommitDuration, w.commitDurationThreshold, "disk backend commit duration")
-	if err != nil {
-		return nil, err
-	}
-	allIntervals = append(allIntervals, commitIntervals...)
-
-	// Query for etcd disk WAL fsync duration over upstream guidance
-	walFsyncQuery := `histogram_quantile(0.99, rate(etcd_disk_wal_fsync_duration_seconds_bucket{job=~".*etcd.*"}[5m]))`
-	walFsyncMetrics, warningsForWal, err := prometheusClient.QueryRange(ctx, walFsyncQuery, timeRange)
-	if err != nil {
-		return nil, err
-	}
-	if len(warningsForWal) > 0 {
-		for _, w := range warningsForWal {
-			logger.Warnf("WAL fsync metric query warning: %s", w)
+		for _, warning := range warnings {
+			logger.Warnf("%s metric query warning: %s", metric.name, warning)
 		}
+		matrix, ok := result.(prometheustypes.Matrix)
+		if !ok {
+			logger.WithField("type", result.Type()).Warning("unhandled prometheus value type received")
+			continue
+		}
+		allIntervals = append(allIntervals, intervalsFromMetric(metric, threshold, heartbeat, matrix)...)
 	}
-
-	walFsyncIntervals, err := w.createIntervalsFromMetrics(logger, walFsyncMetrics, monitorapi.SourceEtcdDiskWalFsyncDuration, w.walFsyncThreshold, "disk WAL fsync duration")
-	if err != nil {
-		return nil, err
-	}
-	allIntervals = append(allIntervals, walFsyncIntervals...)
-
 	return allIntervals, nil
 }
 
-func (w *etcdDiskMetricsCollector) createIntervalsFromMetrics(logger logrus.FieldLogger, promVal prometheustypes.Value, source monitorapi.IntervalSource, threshold float64, metricType string) ([]monitorapi.Interval, error) {
-	ret := []monitorapi.Interval{}
-
-	switch {
-	case promVal.Type() == prometheustypes.ValMatrix:
-		promMatrix := promVal.(prometheustypes.Matrix)
-		for _, promSampleStream := range promMatrix {
-			pod := string(promSampleStream.Metric["pod"])
-			ns := string(promSampleStream.Metric["namespace"])
-
-			// Create locator for the pod - etcd pods are typically in openshift-etcd namespace
-			// but we'll use empty namespace and uid as we don't have them from the metrics
-			locator := monitorapi.NewLocator().PodFromNames(ns, pod, "")
-
-			// Track consecutive high duration periods
-			var highDurationStart *time.Time
-			var highDurationEnd *time.Time
-			var peakDuration float64
-
-			for _, currValue := range promSampleStream.Values {
-				currTime := currValue.Timestamp.Time()
-				duration := float64(currValue.Value)
-
-				// Check if duration exceeds threshold
-				if duration > threshold {
-					// If not currently in a high duration period, start a new one
-					if highDurationStart == nil {
-						highDurationStart = &currTime
-						peakDuration = duration
-					} else {
-						// Continue the current high duration period, track peak duration
-						if duration > peakDuration {
-							peakDuration = duration
-						}
-					}
-					// Always update the end time to current time for continuous high duration
-					highDurationEnd = &currTime
-				} else {
-					// Duration dropped below threshold
-					if highDurationStart != nil && highDurationEnd != nil {
-						// Create interval for the high duration period that just ended
-						ret = append(ret, w.createDiskMetricInterval(locator, pod, *highDurationStart, *highDurationEnd, peakDuration, source, threshold, metricType))
-						// Reset tracking variables
-						highDurationStart = nil
-						highDurationEnd = nil
-						peakDuration = 0
-					}
-				}
-			}
-
-			// Handle case where high duration period extends to the end of the monitoring window
-			if highDurationStart != nil && highDurationEnd != nil {
-				ret = append(ret, w.createDiskMetricInterval(locator, pod, *highDurationStart, *highDurationEnd, peakDuration, source, threshold, metricType))
-			}
+// intervalsFromMetric records an interval for each period a member had disk operations slower than threshold.
+// Each sample counts the operations in the minute before it, so a period starts one window before its first sample.
+func intervalsFromMetric(metric diskMetric, threshold string, heartbeat time.Duration, matrix prometheustypes.Matrix) []monitorapi.Interval {
+	var ret []monitorapi.Interval
+	for _, series := range matrix {
+		pod := string(series.Metric["pod"])
+		locator := monitorapi.NewLocator().PodFromNames(string(series.Metric["namespace"]), pod, "")
+		for _, period := range slowPeriods(series.Values) {
+			ret = append(ret, monitorapi.NewInterval(metric.source, monitorapi.Warning).
+				Locator(locator).
+				Message(monitorapi.NewMessage().
+					Reason("SlowEtcdDiskOperations").
+					HumanMessagef("etcd %s operations slower than %ss (twice the %v heartbeat interval) on pod %s, peak %.0f per minute",
+						metric.description, threshold, heartbeat, pod, period.peak).
+					WithAnnotation(annotationThreshold, threshold).
+					WithAnnotation(annotationHeartbeatInterval, heartbeat.String()).
+					WithAnnotation(annotationPeakSlowOps, fmt.Sprintf("%.0f", period.peak))).
+				Display().
+				Build(period.from.Add(-queryWindow), period.to))
 		}
-
-	default:
-		logger.WithField("type", promVal.Type()).Warning("unhandled prometheus value type received")
 	}
-
-	return ret, nil
+	return ret
 }
 
-func (w *etcdDiskMetricsCollector) createDiskMetricInterval(locator monitorapi.Locator, pod string, start, end time.Time, peakDuration float64, source monitorapi.IntervalSource, threshold float64, metricType string) monitorapi.Interval {
-	// Create message with all necessary information
-	msgBuilder := monitorapi.NewMessage().
-		Reason(monitorapi.IntervalReason("HighEtcdDiskDuration")).
-		HumanMessage(fmt.Sprintf("Etcd %s above upstream recommended %.3fs threshold on pod %s", metricType, threshold, pod)).
-		WithAnnotation("duration_threshold", fmt.Sprintf("%.3f", threshold))
+type slowPeriod struct {
+	from, to time.Time
+	peak     float64
+}
 
-	if peakDuration > 0 {
-		msgBuilder = msgBuilder.WithAnnotation("peak_duration", fmt.Sprintf("%.6f", peakDuration))
+// slowPeriods returns the runs of consecutive samples that counted at least one slow operation. increase()
+// extrapolates, so a single operation can count as more or less than 1; anything from half an operation counts.
+func slowPeriods(values []prometheustypes.SamplePair) []slowPeriod {
+	var ret []slowPeriod
+	var current *slowPeriod
+	finish := func() {
+		if current != nil {
+			ret = append(ret, *current)
+		}
+		current = nil
 	}
-
-	// Create and build the interval directly with the appropriate source
-	interval := monitorapi.NewInterval(source, monitorapi.Warning).
-		Locator(locator).
-		Message(msgBuilder).
-		Display()
-
-	return interval.Build(start, end)
+	for _, sample := range values {
+		at, value := sample.Timestamp.Time(), float64(sample.Value)
+		if current != nil && at.Sub(current.to) > maxSampleGap {
+			finish()
+		}
+		// NaN compares false and ends the period
+		if !(value >= 0.5) {
+			finish()
+			continue
+		}
+		if current == nil {
+			current = &slowPeriod{from: at, to: at, peak: value}
+			continue
+		}
+		current.to = at
+		if value > current.peak {
+			current.peak = value
+		}
+	}
+	finish()
+	return ret
 }
 
 func (*etcdDiskMetricsCollector) ConstructComputedIntervals(ctx context.Context, startingIntervals monitorapi.Intervals, recordedResources monitorapi.ResourcesMap, beginning, end time.Time) (monitorapi.Intervals, error) {

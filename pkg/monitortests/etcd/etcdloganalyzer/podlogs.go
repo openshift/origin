@@ -21,4 +21,9 @@ type etcdLogLine struct {
 	Timestamp     time.Time `json:"ts"`
 	Msg           string    `json:"msg"`
 	LocalMemberID string    `json:"local-member-id"`
+	// Took is set on "slow fdatasync" and "leadership transfer finished", e.g. "3.664874002s"
+	Took string `json:"took"`
+	// OldLeaderID and NewLeaderID are set on "leadership transfer finished"
+	OldLeaderID string `json:"old-leader-member-id"`
+	NewLeaderID string `json:"new-leader-member-id"`
 }
