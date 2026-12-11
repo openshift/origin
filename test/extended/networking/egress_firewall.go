@@ -1,16 +1,20 @@
 package networking
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net"
 	"net/netip"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/go-logr/logr"
 	configv1 "github.com/openshift/api/config/v1"
 	"github.com/openshift/origin/test/extended/kubevirt"
 	exutil "github.com/openshift/origin/test/extended/util"
@@ -18,10 +22,20 @@ import (
 
 	kapiv1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/kubernetes/scheme"
+	remoteexec "k8s.io/client-go/util/exec"
+	"k8s.io/klog/v2"
+	kubectlexec "k8s.io/kubectl/pkg/cmd/exec"
+	podutils "k8s.io/kubernetes/pkg/api/v1/pod"
 	e2e "k8s.io/kubernetes/test/e2e/framework"
+	e2enode "k8s.io/kubernetes/test/e2e/framework/node"
 	frameworkpod "k8s.io/kubernetes/test/e2e/framework/pod"
+	e2eskipper "k8s.io/kubernetes/test/e2e/framework/skipper"
 	admissionapi "k8s.io/pod-security-admission/api"
 	"k8s.io/utils/ptr"
 
@@ -55,24 +69,52 @@ var _ = g.Describe("[sig-network][Feature:EgressFirewall]", func() {
 	)
 
 	noegFwoc := exutil.NewCLIWithPodSecurityLevel(noEgressFWE2E, admissionapi.LevelBaseline)
-	noegFwf := noegFwoc.KubeFramework()
 	g.It("egressFirewall should have no impact outside its namespace", func(ctx g.SpecContext) {
-		clientNode, serverNode, err := findAppropriateNodes(egFwf, DIFFERENT_NODE)
-		expectNoError(err, "select nodes for the EgressFirewall fixture")
-		makeNamespaceScheduleToAllNodes(egFwf)
-		makeNamespaceScheduleToAllNodes(noegFwf)
-
-		g.By("starting an HTTP fixture on another node's host network")
 		network, err := egFwoc.AdminConfigClient().ConfigV1().Networks().Get(ctx, "cluster", metav1.GetOptions{})
-		expectNoError(err, "read pod and service networks for the EgressFirewall fixture")
+		if err != nil {
+			e2e.Failf("could not read the cluster network configuration")
+		}
+		// Use the same guard as InOVNKubernetesContext while keeping the registered test name.
+		if network.Spec.NetworkType != OVNKubernetesPluginName {
+			e2eskipper.Skipf("Not using ovn-kubernetes")
+		}
+
+		nodes, err := egFwf.ClientSet.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+		if err != nil {
+			e2e.Failf("could not list nodes for the EgressFirewall fixture")
+		}
+		candidates := egressFirewallFixtureNodes(nodes.Items)
+		if len(candidates) < 2 {
+			e2eskipper.Skipf("EgressFirewall fixture requires two ready, schedulable nodes (found %d)", len(candidates))
+		}
+		clientNode, serverNode := candidates[0], candidates[1]
+
+		g.By("starting an HTTP fixture on a separate node")
 		destination, err := egressFirewallNodeAddress(serverNode, network)
 		expectNoError(err)
 		port := 9900 + rand.IntN(100)
 		url := fmt.Sprintf("http://%s/", net.JoinHostPort(destination.Addr().String(), fmt.Sprint(port)))
 		response := egFwf.Namespace.Name
+		clients := []struct {
+			role string
+			cli  *exutil.CLI
+		}{
+			{role: "protected", cli: egFwoc},
+			{role: "control", cli: noegFwoc},
+		}
+		for _, client := range clients {
+			f := client.cli.KubeFramework()
+			// Clear the project node selector so it cannot override explicit placement.
+			_, err := f.ClientSet.CoreV1().Namespaces().Patch(ctx, f.Namespace.Name, types.MergePatchType,
+				[]byte(`{"metadata":{"annotations":{"openshift.io/node-selector":""}}}`), metav1.PatchOptions{})
+			if err != nil {
+				e2e.Failf("could not configure node placement in the %s namespace", client.role)
+			}
+		}
 		server, err := egFwf.ClientSet.CoreV1().Pods(egFwf.Namespace.Name).Create(ctx, &kapiv1.Pod{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "egress-firewall-server-"},
 			Spec: kapiv1.PodSpec{
+				// Serve the selected node InternalIP outside the pod and service CIDRs.
 				HostNetwork:                  true,
 				AutomountServiceAccountToken: ptr.To(false),
 				RestartPolicy:                kapiv1.RestartPolicyNever,
@@ -91,61 +133,103 @@ var _ = g.Describe("[sig-network][Feature:EgressFirewall]", func() {
 					// Route every request to a fixed response with the fixture identity.
 					Command: []string{"/agnhost", "netexec", fmt.Sprintf("--http-port=%d", port),
 						"--udp-port=-1", "--http-override=/echo?msg=" + response},
-					Ports: []kapiv1.ContainerPort{{ContainerPort: int32(port), HostPort: int32(port)}},
+					Ports: []kapiv1.ContainerPort{{ContainerPort: int32(port)}},
 					ReadinessProbe: &kapiv1.Probe{ProbeHandler: kapiv1.ProbeHandler{
 						HTTPGet: &kapiv1.HTTPGetAction{Host: destination.Addr().String(), Port: intstr.FromInt(port)},
 					}},
 				}},
 			},
 		}, metav1.CreateOptions{})
-		expectNoError(err, "create HTTP fixture at %s on node %s", url, serverNode.Name)
-		err = frameworkpod.WaitTimeoutForPodReadyInNamespace(ctx, egFwf.ClientSet, server.Name, server.Namespace, podStartTimeout)
-		expectNoError(err, "HTTP fixture %s/%s at %s on node %s did not become ready", server.Namespace, server.Name, url, serverNode.Name)
-
-		const client = "egress-firewall-client"
-		g.By(fmt.Sprintf("starting both clients on node %s", clientNode.Name))
-		for _, f := range []*e2e.Framework{egFwf, noegFwf} {
-			expectNoError(launchTestEgressFwPod(f, clientNode.Name, client), "create fixture client in %s for %s", f.Namespace.Name, url)
-			err := frameworkpod.WaitTimeoutForPodReadyInNamespace(ctx, f.ClientSet, client, f.Namespace.Name, podStartTimeout)
-			expectNoError(err, "fixture client %s/%s for %s did not become ready", f.Namespace.Name, client, url)
+		if err != nil {
+			e2e.Failf("could not create the HTTP fixture pod")
 		}
-		g.By(fmt.Sprintf("checking baseline connectivity from both namespaces to %s", url))
-		for _, cli := range []*exutil.CLI{egFwoc, noegFwoc} {
+		waitForEgressFirewallFixtureReady(ctx, egFwf, server.Name, "HTTP fixture")
+
+		const clientPod = "egress-firewall-client"
+		g.By("starting the protected and control clients on the same node")
+		for _, client := range clients {
+			f := client.cli.KubeFramework()
+			if err := launchTestEgressFwPod(f, clientNode.Name, clientPod); err != nil {
+				e2e.Failf("could not create the %s client pod", client.role)
+			}
+			waitForEgressFirewallFixtureReady(ctx, f, clientPod, client.role+" client")
+		}
+		g.By("checking baseline connectivity to the fixture from both namespaces")
+		for _, client := range clients {
 			o.Eventually(ctx, func(ctx context.Context) error {
-				return checkEgressFirewallFixture(ctx, cli, client, url, response, false)
-			}).WithTimeout(30*time.Second).WithPolling(time.Second).Should(o.Succeed(), "EgressFirewall fixture baseline failed in %s", cli.Namespace())
+				return checkEgressFirewallFixture(ctx, client.cli, clientPod, url, response, false)
+			}).WithTimeout(30*time.Second).WithPolling(time.Second).Should(o.Succeed(), "EgressFirewall fixture baseline failed for the %s client", client.role)
 		}
 
-		g.By(fmt.Sprintf("denying %s in namespace %s", destination, egFwoc.Namespace()))
-		admin := egFwoc.AsAdmin()
-		manifest := fmt.Sprintf(`apiVersion: k8s.ovn.org/v1
-kind: EgressFirewall
-metadata:
-  name: default
-spec:
-  egress:
-  - type: Deny
-    to:
-      cidrSelector: %s
-`, destination)
+		g.By("applying a destination-specific deny in the protected namespace")
+		policies := egFwf.DynamicClient.Resource(schema.GroupVersionResource{
+			Group: "k8s.ovn.org", Version: "v1", Resource: "egressfirewalls",
+		}).Namespace(egFwf.Namespace.Name)
+		const policy = "default"
+		manifest := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "k8s.ovn.org/v1",
+			"kind":       "EgressFirewall",
+			"metadata":   map[string]any{"name": policy},
+			"spec": map[string]any{
+				"egress": []any{map[string]any{
+					"type": "Deny",
+					"to":   map[string]any{"cidrSelector": destination.String()},
+				}},
+			},
+		}}
 		createCtx, cancelCreate := context.WithTimeout(ctx, 30*time.Second)
-		err = admin.Run("create").WithContext(createCtx).Args("-f", "-").InputString(manifest).Execute()
+		_, err = policies.Create(createCtx, manifest, metav1.CreateOptions{})
 		cancelCreate()
-		expectNoError(err, "create destination-specific EgressFirewall")
+		if err != nil {
+			e2e.Failf("could not create the destination-specific EgressFirewall")
+		}
 		statusCtx, cancelStatus := context.WithTimeout(ctx, 30*time.Second)
 		defer cancelStatus()
-		o.Eventually(statusCtx, func(ctx context.Context) (string, error) {
-			status, _, err := admin.Run("get").WithContext(ctx).Args("egressfirewall", "default", "-o", "jsonpath={.status.status}").Outputs()
-			return status, err
-		}).WithPolling(time.Second).Should(o.Equal("EgressFirewall Rules applied"))
+		o.Eventually(statusCtx, func(ctx context.Context) (bool, error) {
+			firewall, err := policies.Get(ctx, policy, metav1.GetOptions{})
+			if err != nil {
+				return false, errors.New("could not read EgressFirewall status")
+			}
+			status, _, err := unstructured.NestedString(firewall.Object, "status", "status")
+			if err != nil {
+				return false, errors.New("invalid EgressFirewall status")
+			}
+			return status == "EgressFirewall Rules applied", nil
+		}).WithPolling(time.Second).Should(o.BeTrue(), "EgressFirewall did not report its rules applied")
 
-		g.By("checking that the firewall blocks the target namespace only")
+		g.By("checking that the firewall blocks the protected namespace only")
 		o.Eventually(ctx, func(ctx context.Context) error {
-			return checkEgressFirewallFixture(ctx, egFwoc, client, url, response, true)
-		}).WithTimeout(30*time.Second).WithPolling(time.Second).MustPassRepeatedly(2).Should(o.Succeed(), "EgressFirewall did not block %s in %s", url, egFwoc.Namespace())
-		expectNoError(checkEgressFirewallFixture(ctx, noegFwoc, client, url, response, false), "control namespace lost access after applying EgressFirewall")
+			return checkEgressFirewallFixture(ctx, egFwoc, clientPod, url, response, true)
+		}).WithTimeout(30*time.Second).WithPolling(time.Second).MustPassRepeatedly(2).Should(o.Succeed(), "EgressFirewall did not block the protected client")
+		expectNoError(checkEgressFirewallFixture(ctx, noegFwoc, clientPod, url, response, false), "control client lost access after applying EgressFirewall")
 	})
 })
+
+func egressFirewallFixtureNodes(nodes []kapiv1.Node) []*kapiv1.Node {
+	var candidates, preferred []*kapiv1.Node
+	for i := range nodes {
+		node := &nodes[i]
+		if node.Spec.Unschedulable || !e2enode.IsConditionSetAsExpectedSilent(node, kapiv1.NodeReady, true) ||
+			slices.ContainsFunc(node.Status.Conditions, func(condition kapiv1.NodeCondition) bool {
+				return condition.Type == kapiv1.NodeNetworkUnavailable && condition.Status == kapiv1.ConditionTrue
+			}) || slices.ContainsFunc(node.Spec.Taints, func(taint kapiv1.Taint) bool {
+			return taint.Effect == kapiv1.TaintEffectNoSchedule || taint.Effect == kapiv1.TaintEffectNoExecute
+		}) {
+			continue
+		}
+		candidates = append(candidates, node)
+		_, master := node.Labels["node-role.kubernetes.io/master"]
+		_, controlPlane := node.Labels["node-role.kubernetes.io/control-plane"]
+		_, infra := node.Labels["node-role.kubernetes.io/infra"]
+		if !master && !controlPlane && !infra {
+			preferred = append(preferred, node)
+		}
+	}
+	if len(preferred) >= 2 {
+		return preferred
+	}
+	return candidates
+}
 
 // Use the node's primary network instead of a pod IP or a Service. With the
 // clients on a different node, the connection must leave their pod network.
@@ -154,19 +238,19 @@ func egressFirewallNodeAddress(node *kapiv1.Node, network *configv1.Network) (ne
 	for _, entry := range network.Status.ClusterNetwork {
 		prefix, err := netip.ParsePrefix(entry.CIDR)
 		if err != nil {
-			return netip.Prefix{}, fmt.Errorf("invalid pod network for the EgressFirewall fixture: %w", err)
+			return netip.Prefix{}, errors.New("invalid cluster pod network for the EgressFirewall fixture")
 		}
 		podNetworks = append(podNetworks, prefix)
 	}
 	for _, cidr := range network.Status.ServiceNetwork {
 		prefix, err := netip.ParsePrefix(cidr)
 		if err != nil {
-			return netip.Prefix{}, fmt.Errorf("invalid service network for the EgressFirewall fixture: %w", err)
+			return netip.Prefix{}, errors.New("invalid cluster service network for the EgressFirewall fixture")
 		}
 		serviceNetworks = append(serviceNetworks, prefix)
 	}
 	if len(podNetworks) == 0 || len(serviceNetworks) == 0 {
-		return netip.Prefix{}, fmt.Errorf("cannot validate an EgressFirewall fixture address on node %s: pod or service CIDRs missing from Network/cluster status", node.Name)
+		return netip.Prefix{}, errors.New("cannot validate the EgressFirewall fixture address because pod or service CIDRs are missing")
 	}
 	for _, candidate := range node.Status.Addresses {
 		addr, err := netip.ParseAddr(candidate.Address)
@@ -175,31 +259,75 @@ func egressFirewallNodeAddress(node *kapiv1.Node, network *configv1.Network) (ne
 		}
 		for _, prefix := range append(podNetworks, serviceNetworks...) {
 			if prefix.Contains(addr) {
-				return netip.Prefix{}, fmt.Errorf("EgressFirewall fixture address %s on node %s overlaps cluster CIDR %s", addr, node.Name, prefix)
+				return netip.Prefix{}, errors.New("EgressFirewall fixture address overlaps a cluster pod or service CIDR")
 			}
 		}
 		return netip.PrefixFrom(addr, addr.BitLen()), nil
 	}
-	return netip.Prefix{}, fmt.Errorf("no InternalIP on node %s matches the primary pod network %s", node.Name, podNetworks[0])
+	return netip.Prefix{}, errors.New("no EgressFirewall fixture InternalIP matches the primary pod network family")
+}
+
+func waitForEgressFirewallFixtureReady(ctx context.Context, f *e2e.Framework, name, role string) {
+	ctx, cancel := context.WithTimeout(ctx, podStartTimeout)
+	defer cancel()
+	pods := f.ClientSet.CoreV1().Pods(f.Namespace.Name)
+	o.Eventually(ctx, func(ctx context.Context) error {
+		pod, err := pods.Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return errors.New("could not read pod readiness")
+		}
+		switch pod.Status.Phase {
+		case kapiv1.PodFailed, kapiv1.PodSucceeded:
+			return o.StopTrying("pod terminated before becoming ready")
+		case kapiv1.PodRunning:
+			if podutils.IsPodReady(pod) {
+				return nil
+			}
+			return errors.New("pod is running but its readiness check has not passed")
+		default:
+			return errors.New("pod is not yet running")
+		}
+	}).WithPolling(time.Second).Should(o.Succeed(), "the %s pod did not become ready", role)
 }
 
 func checkEgressFirewallFixture(ctx context.Context, cli *exutil.CLI, pod, url, response string, wantBlocked bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	stdout, stderr, err := cli.Run("exec").WithContext(ctx).Args(pod, "--", "curl",
-		"-q", "--noproxy", "*", "--globoff", "--silent", "--show-error", "--fail",
-		"--connect-timeout", "3", "--max-time", "5", "--write-out", "\n%{num_connects}", url).Outputs()
-	if !wantBlocked && err == nil && stdout == response+"\n1" {
+	// Keep the command, response body, and raw errors out of test logs.
+	ctx = klog.NewContext(ctx, logr.Discard())
+	command := []string{"curl", "-q", "--noproxy", "*", "--globoff", "--silent", "--show-error", "--fail",
+		"--connect-timeout", "3", "--max-time", "5", "--write-out", "\n%{num_connects}", url}
+	req := cli.KubeClient().CoreV1().RESTClient().Post().Resource("pods").Namespace(cli.Namespace()).Name(pod).SubResource("exec").
+		VersionedParams(&kapiv1.PodExecOptions{Container: pod + "-container", Command: command, Stdout: true, Stderr: true}, scheme.ParameterCodec)
+	var stdout bytes.Buffer
+	err := (&kubectlexec.DefaultRemoteExecutor{}).ExecuteWithContext(ctx, req.URL(), cli.UserConfig(), nil, &stdout, io.Discard, false, nil)
+	return egressFirewallProbeResult(stdout.String(), err, response, wantBlocked)
+}
+
+func egressFirewallProbeResult(stdout string, err error, response string, wantBlocked bool) error {
+	output := strings.TrimSpace(stdout)
+	lastNewline := strings.LastIndexByte(output, '\n')
+	responseMatched := lastNewline >= 0 && output[:lastNewline] == response
+	connections := output[lastNewline+1:]
+	if !wantBlocked && err == nil && responseMatched && connections == "1" {
 		return nil
 	}
-	// OVN drops denied traffic. Require a connect timeout before any TCP
-	// connection was made so a stalled server or an exec failure cannot pass.
-	var exitErr *exec.ExitError
-	if wantBlocked && errors.As(err, &exitErr) && exitErr.ExitCode() == 28 && stdout == "0" {
+	exitCode := 0
+	var exitErr remoteexec.ExitError
+	if err != nil {
+		if !errors.As(err, &exitErr) {
+			return errors.New("could not complete curl in the fixture client")
+		}
+		exitCode = exitErr.ExitStatus()
+	}
+	// OVN drops denied traffic. A timeout after connecting is a probe failure.
+	if wantBlocked && exitCode == 28 && output == "0" {
 		return nil
 	}
-	return fmt.Errorf("probe from %s/%s to %s (expected response %q, blocked=%t): stdout=%q, stderr=%q, error=%v",
-		cli.Namespace(), pod, url, response, wantBlocked, stdout, stderr, err)
+	if connections != "0" && connections != "1" {
+		connections = "unknown"
+	}
+	return fmt.Errorf("curl exit code %d, TCP connections %s, expected response matched: %t", exitCode, connections, responseMatched)
 }
 
 var _ = g.Describe("[sig-network][OCPFeatureGate:DNSNameResolver][Feature:EgressFirewall]", func() {
