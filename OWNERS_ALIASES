@@ -138,7 +138,6 @@ aliases:
   openshift-edge-approvers:
   - Neilhamza
   - agullon
-  - brandisher
   - copejon
   - dhensel-rh
   - eggfoobar
@@ -156,5 +155,4 @@ aliases:
   - pacevedom
   - pmtk
   - qJkee
-  - suleymanakbas91
   - vimauro
