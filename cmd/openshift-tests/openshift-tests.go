@@ -113,6 +113,7 @@ func main() {
 		run_upgrade.NewRunUpgradeCommand(ioStreams),
 		images.NewImagesCommand(),
 		cmdrun.NewRunTestCommand(extensionRegistry),
+		cmdrun.NewRunNativeCommand(extensionRegistry),
 		dev.NewDevCommand(),
 		run_monitor.NewRunMonitorCommand(ioStreams),
 		monitor.NewMonitorCommand(ioStreams),

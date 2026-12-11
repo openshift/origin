@@ -109,6 +109,10 @@ type GinkgoRunSuiteOptions struct {
 
 	// LocalExtensionBinariesOnly when true skips payload extraction and uses only local binaries.
 	LocalExtensionBinariesOnly bool
+
+	// NativeGinkgo runs each extension binary's tests in one native Ginkgo invocation (run-native)
+	// instead of one process per test, enabling Ordered/BeforeAll. Test bucketing and retries are skipped.
+	NativeGinkgo bool
 }
 
 func NewGinkgoRunSuiteOptions(streams genericclioptions.IOStreams) *GinkgoRunSuiteOptions {
@@ -156,6 +160,7 @@ func (o *GinkgoRunSuiteOptions) BindFlags(flags *pflag.FlagSet) {
 	flags.StringVar(&o.WithHypervisorConfigJSON, "with-hypervisor-json", os.Getenv("HYPERVISOR_CONFIG"), "JSON configuration for hypervisor-based recovery operations. Must contain hypervisorIP, sshUser, and privateKeyPath fields.")
 	flags.StringSliceVar(&o.LocalExtensionBinaries, "extension-local-binaries", defaultLocalBinaries, "Paths to local extension binaries. These are loaded directly without payload extraction.")
 	flags.BoolVar(&o.LocalExtensionBinariesOnly, "extension-local-binaries-only", os.Getenv("EXTENSION_LOCAL_BINARIES_ONLY") != "", "Skip payload extraction and use only local extension binaries.")
+	flags.BoolVar(&o.NativeGinkgo, "native-ginkgo", os.Getenv("OPENSHIFT_TESTS_NATIVE_GINKGO") != "false", "EXPERIMENTAL: run each extension binary's tests in a single native Ginkgo invocation (supports Ordered/BeforeAll). Disables test bucketing and retries.")
 }
 
 func (o *GinkgoRunSuiteOptions) Validate() error {
@@ -687,7 +692,11 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	// run our Early tests
 	q := newParallelTestQueue(testRunnerContext)
 	earlyIntervalID, earlyStartTime := recordTestBucketInterval(monitorEventRecorder, "Early")
-	q.Execute(testCtx, early, parallelism, testOutputConfig, abortFn)
+	if o.NativeGinkgo {
+		q.ExecuteNative(testCtx, early, parallelism, testOutputConfig, abortFn, o.JUnitDir)
+	} else {
+		q.Execute(testCtx, early, parallelism, testOutputConfig, abortFn)
+	}
 	monitorEventRecorder.EndInterval(earlyIntervalID, time.Now())
 	logrus.Infof("Completed Early test bucket in %v", time.Since(earlyStartTime))
 	tests = append(tests, early...)
@@ -698,6 +707,21 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	// Run kube, storage, openshift, and must-gather tests. If user specified a count of -1,
 	// we loop indefinitely.
 	for i := 0; (i < 1 || count == -1) && testCtx.Err() == nil; i++ {
+		if o.NativeGinkgo {
+			// No buckets: Ginkgo schedules everything, [Serial] tests run alone at the end.
+			nativeTestsCopy := copyTests(primaryTests)
+			nativeIntervalID, nativeStartTime := recordTestBucketInterval(monitorEventRecorder, "Native")
+			q.ExecuteNative(testCtx, nativeTestsCopy, parallelism, testOutputConfig, abortFn, o.JUnitDir)
+			monitorEventRecorder.EndInterval(nativeIntervalID, time.Now())
+			logrus.Infof("Completed native test run in %v", time.Since(nativeStartTime))
+			tests = append(tests, nativeTestsCopy...)
+			if len(nodeResourceTests) > 0 {
+				nodeResourceTestsCopy := copyTests(nodeResourceTests)
+				executeNodeResourceTests(testCtx, nodeResourceTestsCopy, testRunnerContext, testOutputConfig, abortFn, restConfig)
+				tests = append(tests, nodeResourceTestsCopy...)
+			}
+			continue
+		}
 
 		kubeTestsCopy := copyTests(kubeTests)
 		kubeIntervalID, kubeStartTime := recordTestBucketInterval(monitorEventRecorder, "Kubernetes")
@@ -783,7 +807,11 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 
 	// run Late test suits after everything else
 	lateIntervalID, lateStartTime := recordTestBucketInterval(monitorEventRecorder, "Late")
-	q.Execute(testCtx, late, parallelism, testOutputConfig, abortFn)
+	if o.NativeGinkgo {
+		q.ExecuteNative(testCtx, late, parallelism, testOutputConfig, abortFn, o.JUnitDir)
+	} else {
+		q.Execute(testCtx, late, parallelism, testOutputConfig, abortFn)
+	}
 	monitorEventRecorder.EndInterval(lateIntervalID, time.Now())
 	logrus.Infof("Completed Late test bucket in %v", time.Since(lateStartTime))
 	tests = append(tests, late...)
@@ -834,7 +862,9 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 
 	// Process test retries using the configured retry strategy
 	var flaky int
-	if o.RetryStrategy.ShouldAttemptRetries(retryCandidates, suite) {
+	if o.NativeGinkgo && len(retryCandidates) > 0 {
+		logrus.Infof("Native ginkgo mode does not retry; %d failing tests will not be retried", len(retryCandidates))
+	} else if o.RetryStrategy.ShouldAttemptRetries(retryCandidates, suite) {
 		logrus.Infof("Using retry strategy: %s for %d failing tests", o.RetryStrategy.Name(), len(retryCandidates))
 		tests, retryCandidates, flaky = o.performRetries(testCtx, tests, retryCandidates, testRunnerContext, parallelism, testOutputConfig, abortFn)
 	} else if len(retryCandidates) > 0 {
