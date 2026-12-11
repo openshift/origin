@@ -76,72 +76,13 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 
 				suiteConfig, reporterConfig, _ := configureGinkgo()
 
-				result := &ext.ExtensionTestResult{
-					Name: spec.Text(),
-				}
-
 				ginkgo.GetSuite().RunSpec(spec, ginkgo.Labels{}, "", cwd, ginkgo.GetFailer(), ginkgo.GetWriter(), *suiteConfig,
 					*reporterConfig)
 				summary := findSpecReport(ginkgo.GetSuite().GetReport().SpecReports)
-
-				result.Output = summary.CapturedGinkgoWriterOutput
-				result.Error = summary.CapturedStdOutErr
-
-				switch summary.State {
-				case types.SpecStatePassed:
-					result.Result = ext.ResultPassed
-				case types.SpecStateSkipped, types.SpecStatePending:
-					result.Result = ext.ResultSkipped
-					if len(summary.Failure.Message) > 0 {
-						result.Output = fmt.Sprintf(
-							"%s\n skip [%s:%d]: %s\n",
-							result.Output,
-							lastFilenameSegment(summary.Failure.Location.FileName),
-							summary.Failure.Location.LineNumber,
-							summary.Failure.Message,
-						)
-					} else if len(summary.Failure.ForwardedPanic) > 0 {
-						result.Output = fmt.Sprintf(
-							"%s\n skip [%s:%d]: %s\n",
-							result.Output,
-							lastFilenameSegment(summary.Failure.Location.FileName),
-							summary.Failure.Location.LineNumber,
-							summary.Failure.ForwardedPanic,
-						)
-					}
-				case types.SpecStateFailed, types.SpecStatePanicked, types.SpecStateInterrupted, types.SpecStateAborted:
-					result.Result = ext.ResultFailed
-					var errors []string
-					if len(summary.Failure.ForwardedPanic) > 0 {
-						if len(summary.Failure.Location.FullStackTrace) > 0 {
-							errors = append(errors, fmt.Sprintf("\n%s\n", summary.Failure.Location.FullStackTrace))
-						}
-						errors = append(errors, fmt.Sprintf("fail [%s:%d]: Test Panicked: %s", lastFilenameSegment(summary.Failure.Location.FileName), summary.Failure.Location.LineNumber, summary.Failure.ForwardedPanic))
-					}
-					errors = append(errors, fmt.Sprintf("fail [%s:%d]: %s", lastFilenameSegment(summary.Failure.Location.FileName), summary.Failure.Location.LineNumber, summary.Failure.Message))
-					result.Error = strings.Join(errors, "\n")
-				case types.SpecStateTimedout:
-					result.Result = ext.ResultFailed
-					var errors []string
-					for _, additionalFailure := range summary.AdditionalFailures {
-						collectAdditionalFailures(&errors, "  ", additionalFailure.Failure)
-					}
-					if summary.Failure.AdditionalFailure != nil {
-						collectAdditionalFailures(&errors, "  ", summary.Failure.AdditionalFailure.Failure)
-					}
-					errors = append(errors, fmt.Sprintf("fail [%s:%d]: %s", lastFilenameSegment(summary.Failure.Location.FileName), summary.Failure.Location.LineNumber, summary.Failure.Message))
-					result.Error = strings.Join(errors, "\n")
-				case types.SpecStateInvalid:
-					result.Result = ext.ResultFailed
-					result.Error = fmt.Sprintf("test produced no spec report; this is a bug in the test framework: %#v", summary)
-				default:
-					result.Result = ext.ResultFailed
-					result.Error = fmt.Sprintf("test produced unknown outcome: %#v", summary)
-				}
-
-				return result
+				return resultFromSpecReport(spec.Text(), summary)
 			},
 		}
+		registerNativeSpec(testCase, spec)
 		testCase.RunParallel = func(ctx context.Context) *ext.ExtensionTestResult {
 			timeout := 90 * time.Minute
 			if testCase.Timeout > 0 {
@@ -166,6 +107,70 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 	}
 
 	return specs, nil
+}
+
+// resultFromSpecReport converts a Ginkgo spec report into an OTE result.
+func resultFromSpecReport(name string, summary types.SpecReport) *ext.ExtensionTestResult {
+	result := &ext.ExtensionTestResult{
+		Name: name,
+	}
+
+	result.Output = summary.CapturedGinkgoWriterOutput
+	result.Error = summary.CapturedStdOutErr
+
+	switch summary.State {
+	case types.SpecStatePassed:
+		result.Result = ext.ResultPassed
+	case types.SpecStateSkipped, types.SpecStatePending:
+		result.Result = ext.ResultSkipped
+		if len(summary.Failure.Message) > 0 {
+			result.Output = fmt.Sprintf(
+				"%s\n skip [%s:%d]: %s\n",
+				result.Output,
+				lastFilenameSegment(summary.Failure.Location.FileName),
+				summary.Failure.Location.LineNumber,
+				summary.Failure.Message,
+			)
+		} else if len(summary.Failure.ForwardedPanic) > 0 {
+			result.Output = fmt.Sprintf(
+				"%s\n skip [%s:%d]: %s\n",
+				result.Output,
+				lastFilenameSegment(summary.Failure.Location.FileName),
+				summary.Failure.Location.LineNumber,
+				summary.Failure.ForwardedPanic,
+			)
+		}
+	case types.SpecStateFailed, types.SpecStatePanicked, types.SpecStateInterrupted, types.SpecStateAborted:
+		result.Result = ext.ResultFailed
+		var errors []string
+		if len(summary.Failure.ForwardedPanic) > 0 {
+			if len(summary.Failure.Location.FullStackTrace) > 0 {
+				errors = append(errors, fmt.Sprintf("\n%s\n", summary.Failure.Location.FullStackTrace))
+			}
+			errors = append(errors, fmt.Sprintf("fail [%s:%d]: Test Panicked: %s", lastFilenameSegment(summary.Failure.Location.FileName), summary.Failure.Location.LineNumber, summary.Failure.ForwardedPanic))
+		}
+		errors = append(errors, fmt.Sprintf("fail [%s:%d]: %s", lastFilenameSegment(summary.Failure.Location.FileName), summary.Failure.Location.LineNumber, summary.Failure.Message))
+		result.Error = strings.Join(errors, "\n")
+	case types.SpecStateTimedout:
+		result.Result = ext.ResultFailed
+		var errors []string
+		for _, additionalFailure := range summary.AdditionalFailures {
+			collectAdditionalFailures(&errors, "  ", additionalFailure.Failure)
+		}
+		if summary.Failure.AdditionalFailure != nil {
+			collectAdditionalFailures(&errors, "  ", summary.Failure.AdditionalFailure.Failure)
+		}
+		errors = append(errors, fmt.Sprintf("fail [%s:%d]: %s", lastFilenameSegment(summary.Failure.Location.FileName), summary.Failure.Location.LineNumber, summary.Failure.Message))
+		result.Error = strings.Join(errors, "\n")
+	case types.SpecStateInvalid:
+		result.Result = ext.ResultFailed
+		result.Error = fmt.Sprintf("test produced no spec report; this is a bug in the test framework: %#v", summary)
+	default:
+		result.Result = ext.ResultFailed
+		result.Error = fmt.Sprintf("test produced unknown outcome: %#v", summary)
+	}
+
+	return result
 }
 
 func Informing() ginkgo.Labels {
