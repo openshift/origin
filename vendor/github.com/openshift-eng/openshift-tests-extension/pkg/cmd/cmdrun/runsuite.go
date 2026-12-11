@@ -16,6 +16,7 @@ import (
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/flags"
+	"github.com/openshift-eng/openshift-tests-extension/pkg/images"
 )
 
 func NewRunSuiteCommand(registry *extension.Registry) *cobra.Command {
@@ -25,6 +26,7 @@ func NewRunSuiteCommand(registry *extension.Registry) *cobra.Command {
 		concurrencyFlags *flags.ConcurrencyFlags
 		junitPath        string
 		htmlPath         string
+		mirroredImages   string
 	}{
 		componentFlags:   flags.NewComponentFlags(),
 		outputFlags:      flags.NewOutputFlags(),
@@ -39,6 +41,9 @@ func NewRunSuiteCommand(registry *extension.Registry) *cobra.Command {
 			"development use. Ginkgo tests are executed in parallel, controlled by --max-concurrency (default 10).",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := images.LoadMirroredImages(opts.mirroredImages); err != nil {
+				return err
+			}
 			ctx, cancelCause := context.WithCancelCause(context.Background())
 			defer cancelCause(errors.New("exiting"))
 
@@ -145,6 +150,7 @@ func NewRunSuiteCommand(registry *extension.Registry) *cobra.Command {
 		},
 	}
 	opts.componentFlags.BindFlags(cmd.Flags())
+	flags.BindMirroredImages(cmd.Flags(), &opts.mirroredImages)
 	opts.outputFlags.BindFlags(cmd.Flags())
 	opts.concurrencyFlags.BindFlags(cmd.Flags())
 	cmd.Flags().StringVarP(&opts.junitPath, "junit-path", "j", opts.junitPath, "write results to junit XML")

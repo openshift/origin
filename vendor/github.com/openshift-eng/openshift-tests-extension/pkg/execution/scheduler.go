@@ -61,16 +61,8 @@ func NewResourceScheduler[T any](units []*Unit[T], pools map[string]int) (*Resou
 			}
 		}
 		for _, u := range units {
-			for pool, demand := range u.Requirements.Pools {
-				capacity, ok := pools[pool]
-				switch {
-				case demand < 0:
-					return nil, fmt.Errorf("unit %q has negative demand (%d) for pool %q", u.Name, demand, pool)
-				case !ok:
-					return nil, fmt.Errorf("unit %q declares pool %q but no capacity defined for it", u.Name, pool)
-				case demand > capacity:
-					return nil, fmt.Errorf("unit %q demands %d units of pool %q but total capacity is %d", u.Name, demand, pool, capacity)
-				}
+			if err := ValidatePools(fmt.Sprintf("unit %q", u.Name), u.Requirements.Pools, pools); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -87,6 +79,26 @@ func NewResourceScheduler[T any](units []*Unit[T], pools map[string]int) (*Resou
 		s.poolAvailable = maps.Clone(pools)
 	}
 	return s, nil
+}
+
+// ValidatePools checks the pool demands of one test or unit against the configured capacities: every demand
+// must be non-negative, name a configured pool and fit in its capacity. owner names the test or unit in
+// errors, for example `test "x"`. Validate each test before merging requirements: a negative demand would
+// disappear under another member's positive demand for the same pool.
+func ValidatePools(owner string, demands, capacity map[string]int) error {
+	for _, pool := range slices.Sorted(maps.Keys(demands)) {
+		demand := demands[pool]
+		poolCapacity, ok := capacity[pool]
+		switch {
+		case demand < 0:
+			return fmt.Errorf("%s has negative demand (%d) for pool %q", owner, demand, pool)
+		case !ok:
+			return fmt.Errorf("%s declares pool %q but no capacity defined for it", owner, pool)
+		case demand > poolCapacity:
+			return fmt.Errorf("%s demands %d units of pool %q but total capacity is %d", owner, demand, pool, poolCapacity)
+		}
+	}
+	return nil
 }
 
 // Snapshot returns the current state of the scheduler.

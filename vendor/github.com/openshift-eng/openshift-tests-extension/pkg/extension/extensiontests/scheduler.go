@@ -131,29 +131,16 @@ func newScheduler(tests []*ExtensionTestSpec, grouped bool, opts ...SchedulerOpt
 		opt(ts)
 	}
 
-	// Validate each spec before merging: a negative demand would disappear under another member's
-	// positive demand for the same pool.
+	// Validate each spec before merging (see execution.ValidatePools). Pool capacities are validated by
+	// execution.NewResourceScheduler.
 	if ts.poolCapacity != nil {
-		for pool, capacity := range ts.poolCapacity {
-			if capacity < 0 {
-				return nil, fmt.Errorf("pool %q has negative capacity (%d)", pool, capacity)
-			}
-		}
 		for _, t := range tests {
+			if err := execution.ValidatePools(fmt.Sprintf("test %q", t.Name), t.Resources.ResourcePools, ts.poolCapacity); err != nil {
+				return nil, err
+			}
 			for pool, demand := range t.Resources.ResourcePools {
-				if demand < 0 {
-					return nil, fmt.Errorf("test %q has negative demand (%d) for pool %q", t.Name, demand, pool)
-				}
 				if demand == 0 {
 					fmt.Fprintf(os.Stderr, "[scheduler] WARNING: test %q declares zero demand for pool %q (likely misconfiguration)\n", t.Name, pool)
-				}
-				poolCap, ok := ts.poolCapacity[pool]
-				if !ok {
-					return nil, fmt.Errorf("test %q declares pool %q but no capacity defined for it", t.Name, pool)
-				}
-				if demand > poolCap {
-					return nil, fmt.Errorf("test %q demands %d units of pool %q but total capacity is %d",
-						t.Name, demand, pool, poolCap)
 				}
 			}
 		}

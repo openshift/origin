@@ -16,7 +16,7 @@ type TestSpec interface {
 	// OrderedContainer returns info about the outermost Ordered container of the spec,
 	// and false when the spec is not in an Ordered container.
 	OrderedContainer() (OrderedContainerInfo, bool)
-	// LeafNodeLocation identifies the It even when teardown nodes follow it.
+	// LeafNodeLocation returns the source location Ginkgo records for the spec's It node.
 	LeafNodeLocation() CodeLocation
 	CodeLocations() []CodeLocation
 	Text() string

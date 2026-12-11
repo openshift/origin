@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/dbtime"
+	"github.com/openshift-eng/openshift-tests-extension/pkg/flags"
+	"github.com/openshift-eng/openshift-tests-extension/pkg/images"
 )
 
 // parentGracePeriod is extra time the parent waits beyond the child's
@@ -34,10 +36,7 @@ func SpawnProcessToRunTestWithEnv(ctx context.Context, testName string, timeout 
 // SpawnProcessToRunSpec runs the registered name in its owning component.
 func SpawnProcessToRunSpec(ctx context.Context, spec *ExtensionTestSpec) *ExtensionTestResult {
 	testName := spec.Name
-	args := []string{"run-test", "--output=json", fmt.Sprintf("--timeout=%s", spec.Timeout)}
-	if spec.Source != "" {
-		args = append(args, "--component", spec.Source)
-	}
+	args := runTestArgs(JSON, spec.Timeout, spec.Source)
 	stdout, stderr, start, end, cmdErr := runChild(ctx, spec.Timeout, spec.Env, append(args, testName))
 	// A child may exit nonzero after writing its result. A failed record explains that exit.
 	subcommandResult, parseErr := newTestResultFromOutput(stdout)
@@ -62,15 +61,23 @@ func SpawnProcessToRunTest(ctx context.Context, testName string, timeout time.Du
 // (`run-test --require-group`) and returns exactly one result per requested name, in request order.
 // A member without a (valid) report becomes a failure that carries the child's output.
 func spawnProcessToRunGroup(ctx context.Context, members ExtensionTestSpecs, timeout time.Duration, env map[string]string) []*ExtensionTestResult {
-	args := []string{"run-test", "--output=jsonl", fmt.Sprintf("--timeout=%s", timeout), "--require-group"}
-	if members[0].Source != "" {
-		args = append(args, "--component", members[0].Source)
-	}
+	args := append(runTestArgs(JSONL, timeout, members[0].Source), "--require-group")
 	for _, member := range members {
 		args = append(args, "-n", member.Name)
 	}
 	stdout, stderr, start, end, cmdErr := runChild(ctx, timeout, env, args)
 	return DecodeGroupResults(members, stdout.Bytes(), stderr.Bytes(), cmdErr, start, end)
+}
+
+func runTestArgs(format ResultFormat, timeout time.Duration, component string) []string {
+	args := []string{"run-test", "--output=" + string(format), fmt.Sprintf("--timeout=%s", timeout)}
+	if component != "" {
+		args = append(args, "--component", component)
+	}
+	if path := images.MirroredImagesPath(); path != "" {
+		args = append(args, "--"+flags.MirroredImagesFlag, path)
+	}
+	return args
 }
 
 // runChild re-executes the current binary with args and waits for it. The parent interrupts the child
@@ -125,30 +132,18 @@ func runChild(ctx context.Context, timeout time.Duration, env map[string]string,
 	return stdout, stderr, start, time.Now().UTC(), cmdErr
 }
 
-// DecodeGroupResults returns one result per selected member in request order.
-// Only stdout carries JSONL records. Both streams are retained for diagnostics.
+// DecodeGroupResults turns the output of a group child into exactly one result per requested member, in
+// request order. Only stdout carries JSONL records; both streams are kept for diagnostics.
+//
+//  1. A member keeps its record when stdout has exactly one record for its name, with a known outcome.
+//     The listing supplies the lifecycle and the child's window fills in missing timestamps.
+//  2. Any other member (no record, several records, an unknown outcome) fails with the child's output.
+//  3. Records for names that were not requested can't be attributed to a member. They are reported on
+//     the failures of rule 2, or fail every member when there are none.
+//  4. A child that exits unsuccessfully although every member has a valid record and none is a blocking
+//     failure fails every member: the exit status is the only sign that something went wrong.
 func DecodeGroupResults(members ExtensionTestSpecs, stdout, stderr []byte, cmdErr error, start, end time.Time) []*ExtensionTestResult {
-	requested := make(map[string]bool, len(members))
-	for _, m := range members {
-		requested[m.Name] = true
-	}
-	records := make(map[string][]*ExtensionTestResult)
-	var unexpected []string
-	for line := range bytes.SplitSeq(stdout, []byte("\n")) {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 || line[0] != '{' {
-			continue
-		}
-		var r ExtensionTestResult
-		if json.Unmarshal(line, &r) != nil || r.Name == "" || r.Result == "" {
-			continue
-		}
-		if !requested[r.Name] {
-			unexpected = append(unexpected, r.Name)
-			continue
-		}
-		records[r.Name] = append(records[r.Name], &r)
-	}
+	records, unexpected := parseGroupRecords(members, stdout)
 
 	failure := func(m *ExtensionTestSpec, problem string) *ExtensionTestResult {
 		r := newTestResult(m.Name, ResultFailed, start, end, bytes.NewBuffer(stdout), bytes.NewBuffer(stderr))
@@ -166,60 +161,94 @@ func DecodeGroupResults(members ExtensionTestSpecs, stdout, stderr []byte, cmdEr
 
 	results := make([]*ExtensionTestResult, len(members))
 	var protocolFailures []int
-	var terminalFailure bool
+	blockingFailure := false
 	for i, m := range members {
-		var problem string
-		switch found := records[m.Name]; len(found) {
-		case 0:
-			problem = "the group child produced no result for the test"
-		case 1:
-			r := found[0]
-			switch r.Result {
-			case ResultPassed, ResultFailed, ResultSkipped:
-				if m.Lifecycle != "" {
-					r.Lifecycle = m.Lifecycle
-				}
-				if r.StartTime == nil {
-					r.StartTime = dbtime.Ptr(start)
-				}
-				if r.EndTime == nil {
-					r.EndTime = dbtime.Ptr(end)
-				}
-				if r.Duration == 0 {
-					r.Duration = time.Time(*r.EndTime).Sub(time.Time(*r.StartTime)).Milliseconds()
-				}
-				results[i] = r
-				terminalFailure = terminalFailure || (r.Result == ResultFailed && r.Lifecycle.IsTerminal())
-				continue
-			default:
-				problem = fmt.Sprintf("the group child produced an invalid result type %q for the test", r.Result)
-			}
-		default:
-			problem = fmt.Sprintf("the group child produced %d results for the test", len(found))
+		r, problem := acceptRecord(m, records[m.Name], start, end)
+		if problem != "" {
+			results[i] = failure(m, problem)
+			protocolFailures = append(protocolFailures, i)
+			continue
 		}
-		results[i] = failure(m, problem)
-		protocolFailures = append(protocolFailures, i)
+		results[i] = r
+		blockingFailure = blockingFailure || (r.Result == ResultFailed && r.Lifecycle.IsTerminal())
 	}
 
 	var problem string
-	if len(unexpected) > 0 {
+	switch {
+	case len(unexpected) > 0:
 		problem = "the group child reported unrequested tests: " + strings.Join(unexpected, ", ")
-	} else if cmdErr != nil && !terminalFailure && len(protocolFailures) == 0 {
+	case cmdErr != nil && !blockingFailure && len(protocolFailures) == 0:
 		problem = "the group child exited unsuccessfully without reporting a blocking failure"
 	}
-	if problem != "" {
-		if len(protocolFailures) > 0 {
-			for _, i := range protocolFailures {
-				results[i].Error += "\n" + problem
-			}
-		} else {
-			// A group-wide protocol failure cannot be attributed to a particular member.
-			for i, m := range members {
-				results[i] = failure(m, problem)
-			}
+	switch {
+	case problem == "":
+	case len(protocolFailures) > 0:
+		for _, i := range protocolFailures {
+			results[i].Error += "\n" + problem
+		}
+	default:
+		for i, m := range members {
+			results[i] = failure(m, problem)
 		}
 	}
 	return results
+}
+
+// parseGroupRecords collects the result records on stdout by requested name, and the names of records
+// nobody requested. Log lines and JSON without result fields are ignored.
+func parseGroupRecords(members ExtensionTestSpecs, stdout []byte) (records map[string][]*ExtensionTestResult, unexpected []string) {
+	requested := make(map[string]bool, len(members))
+	for _, m := range members {
+		requested[m.Name] = true
+	}
+	records = make(map[string][]*ExtensionTestResult)
+	for line := range bytes.SplitSeq(stdout, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 || line[0] != '{' {
+			continue
+		}
+		var r ExtensionTestResult
+		if json.Unmarshal(line, &r) != nil || r.Name == "" || r.Result == "" {
+			continue
+		}
+		if !requested[r.Name] {
+			unexpected = append(unexpected, r.Name)
+			continue
+		}
+		records[r.Name] = append(records[r.Name], &r)
+	}
+	return records, unexpected
+}
+
+// acceptRecord returns the member's result when found holds exactly one record with a known outcome, and
+// otherwise the problem that makes the member fail.
+func acceptRecord(m *ExtensionTestSpec, found []*ExtensionTestResult, start, end time.Time) (*ExtensionTestResult, string) {
+	switch len(found) {
+	case 0:
+		return nil, "the group child produced no result for the test"
+	case 1:
+	default:
+		return nil, fmt.Sprintf("the group child produced %d results for the test", len(found))
+	}
+	r := found[0]
+	switch r.Result {
+	case ResultPassed, ResultFailed, ResultSkipped:
+	default:
+		return nil, fmt.Sprintf("the group child produced an invalid result type %q for the test", r.Result)
+	}
+	if m.Lifecycle != "" {
+		r.Lifecycle = m.Lifecycle
+	}
+	if r.StartTime == nil {
+		r.StartTime = dbtime.Ptr(start)
+	}
+	if r.EndTime == nil {
+		r.EndTime = dbtime.Ptr(end)
+	}
+	if r.Duration == 0 {
+		r.Duration = time.Time(*r.EndTime).Sub(time.Time(*r.StartTime)).Milliseconds()
+	}
+	return r, ""
 }
 
 // handleSubprocessResult validates the result type from a parsed subprocess output.

@@ -91,6 +91,12 @@ func (g *orderedGroup) add(testCase *ext.ExtensionTestSpec, spec types.TestSpec)
 			testCase.Name, g.info.Name)
 	}
 	g.names.Insert(testCase.Name)
+	// A blocking member skipped after an informing failure would silently not run, so a group has one
+	// lifecycle.
+	if len(g.members) > 0 && g.members[0].test.Lifecycle != testCase.Lifecycle {
+		return fmt.Errorf("%q: ordered group %q mixes lifecycles %q and %q; put the lifecycle label on the group container",
+			testCase.Name, g.info.Name, g.members[0].test.Lifecycle, testCase.Lifecycle)
+	}
 
 	g.members = append(g.members, groupMember{
 		test:         testCase,
@@ -108,61 +114,63 @@ func (g *orderedGroup) run(ctx context.Context, tests ext.ExtensionTestSpecs) []
 	for i, test := range tests {
 		positions[test] = i
 	}
-
-	// Walking g.members keeps definition order, whatever the order of tests.
-	var members []groupMember
-	var ginkgoSpecs []types.TestSpec
-	for _, m := range g.members {
-		if _, requested := positions[m.test]; requested {
-			members = append(members, m)
-			ginkgoSpecs = append(ginkgoSpecs, m.spec)
-		}
+	members := g.requested(positions)
+	specs := make([]types.TestSpec, len(members))
+	for i, m := range members {
+		specs[i] = m.spec
 	}
-
-	suite, err := g.runner.runSpecGroup(ctx, ginkgoSpecs)
-	pool := newReportPool(suite.SpecReports)
-	suiteFailure := strings.Join(suite.SpecialSuiteFailureReasons, "; ")
-	hasFailure := false
 
 	results := make([]*ext.ExtensionTestResult, len(tests))
-	var failed *ext.ExtensionTestSpec
+	if len(members) == 0 {
+		return results
+	}
+	report, err := g.runner.runSpecGroup(ctx, specs)
+	if err != nil {
+		for _, m := range members {
+			results[positions[m.test]] = &ext.ExtensionTestResult{Result: ext.ResultFailed, Error: fmt.Sprintf("couldn't run ginkgo group: %v", err)}
+		}
+		return results
+	}
+	pool := newReportPool(report.SpecReports)
 	for _, m := range members {
-		var result *ext.ExtensionTestResult
-		if err != nil {
-			result = &ext.ExtensionTestResult{Result: ext.ResultFailed, Error: fmt.Sprintf("couldn't run ginkgo group: %v", err)}
-		} else if report := pool.take(m); report != nil {
-			result = groupReportToResult(m.test.Name, report)
-			if !suite.SuiteSucceeded && suiteFailure != "" && report.State == types.SpecStateSkipped && report.NumAttempts == 0 && report.Failure.Message == "" {
-				result.Result = ext.ResultFailed
-				result.Error = suiteFailure
-			}
-			if result.Result == ext.ResultFailed {
-				failed = m.test
-			} else if failed != nil && !failed.Lifecycle.IsTerminal() && m.test.Lifecycle.IsTerminal() && skippedAfterOrderedFailure(report) {
-				result.Result = ext.ResultFailed
-				result.Error = fmt.Sprintf("blocking test could not run because informing member %q failed: %s", failed.Name, report.Failure.Message)
-			}
-		}
-		results[positions[m.test]] = result
-		hasFailure = hasFailure || result == nil || result.Result == ext.ResultFailed
-	}
-	// A suite failure outside any member still has to reach the parent.
-	if !suite.SuiteSucceeded && suiteFailure != "" && !hasFailure {
-		for _, result := range results {
-			if result != nil {
-				result.Result, result.Error = ext.ResultFailed, suiteFailure
-			}
+		if r := pool.take(m); r != nil {
+			results[positions[m.test]] = groupReportToResult(m.test.Name, r)
 		}
 	}
+	failOnUnattributedSuiteFailure(report, results)
 	return results
 }
 
-// Ginkgo emits these synthetic skips before attempting the next It. An explicit
-// Skip in a running member has an attempt, even if it uses the same message.
-func skippedAfterOrderedFailure(report *types.SpecReport) bool {
-	return report.State == types.SpecStateSkipped && report.NumAttempts == 0 &&
-		(report.Failure.Message == "Spec skipped because an earlier spec in an ordered container failed" ||
-			report.Failure.Message == "Spec skipped because a BeforeAll node failed")
+// requested returns the members whose test is in positions, in definition order.
+func (g *orderedGroup) requested(positions map[*ext.ExtensionTestSpec]int) []groupMember {
+	var members []groupMember
+	for _, m := range g.members {
+		if _, ok := positions[m.test]; ok {
+			members = append(members, m)
+		}
+	}
+	return members
+}
+
+// failOnUnattributedSuiteFailure makes a suite-level failure (a timeout or interrupt between specs, or a
+// failing suite node) reach the parent. Ginkgo doesn't attribute it to a member, and the members it
+// prevented from starting are reported as skipped. When no member failed, every member is failed with
+// the suite's reason; otherwise the member failure already fails the group.
+func failOnUnattributedSuiteFailure(report types.Report, results []*ext.ExtensionTestResult) {
+	reason := strings.Join(report.SpecialSuiteFailureReasons, "; ")
+	if report.SuiteSucceeded || reason == "" {
+		return
+	}
+	for _, r := range results {
+		if r != nil && r.Result == ext.ResultFailed {
+			return
+		}
+	}
+	for _, r := range results {
+		if r != nil {
+			r.Result, r.Error = ext.ResultFailed, reason
+		}
+	}
 }
 
 // groupReportToResult converts the report of a group member, keeping the report's own start and end time.

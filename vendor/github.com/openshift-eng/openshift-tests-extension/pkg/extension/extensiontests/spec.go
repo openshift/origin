@@ -230,33 +230,9 @@ func (specs ExtensionTestSpecs) Run(ctx context.Context, w ResultWriter, maxConc
 	})
 }
 
-// SharedGroup returns the group when there are at least two specs and all of them are members of the
-// same runnable group. Otherwise it returns nil.
-func (specs ExtensionTestSpecs) SharedGroup() *Group {
-	if len(specs) < 2 {
-		return nil
-	}
-	group := specs[0].groupOrNil()
-	if !group.Runnable() {
-		return nil
-	}
-	for _, spec := range specs {
-		if spec.groupOrNil() != group {
-			return nil
-		}
-	}
-	return group
-}
-
-func (s *ExtensionTestSpec) groupOrNil() *Group {
-	if s == nil {
-		return nil
-	}
-	return s.Group
-}
-
 // RequireGroup validates a dispatched group request (`run-test --require-group`). The specs must be two
-// or more distinct members of one runnable group.
+// or more distinct members of one runnable group, with one lifecycle: the members after a failure are
+// skipped, so a blocking member after an informing one could silently not run.
 func (specs ExtensionTestSpecs) RequireGroup() (*Group, error) {
 	if len(specs) < 2 {
 		return nil, fmt.Errorf("a group needs at least two tests, got %d", len(specs))
@@ -270,15 +246,15 @@ func (specs ExtensionTestSpecs) RequireGroup() (*Group, error) {
 	}
 	names := make(map[string]bool, len(specs))
 	for _, spec := range specs {
-		if spec.Source != specs[0].Source {
-			return nil, fmt.Errorf("group %q spans components %q and %q", first.Name, specs[0].Source, spec.Source)
-		}
 		if names[spec.Name] {
 			return nil, fmt.Errorf("group %q repeats name %q", first.Name, spec.Name)
 		}
 		names[spec.Name] = true
 		if spec.Group != first {
 			return nil, fmt.Errorf("tests %q and %q are not members of the same group", specs[0].Name, spec.Name)
+		}
+		if spec.Lifecycle != specs[0].Lifecycle {
+			return nil, fmt.Errorf("group %q mixes lifecycles %q and %q", first.Name, specs[0].Lifecycle, spec.Lifecycle)
 		}
 	}
 	if !first.Runnable() {
@@ -287,7 +263,7 @@ func (specs ExtensionTestSpecs) RequireGroup() (*Group, error) {
 	return first, nil
 }
 
-// RunGroup runs the specs, which must all be members of one runnable group (see SharedGroup), together in
+// RunGroup runs the specs, which must all be members of one runnable group (see RequireGroup), together in
 // this process with a single call of the group's runner, so state shared by the group is set up once. It is
 // the child role: it never spawns. BeforeAll and AfterAll run once, BeforeEach for every member before the
 // group starts, and AfterEach for every member after it has finished. BeforeSpawn doesn't run. A member
@@ -455,9 +431,10 @@ func (r *resultRecorder) publish(spec *ExtensionTestSpec, res *ExtensionTestResu
 	r.results <- res
 }
 
-// finishGroupMember completes the result of a group member: a missing result becomes a failure, the
-// lifecycle and timestamps are finalised, failures are counted before the AfterEach hooks can change the
-// result, and the result is published. Timestamps the runner set are kept.
+// finishGroupMember completes and publishes the result of a group member. A missing result becomes a
+// failure. The AfterEach hooks see the member's name, lifecycle and timestamps (the runner's own timestamps
+// are kept). Failures are counted on the result as published, so the exit code of a group child always
+// agrees with the records its parent decodes.
 func (r *resultRecorder) finishGroupMember(spec *ExtensionTestSpec, res *ExtensionTestResult, start, end time.Time) {
 	if res == nil {
 		res = &ExtensionTestResult{
@@ -465,18 +442,15 @@ func (r *resultRecorder) finishGroupMember(spec *ExtensionTestSpec, res *Extensi
 			Error:  fmt.Sprintf("group %q produced no result for test %q", spec.groupName(), spec.Name),
 		}
 	}
-	// Report under the member's name, also to AfterEach, including for the failures created here.
 	res.Name = spec.Name
 	finalizeResult(res, spec, start, end)
 	if res.Duration == 0 {
 		res.Duration = time.Time(*res.EndTime).Sub(time.Time(*res.StartTime)).Milliseconds()
 	}
-	// Both parents derive suite status from these records. Hooks can enrich the
-	// diagnostics, but the runner owns the member's outcome and lifecycle.
-	outcome := res.Result
-	r.count(res)
 	runAfterEach(spec, res)
-	res.Result, res.Lifecycle = outcome, spec.Lifecycle
+	// A hook may have changed the result. Restore the registered lifecycle (publish restores the name).
+	finalizeResult(res, spec, start, end)
+	r.count(res)
 	r.publish(spec, res)
 }
 

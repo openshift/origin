@@ -889,10 +889,10 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/subosito/gotenv v1.4.1 h1:jyEFiXpy21Wm81FBN71l9VoMMV8H8jG+qIK3GCpY6Qs=
 github.com/subosito/gotenv v1.4.1/go.mod h1:ayKnFf/c6rvx/2iiLrJUk1e6plDbT3edrFNGqEflhK0=
-github.com/tchap/onsi-ginkgo/v2 v2.0.0-20261210162940-55a299394bcb h1:xkUdfVQeXzS8N26d1wW7Rmq0MCwj6g3P1e2c0HQkI/Q=
-github.com/tchap/onsi-ginkgo/v2 v2.0.0-20261210162940-55a299394bcb/go.mod h1:+aXOY+vzZ5mu2iI2HpTZUPmM//oQfsNFX6gU9kNcA44=
-github.com/tchap/openshift-tests-extension v0.0.0-20261210163337-01dcad272226 h1:2c2qX/4T+oI5zfAeGwjRunQGJRcOg6wOq+yicvh+VRM=
-github.com/tchap/openshift-tests-extension v0.0.0-20261210163337-01dcad272226/go.mod h1:vaof5aSGMmZiPrzP1oCCqr41gLoepS9FWWTKEptihxI=
+github.com/tchap/onsi-ginkgo/v2 v2.0.0-20261211123136-6adc518d95d7 h1:DE7OHr58Jqpes5bApQquvQ5HynG9oD2LVuCE4RSjGpU=
+github.com/tchap/onsi-ginkgo/v2 v2.0.0-20261211123136-6adc518d95d7/go.mod h1:+aXOY+vzZ5mu2iI2HpTZUPmM//oQfsNFX6gU9kNcA44=
+github.com/tchap/openshift-tests-extension v0.0.0-20261211140509-075a19e0eb64 h1:N0Qmz9SJyS3UQDC0OTa/Yi2jM5Kc09NDPV1QxMXvuZk=
+github.com/tchap/openshift-tests-extension v0.0.0-20261211140509-075a19e0eb64/go.mod h1:vuENyHPXMFAiUo1x8jzAZIZdy/VEguS4SBnBao8DQ+I=
 github.com/tecbiz-ch/nutanix-go-sdk v0.1.15 h1:ZT5I6OFGswvMceujUE10ZXPNnT5UQIW9gAX4FEFK6Ds=
 github.com/tecbiz-ch/nutanix-go-sdk v0.1.15/go.mod h1:wpqz3KCR/I3t/IGzZiFOy6ZRcz1IcR0hzAVbj0UJ388=
 github.com/tidwall/gjson v1.14.2/go.mod h1:/wbyibRr2FHMks5tjHJ5F8dMZh3AcwJEMf5vlfC0lxk=
