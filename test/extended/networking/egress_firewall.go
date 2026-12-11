@@ -69,7 +69,10 @@ var _ = g.Describe("[sig-network][Feature:EgressFirewall]", func() {
 	)
 
 	noegFwoc := exutil.NewCLIWithPodSecurityLevel(noEgressFWE2E, admissionapi.LevelBaseline)
-	g.It("egressFirewall should have no impact outside its namespace", func(ctx g.SpecContext) {
+	g.It("egressFirewall should have no impact outside its namespace", func(specCtx g.SpecContext) {
+		egFwoc.SkipNamespaceDumpOnFailure()
+		noegFwoc.SkipNamespaceDumpOnFailure()
+		ctx := klog.NewContext(specCtx, logr.Discard())
 		network, err := egFwoc.AdminConfigClient().ConfigV1().Networks().Get(ctx, "cluster", metav1.GetOptions{})
 		if err != nil {
 			e2e.Failf("could not read the cluster network configuration")
@@ -111,22 +114,13 @@ var _ = g.Describe("[sig-network][Feature:EgressFirewall]", func() {
 				e2e.Failf("could not configure node placement in the %s namespace", client.role)
 			}
 		}
-		server, err := egFwf.ClientSet.CoreV1().Pods(egFwf.Namespace.Name).Create(ctx, &kapiv1.Pod{
+		serverPod := &kapiv1.Pod{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "egress-firewall-server-"},
 			Spec: kapiv1.PodSpec{
 				// Serve the selected node InternalIP outside the pod and service CIDRs.
 				HostNetwork:                  true,
 				AutomountServiceAccountToken: ptr.To(false),
 				RestartPolicy:                kapiv1.RestartPolicyNever,
-				Affinity: &kapiv1.Affinity{NodeAffinity: &kapiv1.NodeAffinity{
-					RequiredDuringSchedulingIgnoredDuringExecution: &kapiv1.NodeSelector{
-						NodeSelectorTerms: []kapiv1.NodeSelectorTerm{{
-							MatchFields: []kapiv1.NodeSelectorRequirement{{
-								Key: "metadata.name", Operator: kapiv1.NodeSelectorOpIn, Values: []string{serverNode.Name},
-							}},
-						}},
-					},
-				}},
 				Containers: []kapiv1.Container{{
 					Name:  "http",
 					Image: image.LocationFor(egressFWTestImage),
@@ -139,7 +133,9 @@ var _ = g.Describe("[sig-network][Feature:EgressFirewall]", func() {
 					}},
 				}},
 			},
-		}, metav1.CreateOptions{})
+		}
+		frameworkpod.SetNodeAffinity(&serverPod.Spec, serverNode.Name)
+		server, err := egFwf.ClientSet.CoreV1().Pods(egFwf.Namespace.Name).Create(ctx, serverPod, metav1.CreateOptions{})
 		if err != nil {
 			e2e.Failf("could not create the HTTP fixture pod")
 		}
@@ -149,7 +145,9 @@ var _ = g.Describe("[sig-network][Feature:EgressFirewall]", func() {
 		g.By("starting the protected and control clients on the same node")
 		for _, client := range clients {
 			f := client.cli.KubeFramework()
-			if err := launchTestEgressFwPod(f, clientNode.Name, clientPod); err != nil {
+			pod := newEgressFirewallClientPod(clientPod)
+			frameworkpod.SetNodeAffinity(&pod.Spec, clientNode.Name)
+			if _, err := f.ClientSet.CoreV1().Pods(f.Namespace.Name).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
 				e2e.Failf("could not create the %s client pod", client.role)
 			}
 			waitForEgressFirewallFixtureReady(ctx, f, clientPod, client.role+" client")
@@ -206,7 +204,7 @@ var _ = g.Describe("[sig-network][Feature:EgressFirewall]", func() {
 })
 
 func egressFirewallFixtureNodes(nodes []kapiv1.Node) []*kapiv1.Node {
-	var candidates, preferred []*kapiv1.Node
+	var preferred, fallback []*kapiv1.Node
 	for i := range nodes {
 		node := &nodes[i]
 		if node.Spec.Unschedulable || !e2enode.IsConditionSetAsExpectedSilent(node, kapiv1.NodeReady, true) ||
@@ -217,18 +215,19 @@ func egressFirewallFixtureNodes(nodes []kapiv1.Node) []*kapiv1.Node {
 		}) {
 			continue
 		}
-		candidates = append(candidates, node)
 		_, master := node.Labels["node-role.kubernetes.io/master"]
 		_, controlPlane := node.Labels["node-role.kubernetes.io/control-plane"]
 		_, infra := node.Labels["node-role.kubernetes.io/infra"]
 		if !master && !controlPlane && !infra {
 			preferred = append(preferred, node)
+		} else {
+			fallback = append(fallback, node)
 		}
 	}
 	if len(preferred) >= 2 {
 		return preferred
 	}
-	return candidates
+	return append(preferred, fallback...)
 }
 
 // Use the node's primary network instead of a pod IP or a Service. With the
@@ -557,8 +556,15 @@ func deleteTestEgressFw(f *e2e.Framework) error {
 }
 
 func launchTestEgressFwPod(f *e2e.Framework, nodeName string, podName string) error {
+	pod := newEgressFirewallClientPod(podName)
+	pod.Spec.NodeName = nodeName
+	_, err := f.ClientSet.CoreV1().Pods(f.Namespace.Name).Create(context.Background(), pod, metav1.CreateOptions{})
+	return err
+}
+
+func newEgressFirewallClientPod(podName string) *kapiv1.Pod {
 	contName := fmt.Sprintf("%s-container", podName)
-	pod := &kapiv1.Pod{
+	return &kapiv1.Pod{
 		TypeMeta: metav1.TypeMeta{
 			Kind: "Pod",
 		},
@@ -573,12 +579,9 @@ func launchTestEgressFwPod(f *e2e.Framework, nodeName string, podName string) er
 					Command: []string{"sleep", "1000"},
 				},
 			},
-			NodeName:      nodeName,
 			RestartPolicy: kapiv1.RestartPolicyNever,
 		},
 	}
-	_, err := f.ClientSet.CoreV1().Pods(f.Namespace.Name).Create(context.Background(), pod, metav1.CreateOptions{})
-	return err
 }
 
 func waitForTestEgressFwPod(f *e2e.Framework, podName string) (string, error) {
