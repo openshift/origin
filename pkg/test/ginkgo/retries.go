@@ -272,7 +272,7 @@ func createRetryStrategy(name string) (RetryStrategy, error) {
 }
 
 // writeRetryStatistics writes retry statistics to an autodl file for BigQuery upload
-func writeRetryStatistics(testAttempts map[string][]*testCase, retryStrategy RetryStrategy, junitDir string) error {
+func writeRetryStatistics(testAttempts map[*testCase][]*testCase, outcomes map[*testCase]RetryOutcome, retryStrategy RetryStrategy, junitDir string) error {
 	if len(testAttempts) == 0 {
 		// No retries occurred, nothing to write
 		return nil
@@ -307,7 +307,7 @@ func writeRetryStatistics(testAttempts map[string][]*testCase, retryStrategy Ret
 	}
 
 	// Process each test's retry attempts
-	for testName, attempts := range testAttempts {
+	for original, attempts := range testAttempts {
 		if len(attempts) == 0 {
 			continue
 		}
@@ -327,10 +327,8 @@ func writeRetryStatistics(testAttempts map[string][]*testCase, retryStrategy Ret
 			}
 		}
 
-		// Determine final outcome using the retry strategy
-		outcome := retryStrategy.DecideOutcome(attempts)
 		var finalOutcomeStr string
-		switch outcome {
+		switch outcomes[original] {
 		case RetryOutcomeFlaky:
 			finalOutcomeStr = "flaky"
 		case RetryOutcomeFail:
@@ -349,7 +347,7 @@ func writeRetryStatistics(testAttempts map[string][]*testCase, retryStrategy Ret
 
 		// Create row data
 		row := map[string]string{
-			"TestName":                           testName,
+			"TestName":                           original.name,
 			"RetryStrategy":                      retryStrategy.Name(),
 			"TotalAttempts":                      strconv.Itoa(totalAttempts),
 			"SuccessfulAttempts":                 strconv.Itoa(successfulAttempts),

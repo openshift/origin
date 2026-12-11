@@ -837,6 +837,7 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	if o.RetryStrategy.ShouldAttemptRetries(retryCandidates, suite) {
 		logrus.Infof("Using retry strategy: %s for %d failing tests", o.RetryStrategy.Name(), len(retryCandidates))
 		tests, retryCandidates, flaky = o.performRetries(testCtx, tests, retryCandidates, testRunnerContext, parallelism, testOutputConfig, abortFn)
+		_, _, skip, _ = summarizeTests(tests)
 	} else if len(retryCandidates) > 0 {
 		logrus.Infof("Retry strategy %s decided not to retry %d failing tests", o.RetryStrategy.Name(), len(retryCandidates))
 	}
@@ -1034,8 +1035,8 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 // performRetries implements retry behavior using the configured RetryStrategy
 // to determine retry eligibility, attempt limits, and when to stop retrying.
 func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*testCase, failing []*testCase, testRunnerContext *commandContext, parallelism int, testOutputConfig testOutputConfig, abortFn testAbortFunc) ([]*testCase, []*testCase, int) {
-	// Track attempts per test name
-	testAttempts := make(map[string][]*testCase)
+	// Names can repeat across binaries and --count occurrences.
+	testAttempts := make(map[*testCase][]*testCase)
 
 	// Initialize with original failed tests, checking strategy eligibility.
 	// NodeResource tests cannot be retried because the dedicated pool is
@@ -1047,7 +1048,7 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 		}
 		maxRetries := o.RetryStrategy.GetMaxRetries(test)
 		if maxRetries > 0 {
-			testAttempts[test.name] = []*testCase{test}
+			testAttempts[test] = []*testCase{test}
 			logrus.Infof("Test %s eligible for up to %d retries", test.name, maxRetries)
 		} else {
 			logrus.Warningf("Test %s not eligible for retries (strategy returned 0)", test.name)
@@ -1058,149 +1059,81 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 
 	q := newParallelTestQueue(testRunnerContext)
 
-	// Track which tests should no longer be retried
-	completedTests := sets.New[string]()
-
-	// Perform retry attempts using strategy to control retry behavior
-	for len(testAttempts) > len(completedTests) {
-		var retries []*testCase
-
-		// Check each test to see if it should continue retrying
-		for testName, attempts := range testAttempts {
-			// Skip tests that are already completed
-			if completedTests.Has(testName) {
+	stopped := sets.New[*testCase]()
+	for ctx.Err() == nil {
+		var retries, originals []*testCase
+		for original, attempts := range testAttempts {
+			if stopped.Has(original) || !o.RetryStrategy.ShouldContinue(original, attempts, len(attempts)+1) {
 				continue
 			}
-
-			originalFailure := attempts[0]
-			lastAttempt := attempts[len(attempts)-1]
-			nextAttemptNumber := len(attempts) + 1
-
-			if o.RetryStrategy.ShouldContinue(originalFailure, attempts, nextAttemptNumber) {
-				retry := lastAttempt.Retry()
-				retries = append(retries, retry)
-			} else {
-				// Strategy says stop retrying this test, but keep it in testAttempts for final processing
-				completedTests.Insert(testName)
-				logrus.Infof("Strategy decided to stop retrying test %s after %d attempts", testName, len(attempts))
-			}
+			retries = append(retries, attempts[len(attempts)-1].Retry())
+			originals = append(originals, original)
 		}
-
 		if len(retries) == 0 {
 			break
 		}
-
 		logrus.Infof("Retrying %d tests", len(retries))
-
-		// Execute retries
 		q.Execute(ctx, retries, parallelism, testOutputConfig, abortFn)
-
-		// Process results and update attempts
-		for _, retry := range retries {
-			if retry.flake {
-				// Skip flaky retries, keep original failure
-				fmt.Fprintf(o.Out, "Ignoring retry that returned a flake, original failure is authoritative for test: %s\n", retry.name)
+		for i, retry := range retries {
+			original := originals[i]
+			if !retry.success && !retry.failed && !retry.skipped {
+				// A cancelled or inconclusive retry cannot clear the original failure.
+				stopped.Insert(original)
 				continue
 			}
-
-			testAttempts[retry.name] = append(testAttempts[retry.name], retry)
-			// Don't add individual retry attempts to tests list yet - we'll decide later based on strategy outcome
+			testAttempts[original] = append(testAttempts[original], retry)
 		}
 	}
 
-	// Process final results
-	var finalFlaky []string
-	var finalSkipped []string
+	var finalFlaky, finalSkipped []string
 	var stillFailing []*testCase
-
-	for testName, attempts := range testAttempts {
-		// Use the retry strategy to determine the outcome
-		outcome := o.RetryStrategy.DecideOutcome(attempts)
-
-		switch outcome {
+	outcomes := make(map[*testCase]RetryOutcome)
+	replacements := make(map[*testCase]*testCase)
+	for _, original := range failing {
+		attempts := testAttempts[original]
+		if len(attempts) <= 1 || stopped.Has(original) || (ctx.Err() != nil && o.RetryStrategy.ShouldContinue(original, attempts, len(attempts)+1)) {
+			outcomes[original] = RetryOutcomeFail
+			stillFailing = append(stillFailing, original)
+			continue
+		}
+		outcomes[original] = o.RetryStrategy.DecideOutcome(attempts)
+		switch outcomes[original] {
 		case RetryOutcomeSkipped:
-			finalSkipped = append(finalSkipped, testName)
-
+			finalSkipped = append(finalSkipped, original.name)
+			for _, attempt := range attempts {
+				if attempt.skipped {
+					replacements[original] = attempt
+				}
+			}
 		case RetryOutcomeFlaky:
-			// Consider it flaky - add ALL attempts to tests slice
-			finalFlaky = append(finalFlaky, testName)
-			// Add all retry attempts to tests slice (excluding original which is already there)
-			for _, attempt := range attempts[1:] {
-				if !attempt.flake {
-					tests = append(tests, attempt)
-				}
-			}
-
+			finalFlaky = append(finalFlaky, original.name)
+			tests = append(tests, attempts[1:]...)
 		case RetryOutcomeFail:
-			rollupTest := o.createSingleFailureRollupTest(testName, attempts)
-
-			// Replace original failed test with rollup test
-			for i, t := range tests {
-				if t.name == testName {
-					tests[i] = rollupTest
-					break
-				}
-			}
-			stillFailing = append(stillFailing, rollupTest)
+			rollup := o.createSingleFailureRollupTest(original.name, attempts)
+			replacements[original] = rollup
+			stillFailing = append(stillFailing, rollup)
+		}
+	}
+	for i, t := range tests {
+		if replacement := replacements[t]; replacement != nil {
+			tests[i] = replacement
 		}
 	}
 
-	// Remove flaky tests from failing list
 	if len(finalFlaky) > 0 {
-		var withoutFlakes []*testCase
-	flakeLoop:
-		for _, t := range failing {
-			for _, f := range finalFlaky {
-				if t.name == f {
-					continue flakeLoop
-				}
-			}
-			withoutFlakes = append(withoutFlakes, t)
-		}
-		failing = withoutFlakes
 		sort.Strings(finalFlaky)
 		fmt.Fprintf(o.Out, "Flaky tests:\n\n%s\n\n", strings.Join(finalFlaky, "\n"))
 	}
-	failing = append(failing, stillFailing...)
-
-	// Write retry statistics to autodl file for any retry strategy (except none)
-	if o.RetryStrategy.Name() != "none" && len(o.JUnitDir) > 0 {
-		if err := writeRetryStatistics(testAttempts, o.RetryStrategy, o.JUnitDir); err != nil {
-			logrus.WithError(err).Error("Failed to write retry statistics autodl file")
-		}
-	}
-
-	// Handle skipped tests
 	if len(finalSkipped) > 0 {
-		var withoutPreconditionFailures []*testCase
-	testLoop:
-		for _, t := range tests {
-			for _, st := range finalSkipped {
-				if t.name == st && t.failed {
-					continue testLoop
-				}
-			}
-			withoutPreconditionFailures = append(withoutPreconditionFailures, t)
-		}
-		tests = withoutPreconditionFailures
-
-		var failingWithoutPreconditionFailures []*testCase
-	failingLoop:
-		for _, f := range failing {
-			for _, st := range finalSkipped {
-				if f.name == st {
-					continue failingLoop
-				}
-			}
-			failingWithoutPreconditionFailures = append(failingWithoutPreconditionFailures, f)
-		}
-		failing = failingWithoutPreconditionFailures
-
 		sort.Strings(finalSkipped)
 		fmt.Fprintf(o.Out, "Skipped tests that failed a precondition:\n\n%s\n\n", strings.Join(finalSkipped, "\n"))
 	}
-
-	return tests, failing, len(finalFlaky)
+	if o.RetryStrategy.Name() != "none" && len(o.JUnitDir) > 0 {
+		if err := writeRetryStatistics(testAttempts, outcomes, o.RetryStrategy, o.JUnitDir); err != nil {
+			logrus.WithError(err).Error("Failed to write retry statistics autodl file")
+		}
+	}
+	return tests, stillFailing, len(finalFlaky)
 }
 
 // createSingleFailureRollupTest creates a rollup test case combining all retry attempts. This is needed to produce a single failure
