@@ -94,12 +94,17 @@ func TestParsePortForwardEndpoint(t *testing.T) {
 func TestEtcdPortForwardHonorsDeadline(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if err := os.WriteFile(filepath.Join(dir, "oc"), []byte("#!/bin/sh\nexec /bin/sleep 3\n"), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "oc"), []byte("#!/bin/sh\nexec /bin/sleep 10\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
+	start := time.Now()
 	_, _, err := NewEtcdClientFactory(nil).NewEtcdClientWithContext(ctx)
+	// A context-insensitive subprocess can still report DeadlineExceeded after it exits.
+	if elapsed := time.Since(start); elapsed >= 5*time.Second {
+		t.Errorf("port-forward took %s; the deadline should stop the process before its 10s sleep ends", elapsed)
+	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("port-forward returned %v, want context deadline exceeded", err)
 	}
@@ -114,8 +119,13 @@ func TestEtcdPortForwardReapsProcessWhenItClosesStdout(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "oc"), []byte(fakeOC), 0700); err != nil {
 		t.Fatal(err)
 	}
+	start := time.Now()
 	if _, _, err := NewEtcdClientFactory(nil).NewEtcdClient(); err == nil {
 		t.Fatal("expected the port-forward startup to fail without an endpoint")
+	}
+	// Check this before the PID probe: the process also disappears after a natural exit.
+	if elapsed := time.Since(start); elapsed >= 5*time.Second {
+		t.Errorf("port-forward took %s; failed startup should stop the process before its 20s sleep ends", elapsed)
 	}
 	data, err := os.ReadFile(pidFile)
 	if err != nil {
