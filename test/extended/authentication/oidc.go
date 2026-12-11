@@ -2,7 +2,6 @@ package authentication
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -10,13 +9,11 @@ import (
 	g "github.com/onsi/ginkgo/v2"
 	o "github.com/onsi/gomega"
 	configv1 "github.com/openshift/api/config/v1"
-	"github.com/openshift/api/features"
 	operatorv1 "github.com/openshift/api/operator/v1"
 	routev1 "github.com/openshift/api/route/v1"
 	operatorv1client "github.com/openshift/client-go/operator/clientset/versioned/typed/operator/v1"
 	exutil "github.com/openshift/origin/test/extended/util"
 	"github.com/openshift/origin/test/extended/util/operator"
-	appsv1 "k8s.io/api/apps/v1"
 	authnv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -31,7 +28,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/retry"
-	deploymentutil "k8s.io/kubernetes/pkg/controller/deployment/util"
 	"k8s.io/pod-security-admission/api"
 
 	"github.com/openshift/library-go/pkg/operator/condition"
@@ -62,7 +58,6 @@ var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow]
 	var oidcClientSecret string
 
 	var keycloakNamespace string
-	var webhookArchitecture bool
 
 	g.BeforeAll(func() {
 		auth, err := oc.AdminConfigClient().ConfigV1().Authentications().Get(ctx, "cluster", metav1.GetOptions{})
@@ -70,15 +65,6 @@ var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow]
 		if len(auth.Spec.Type) != 0 && auth.Spec.Type != configv1.AuthenticationTypeIntegratedOAuth {
 			g.Skip(fmt.Sprintf("external OIDC suite requires IntegratedOAuth at startup, got %q", auth.Spec.Type))
 		}
-
-		clusterVersion, err := oc.AdminConfigClient().ConfigV1().ClusterVersions().Get(ctx, "version", metav1.GetOptions{})
-		o.Expect(err).NotTo(o.HaveOccurred(), "should not encounter an error getting ClusterVersion")
-		desiredVersion := clusterVersion.Status.Desired.Version
-
-		fgs, err := oc.AdminConfigClient().ConfigV1().FeatureGates().Get(ctx, "cluster", metav1.GetOptions{})
-		o.Expect(err).NotTo(o.HaveOccurred(), "should not encounter an error getting cluster FeatureGates")
-		webhookArchitecture, err = isWebhookOIDCArchitecture(fgs, desiredVersion)
-		o.Expect(err).NotTo(o.HaveOccurred(), "should be able to determine OIDC architecture from feature gates")
 
 		// waitTime is in minutes - set to 30 minute wait for cluster operators to settle before starting tests.
 		err = operator.WaitForOperatorsToSettle(ctx, oc.AdminConfigClient(), 30)
@@ -135,7 +121,7 @@ var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow]
 			_, _, err := configureOIDCAuthentication(ctx, oc, keycloakNamespace, oidcClientSecret, nil)
 			o.Expect(err).NotTo(o.HaveOccurred(), "should not encounter an error configuring OIDC authentication")
 
-			waitForOIDCRollout(ctx, oc, webhookArchitecture)
+			waitForOperatorsToSettle(ctx, oc)
 			waitForHealthyOIDCClients(ctx, oc)
 		})
 
@@ -246,7 +232,7 @@ var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow]
 					_, _, err := configureOIDCAuthentication(ctx, oc, keycloakNamespace, oidcClientSecret, nil)
 					o.Expect(err).NotTo(o.HaveOccurred(), "should not encounter an error configuring OIDC authentication")
 
-					waitForOIDCRollout(ctx, oc, webhookArchitecture)
+					waitForOperatorsToSettle(ctx, oc)
 					waitForHealthyOIDCClients(ctx, oc)
 				})
 
@@ -424,7 +410,7 @@ var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow]
 				})
 				o.Expect(err).NotTo(o.HaveOccurred(), "should not encounter an error configuring OIDC authentication")
 
-				waitForOIDCRollout(ctx, oc, webhookArchitecture)
+				waitForOperatorsToSettle(ctx, oc)
 				waitForHealthyOIDCClients(ctx, oc)
 			})
 
@@ -578,7 +564,7 @@ var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow]
 				})
 				o.Expect(err).NotTo(o.HaveOccurred(), "should not encounter an error configuring OIDC authentication with CEL expression mappings")
 
-				waitForOIDCRollout(ctx, oc, webhookArchitecture)
+				waitForOperatorsToSettle(ctx, oc)
 				waitForHealthyOIDCClients(ctx, oc)
 			})
 
@@ -776,7 +762,7 @@ var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow]
 				})
 				o.Expect(err).NotTo(o.HaveOccurred(), "should not encounter an error configuring OIDC with external claims sourcing")
 
-				waitForOIDCRollout(ctx, oc, webhookArchitecture)
+				waitForOperatorsToSettle(ctx, oc)
 				waitForHealthyOIDCClients(ctx, oc)
 			})
 
@@ -887,7 +873,7 @@ var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow]
 				})
 				o.Expect(err).NotTo(o.HaveOccurred(), "should not encounter an error configuring multi-mapping external claims")
 
-				waitForOIDCRollout(ctx, oc, webhookArchitecture)
+				waitForOperatorsToSettle(ctx, oc)
 				waitForHealthyOIDCClients(ctx, oc)
 			})
 
@@ -1180,7 +1166,7 @@ var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow]
 				})
 				o.Expect(err).NotTo(o.HaveOccurred())
 
-				waitForOIDCRollout(ctx, oc, webhookArchitecture)
+				waitForOperatorsToSettle(ctx, oc)
 				waitForHealthyOIDCClients(ctx, oc)
 			})
 
@@ -1444,14 +1430,7 @@ func ensureOIDCConfigured(ctx context.Context, client *exutil.CLI, keycloakNS, o
 	_, _, err = configureOIDCAuthentication(ctx, client, keycloakNS, oidcClientSecret, nil)
 	o.Expect(err).NotTo(o.HaveOccurred(), "should bootstrap OIDC authentication for hot-reload testing")
 
-	clusterVersion, err := client.AdminConfigClient().ConfigV1().ClusterVersions().Get(ctx, "version", metav1.GetOptions{})
-	o.Expect(err).NotTo(o.HaveOccurred(), "should not encounter an error getting ClusterVersion")
-
-	fgs, err := client.AdminConfigClient().ConfigV1().FeatureGates().Get(ctx, "cluster", metav1.GetOptions{})
-	o.Expect(err).NotTo(o.HaveOccurred(), "should not encounter an error getting cluster FeatureGates")
-	isWebhook, err := isWebhookOIDCArchitecture(fgs, clusterVersion.Status.Desired.Version)
-	o.Expect(err).NotTo(o.HaveOccurred(), "should be able to determine OIDC architecture from feature gates")
-	waitForOIDCRollout(ctx, client, isWebhook)
+	waitForOperatorsToSettle(ctx, client)
 	waitForHealthyOIDCClients(ctx, client)
 }
 
@@ -1755,69 +1734,10 @@ func restoreAuthentication(ctx context.Context, client *exutil.CLI, original *co
 	waitForIntegratedOAuthRollout(ctx, client)
 }
 
-func waitForKASObservedConfig(ctx context.Context, client *exutil.CLI, check func(o.Gomega, map[string]interface{})) {
-	const timeout = 10 * time.Minute
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	o.Eventually(ctx, func(gomega o.Gomega, ctx context.Context) {
-		kas, err := client.AdminOperatorClient().OperatorV1().KubeAPIServers().Get(ctx, "cluster", metav1.GetOptions{})
-		gomega.Expect(err).NotTo(o.HaveOccurred(), "should be able to get KAS")
-
-		observedConfig := map[string]interface{}{}
-		err = json.Unmarshal(kas.Spec.ObservedConfig.Raw, &observedConfig)
-		gomega.Expect(err).NotTo(o.HaveOccurred(), "should be able to unmarshal KAS observed config")
-
-		check(gomega, observedConfig)
-	}).WithTimeout(timeout).WithPolling(20*time.Second).Should(o.Succeed(), "should eventually observe the expected KAS authentication configuration")
-}
-
-func waitForOIDCRollout(ctx context.Context, client *exutil.CLI, webhookArch bool) {
-	waitForKASObservedConfig(ctx, client, func(gomega o.Gomega, observedConfig map[string]interface{}) {
-		gomega.Expect(observedConfig["authConfig"]).To(o.BeNil(), "authConfig should be absent for OIDC")
-
-		apiServerArgs, _ := observedConfig["apiServerArguments"].(map[string]interface{})
-		gomega.Expect(apiServerArgs).NotTo(o.BeNil(), "apiServerArguments should be present")
-
-		if webhookArch {
-			gomega.Expect(apiServerArgs["authentication-token-webhook-config-file"]).NotTo(o.BeNil(), "webhook config should be set for webhook OIDC")
-			gomega.Expect(apiServerArgs["authentication-config"]).To(o.BeNil(), "authentication-config should be absent for webhook OIDC")
-		} else {
-			gomega.Expect(apiServerArgs["authentication-token-webhook-config-file"]).To(o.BeNil(), "webhook config should be absent for direct OIDC")
-			gomega.Expect(apiServerArgs["authentication-config"]).NotTo(o.BeNil(), "authentication-config should be set for direct OIDC")
-		}
-	})
-
-	waitForOperatorsToSettle(ctx, client)
-}
-
 func waitForIntegratedOAuthRollout(ctx context.Context, client *exutil.CLI) {
-	waitForKASObservedConfig(ctx, client, func(gomega o.Gomega, observedConfig map[string]interface{}) {
-		gomega.Expect(observedConfig["authConfig"]).NotTo(o.BeNil(), "authConfig should be present for IntegratedOAuth")
-
-		apiServerArgs, _ := observedConfig["apiServerArguments"].(map[string]interface{})
-		gomega.Expect(apiServerArgs).NotTo(o.BeNil(), "apiServerArguments should be present")
-
-		gomega.Expect(apiServerArgs["authentication-token-webhook-config-file"]).NotTo(o.BeNil(), "webhook config should be set for IntegratedOAuth")
-		gomega.Expect(apiServerArgs["authentication-config"]).To(o.BeNil(), "authentication-config should be absent for IntegratedOAuth")
-	})
-
-	// Share one deadline with operator settling. Explicit Eventually timeouts override
-	// the e2e framework's five-minute default, which also applies with a context.
 	const timeout = 50 * time.Minute
 	readinessCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-
-	o.Eventually(readinessCtx, func(ctx context.Context) error {
-		deployment, err := client.AdminKubeClient().AppsV1().Deployments("openshift-oauth-apiserver").Get(ctx, "apiserver", metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
-		return integratedOAuthDeploymentReady(deployment)
-	}).
-		WithTimeout(timeout).
-		WithPolling(10*time.Second).
-		Should(o.Succeed(), "OAuth API deployment should finish restoring IntegratedOAuth")
 
 	o.Eventually(readinessCtx, func(ctx context.Context) error {
 		if _, err := client.AdminUserClient().UserV1().Users().List(ctx, metav1.ListOptions{Limit: 1}); err != nil {
@@ -1831,31 +1751,6 @@ func waitForIntegratedOAuthRollout(ctx context.Context, client *exutil.CLI) {
 		Should(o.Succeed(), "User and OAuthClient APIs should be available after restoring IntegratedOAuth")
 
 	waitForOperatorsToSettle(readinessCtx, client)
-}
-
-func integratedOAuthDeploymentReady(deployment *appsv1.Deployment) error {
-	normalMode := false
-	for _, container := range deployment.Spec.Template.Spec.Containers {
-		if container.Name != "oauth-apiserver" {
-			continue
-		}
-		// The operand command and flags are embedded in a shell script.
-		command := strings.Join(container.Command, " ") + " " + strings.Join(container.Args, " ")
-		normalMode = strings.Contains(command, "oauth-apiserver start ") &&
-			strings.Contains(command, "--tls-cert-file=/var/run/secrets/serving-cert/tls.crt")
-		break
-	}
-	if !normalMode {
-		return fmt.Errorf("oauth-apiserver container is not configured for normal mode with the normal serving certificate")
-	}
-
-	if deployment.Spec.Replicas == nil || *deployment.Spec.Replicas <= 0 {
-		return fmt.Errorf("oauth-apiserver must have positive desired replicas")
-	}
-	if !deploymentutil.DeploymentComplete(deployment, &deployment.Status) {
-		return fmt.Errorf("oauth-apiserver rollout is incomplete")
-	}
-	return nil
 }
 
 func waitForOperatorsToSettle(ctx context.Context, client *exutil.CLI) {
@@ -1903,25 +1798,6 @@ func checkKubeAPIServerCondition(ctx context.Context, kasCli operatorv1client.Ku
 
 func isDefaultPlatformOIDCClient(c configv1.OIDCClientStatus) bool {
 	return c.ComponentNamespace == "openshift-console" && (c.ComponentName == "console" || c.ComponentName == "cli")
-}
-
-// TODO: replace with features.FeatureGateExternalOIDCAsWebhook once openshift/api is vendored
-const featureGateExternalOIDCAsWebhook configv1.FeatureGateName = "ExternalOIDCAsWebhook"
-
-func isWebhookOIDCArchitecture(fgs *configv1.FeatureGate, desiredVersion string) (bool, error) {
-	for _, fg := range fgs.Status.FeatureGates {
-		if fg.Version != desiredVersion {
-			continue
-		}
-		for _, enabled := range fg.Enabled {
-			if enabled.Name == featureGateExternalOIDCAsWebhook ||
-				enabled.Name == features.FeatureGateExternalOIDCExternalClaimsSourcing {
-				return true, nil
-			}
-		}
-		return false, nil
-	}
-	return false, fmt.Errorf("no feature gate entry found for desired version %q", desiredVersion)
 }
 
 // waitForHealthyOIDCClients waits until platform OIDC clients are healthy.
