@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
+	"github.com/openshift-eng/openshift-tests-extension/pkg/dbtime"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 	g "github.com/openshift-eng/openshift-tests-extension/pkg/ginkgo"
@@ -490,18 +492,33 @@ func (b *TestBinary) ListTests(ctx context.Context, envFlags EnvironmentFlags) (
 // RunTests executes the named tests and returns the results.
 func (b *TestBinary) RunTests(ctx context.Context, timeout time.Duration, env []string,
 	names ...string) []*ExtensionTestResult {
+	members := make(extensiontests.ExtensionTestSpecs, len(names))
+	for i, name := range names {
+		members[i] = &extensiontests.ExtensionTestSpec{Name: name}
+	}
+	return b.RunTestSpecs(ctx, timeout, env, members)
+}
+
+// RunTestSpecs runs the given tests in one child. The listed lifecycles are kept on the
+// results, including on the failures synthesized for tests without a result.
+func (b *TestBinary) RunTestSpecs(ctx context.Context, timeout time.Duration, env []string, members extensiontests.ExtensionTestSpecs) []*ExtensionTestResult {
+	if len(members) == 0 {
+		return nil
+	}
+	names := members.Names()
 	var results []*ExtensionTestResult
-	expectedTests := sets.New[string](names...)
 	binName := filepath.Base(b.binaryPath)
 
 	// Configure EXTENSION_ARTIFACTS_DIR -- extension is responsible for MkdirAll if they want
 	// to produce artifacts.
+	if len(env) == 0 {
+		env = os.Environ()
+	}
 	info, err := b.Info(ctx)
 	if err != nil {
-		// unlikely to happen in reality, we'll have always run info and cached it before running tests
 		logrus.Warningf("Failed to fetch info for %s: %v", binName, err)
+		info = &Extension{}
 	}
-	// Example: k8s-tests-ext's extension will be $ARTIFACT_DIR/openshift/payload/hyperkube
 	env = append(env, fmt.Sprintf("EXTENSION_ARTIFACT_DIR=%s", info.ExtensionArtifactDir))
 
 	// Build command
@@ -511,17 +528,18 @@ func (b *TestBinary) RunTests(ctx context.Context, timeout time.Duration, env []
 	}
 	args = append(args, "-o", "jsonl")
 	command := exec.Command(b.binaryPath, args...)
-	if len(env) == 0 {
-		env = os.Environ()
-	}
 	command.Env = env
-
-	// Run test
-	testResult, _ := runWithTimeout(ctx, command, timeout) // error is ignored because external binaries return non-zero when a test fails, we only need to process the output
+	start := time.Now().UTC()
+	testResult, cmdErr := runWithTimeout(ctx, command, timeout)
+	end := time.Now().UTC()
 
 	// Parse results backwards from the end of output. Test results are JSONL lines at the end
 	// of the output, and we stop when we encounter a non-result line. This avoids parsing
 	// stray JSON output (like etcd client logs) that may appear earlier in the output.
+	expectedTests := make(map[string]*extensiontests.ExtensionTestSpec, len(members))
+	for _, member := range members {
+		expectedTests[member.Name] = member
+	}
 	lines := strings.Split(string(testResult), "\n")
 	foundResults := false
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -533,8 +551,8 @@ func (b *TestBinary) RunTests(ctx context.Context, timeout time.Duration, env []
 			}
 			continue
 		}
-		result := new(ExtensionTestResult)
-		err := json.Unmarshal([]byte(line), &result)
+		result := &ExtensionTestResult{ExtensionTestResult: &extensiontests.ExtensionTestResult{}}
+		err := json.Unmarshal([]byte(line), result)
 		if err != nil {
 			// If we've already found results and hit an unparseable line, stop parsing
 			if foundResults {
@@ -560,46 +578,69 @@ func (b *TestBinary) RunTests(ctx context.Context, timeout time.Duration, env []
 		//    returns one result for each test
 		//  - we got a test result we didn't expect at all (maybe the external binary improperly
 		//    mutated the name, or otherwise did something weird)
-		if !expectedTests.Has(result.Name) {
+		if member, ok := expectedTests[result.Name]; !ok {
 			result.Result = extensiontests.ResultFailed
 			result.Error = fmt.Sprintf("test binary %q returned unexpected result: %s", binName, result.Name)
+		} else if member.Lifecycle != "" {
+			result.Lifecycle = member.Lifecycle
 		}
-		expectedTests.Delete(result.Name)
+		delete(expectedTests, result.Name)
 
-		result.Source = b.info.Source
+		if len(members) == 1 && cmdErr != nil && result.Result != extensiontests.ResultFailed {
+			result.Error = fmt.Sprintf("test binary %q reported %q but exited unsuccessfully: %v", binName, result.Result, cmdErr)
+			result.Output = string(testResult)
+			result.Result = extensiontests.ResultFailed
+		}
+		if result.StartTime == nil {
+			result.StartTime = dbtime.Ptr(start)
+		}
+		if result.EndTime == nil {
+			result.EndTime = dbtime.Ptr(end)
+		}
+
+		result.Source = info.Source
 		results = append(results, result)
 	}
 
 	// If we end up with anything left in expected tests, generate failures for them because
 	// we didn't get results for them.
-	for _, expectedTest := range expectedTests.UnsortedList() {
-		// Check if this was a framework initialization failure - provide a clearer error message
-		errorMsg := "external binary did not produce a result for this test"
+	for _, member := range expectedTests {
 		output := string(testResult)
-		if strings.Contains(output, "FRAMEWORK INITIALIZATION FAILED:") {
-			// Extract the initialization failure reason for a clearer error message
-			if idx := strings.Index(output, "FRAMEWORK INITIALIZATION FAILED:"); idx >= 0 {
-				// Find the end of the line containing the error
-				endIdx := strings.Index(output[idx:], "\n")
-				if endIdx > 0 {
-					errorMsg = output[idx : idx+endIdx]
-				} else {
-					errorMsg = output[idx:]
-				}
-			}
+		errorMsg := missingResultMessage(output)
+		if cmdErr != nil {
+			errorMsg += fmt.Sprintf("\nCommand error: %v", cmdErr)
 		}
 		results = append(results, &ExtensionTestResult{
 			&extensiontests.ExtensionTestResult{
-				Name:   expectedTest,
-				Result: extensiontests.ResultFailed,
-				Output: output,
-				Error:  errorMsg,
+				Name:      member.Name,
+				Lifecycle: member.Lifecycle,
+				Result:    extensiontests.ResultFailed,
+				StartTime: dbtime.Ptr(start),
+				EndTime:   dbtime.Ptr(end),
+				Duration:  end.Sub(start).Milliseconds(),
+				Output:    output,
+				Error:     errorMsg,
 			},
-			b.info.Source,
+			info.Source,
 		})
 	}
-
 	return results
+}
+
+// missingResultMessage explains why a test has no result, using the child's output.
+func missingResultMessage(output string) string {
+	// Check if this was a framework initialization failure - provide a clearer error message
+	errorMsg := "external binary did not produce a result for this test"
+	if idx := strings.Index(output, "FRAMEWORK INITIALIZATION FAILED:"); idx >= 0 {
+		// Find the end of the line containing the error
+		endIdx := strings.Index(output[idx:], "\n")
+		if endIdx > 0 {
+			errorMsg = output[idx : idx+endIdx]
+		} else {
+			errorMsg = output[idx:]
+		}
+	}
+	return errorMsg
 }
 
 func (b *TestBinary) ListImages(ctx context.Context) ([]extension.Image, error) {
@@ -1108,31 +1149,45 @@ func (binaries TestBinaries) ListTests(ctx context.Context, parallelism int, env
 }
 
 func runWithTimeout(ctx context.Context, c *exec.Cmd, timeout time.Duration) ([]byte, error) {
-	if timeout > 0 {
-		go func() {
-			select {
-			// interrupt tests after timeout, and abort if they don't complete quick enough
-			case <-time.After(timeout):
-				if c.Process != nil {
-					c.Process.Signal(syscall.SIGINT)
-				}
-				// if the process appears to be hung a significant amount of time after the timeout
-				// send an ABRT so we get a stack dump
-				select {
-				case <-time.After(time.Minute):
-					if c.Process != nil {
-						c.Process.Signal(syscall.SIGABRT)
-					}
-				}
-			case <-ctx.Done():
-				if c.Process != nil {
-					c.Process.Signal(syscall.SIGINT)
-				}
-			}
+	var output bytes.Buffer
+	c.Stdout, c.Stderr = &output, &output
+	err := runCommandWithTimeout(ctx, c, timeout)
+	return output.Bytes(), err
+}
 
-		}()
+func runCommandWithTimeout(ctx context.Context, c *exec.Cmd, timeout time.Duration) error {
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
 	}
-	return c.CombinedOutput()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := c.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		_ = c.Process.Signal(syscall.SIGINT)
+	}
+	select {
+	case err := <-done:
+		return stderrors.Join(ctx.Err(), err)
+	case <-time.After(time.Minute):
+		_ = c.Process.Signal(syscall.SIGABRT)
+	}
+	select {
+	case err := <-done:
+		return stderrors.Join(ctx.Err(), err)
+	case <-time.After(time.Minute):
+		_ = c.Process.Kill()
+		return stderrors.Join(ctx.Err(), <-done)
+	}
 }
 
 var safePathRegexp = regexp.MustCompile(`[<>:"/\\|?*\s]+`)
