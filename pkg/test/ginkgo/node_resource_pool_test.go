@@ -3,8 +3,13 @@ package ginkgo
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"testing"
 
+	configv1 "github.com/openshift/api/config/v1"
 	machinev1beta1 "github.com/openshift/api/machine/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -12,6 +17,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	"k8s.io/utils/ptr"
 )
 
@@ -190,5 +197,184 @@ func TestFindCAPITemplateWorkerMachineSetSkipsPool(t *testing.T) {
 	}
 	if got == nil || got.GetName() != template.GetName() {
 		t.Fatalf("got %v, want %s", got, template.GetName())
+	}
+}
+
+// poolNode builds a worker node fixture on top of readyNode.
+func poolNode(name string, labels map[string]string) *corev1.Node {
+	node := readyNode(name)
+	node.Labels = map[string]string{workerNodeRoleLabel: ""}
+	for k, v := range labels {
+		node.Labels[k] = v
+	}
+	return node
+}
+
+func masterNode(name string) *corev1.Node {
+	node := poolNode(name, nil)
+	delete(node.Labels, workerNodeRoleLabel)
+	node.Labels["node-role.kubernetes.io/master"] = ""
+	return node
+}
+
+func TestCreateExistingWorkersPool(t *testing.T) {
+	tests := []struct {
+		name    string
+		nodes   func() []runtime.Object
+		want    []string
+		wantErr error
+	}{
+		{
+			name: "uses all plain ready workers in sorted order",
+			nodes: func() []runtime.Object {
+				return []runtime.Object{
+					poolNode("worker-b", nil),
+					poolNode("worker-a", nil),
+					masterNode("master-0"),
+					poolNode("worker-2", map[string]string{infraNodeRoleLabel: ""}),
+				}
+			},
+			want: []string{"worker-a", "worker-b"},
+		},
+		{
+			name: "skips a not ready worker",
+			nodes: func() []runtime.Object {
+				notReady := poolNode("worker-1", nil)
+				notReady.Status.Conditions[0].Status = corev1.ConditionFalse
+				return []runtime.Object{notReady, poolNode("worker-a", nil)}
+			},
+			want: []string{"worker-a"},
+		},
+		{
+			name: "skips cordoned worker",
+			nodes: func() []runtime.Object {
+				cordoned := poolNode("worker-a", nil)
+				cordoned.Spec.Unschedulable = true
+				return []runtime.Object{cordoned, poolNode("worker-b", nil)}
+			},
+			want: []string{"worker-b"},
+		},
+		{
+			name: "no usable worker",
+			nodes: func() []runtime.Object {
+				cordoned := poolNode("worker-1", nil)
+				cordoned.Spec.Unschedulable = true
+				return []runtime.Object{masterNode("master-0"), poolNode("worker-2", map[string]string{infraNodeRoleLabel: ""}), cordoned}
+			},
+			wantErr: errNoUsableWorkers,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pool, err := createExistingWorkersPool(context.Background(), k8sfake.NewSimpleClientset(tt.nodes()...))
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("createExistingWorkersPool() error = %v, want %v", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("createExistingWorkersPool() unexpected error: %v", err)
+			}
+			if pool.machineSetName != "" {
+				t.Errorf("existing worker pool must not own a MachineSet, got %q", pool.machineSetName)
+			}
+			if !reflect.DeepEqual(pool.nodeNames, tt.want) {
+				t.Errorf("pool nodes = %v, want %v", pool.nodeNames, tt.want)
+			}
+		})
+	}
+}
+
+func TestCreateNodeResourcePoolReusesExistingWorkers(t *testing.T) {
+	pool, err := createNodeResourcePool(
+		context.Background(),
+		nil,
+		k8sfake.NewSimpleClientset(
+			poolNode("worker-d", nil),
+			poolNode("worker-b", nil),
+			poolNode("worker-a", nil),
+			poolNode("worker-c", nil),
+		),
+		defaultNodeResourcePoolSize,
+	)
+	if err != nil {
+		t.Fatalf("createNodeResourcePool() error = %v", err)
+	}
+	if !reflect.DeepEqual(pool.nodeNames, []string{"worker-a", "worker-b", "worker-c", "worker-d"}) {
+		t.Errorf("pool nodes = %v, want all four workers", pool.nodeNames)
+	}
+}
+
+func TestCreateNodeResourcePoolWithoutWorkersOnBareMetal(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/apis/config.openshift.io/v1/infrastructures/cluster" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		err := json.NewEncoder(w).Encode(&configv1.Infrastructure{
+			TypeMeta: metav1.TypeMeta{APIVersion: "config.openshift.io/v1", Kind: "Infrastructure"},
+			Status: configv1.InfrastructureStatus{
+				PlatformStatus: &configv1.PlatformStatus{Type: configv1.BareMetalPlatformType},
+			},
+		})
+		if err != nil {
+			t.Errorf("failed to encode Infrastructure: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	cordoned := poolNode("worker-1", nil)
+	cordoned.Spec.Unschedulable = true
+	pool, err := createNodeResourcePool(context.Background(), &rest.Config{Host: server.URL}, k8sfake.NewSimpleClientset(cordoned), defaultNodeResourcePoolSize)
+	if pool != nil {
+		t.Fatalf("createNodeResourcePool() pool = %#v, want nil", pool)
+	}
+	if !errors.Is(err, errNoUsableWorkers) {
+		t.Fatalf("createNodeResourcePool() error = %v, want %v", err, errNoUsableWorkers)
+	}
+}
+
+func TestPlatformIsBareMetal(t *testing.T) {
+	withPlatform := func(platform configv1.PlatformType) *configv1.Infrastructure {
+		return &configv1.Infrastructure{Status: configv1.InfrastructureStatus{PlatformStatus: &configv1.PlatformStatus{Type: platform}}}
+	}
+
+	tests := []struct {
+		name  string
+		infra *configv1.Infrastructure
+		want  bool
+	}{
+		{name: "baremetal", infra: withPlatform(configv1.BareMetalPlatformType), want: true},
+		{name: "aws", infra: withPlatform(configv1.AWSPlatformType), want: false},
+		{name: "no platform status", infra: &configv1.Infrastructure{}, want: false},
+		{name: "nil infrastructure", infra: nil, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := platformIsBareMetal(tt.infra); got != tt.want {
+				t.Errorf("platformIsBareMetal() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestIsBareMetalClusterReturnsInfrastructureReadError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/apis/config.openshift.io/v1/infrastructures/cluster" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		http.Error(w, "injected infrastructure read failure", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	bareMetal, err := isBareMetalCluster(context.Background(), &rest.Config{Host: server.URL})
+	if err == nil {
+		t.Fatal("isBareMetalCluster() error = nil, want infrastructure read error")
+	}
+	if bareMetal {
+		t.Fatal("isBareMetalCluster() = true on infrastructure read error")
 	}
 }

@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	configv1 "github.com/openshift/api/config/v1"
 	machinev1beta1 "github.com/openshift/api/machine/v1beta1"
+	configclient "github.com/openshift/client-go/config/clientset/versioned"
 	machineclient "github.com/openshift/client-go/machine/clientset/versioned"
 	"github.com/sirupsen/logrus"
 	corev1 "k8s.io/api/core/v1"
@@ -52,9 +54,9 @@ const (
 	nodeResourcePoolTeardownTimeout = 5 * time.Minute
 )
 
-// errMachineAPIUnavailable means no worker template could be found to clone; the
-// NodeResource bucket is skipped unless another provisioning path succeeds.
-var errMachineAPIUnavailable = errors.New("no worker MachineSet is available on this cluster")
+// errNoUsableWorkers means no worker MachineSet could be cloned and no plain worker
+// node is available to reuse, so the NodeResource bucket is skipped.
+var errNoUsableWorkers = errors.New("no worker MachineSet or plain worker node is available for a dedicated pool")
 
 // nodeResourcePool tracks nodes used for NodeResource tests. When machineSetName
 // is set, nodes came from a cloned MachineSet and teardown deletes that set.
@@ -81,9 +83,28 @@ func nodeResourcePoolSize() int {
 	return n
 }
 
-// createStaticNodeResourcePool clones a worker MachineSet (MAPI, then CAPI) and
-// waits for Ready nodes. Caller must call teardownNodeResourcePool on a non-nil pool.
-func createStaticNodeResourcePool(ctx context.Context, restConfig *rest.Config, kubeClient kubernetes.Interface, size int) (*nodeResourcePool, error) {
+// createNodeResourcePool reuses existing schedulable Ready workers when available, otherwise
+// clones a worker MachineSet (MAPI, then CAPI). Caller must call
+// teardownNodeResourcePool on a non-nil pool.
+func createNodeResourcePool(ctx context.Context, restConfig *rest.Config, kubeClient kubernetes.Interface, size int) (*nodeResourcePool, error) {
+	pool, err := createExistingWorkersPool(ctx, kubeClient)
+	if err == nil {
+		return pool, nil
+	}
+	if !errors.Is(err, errNoUsableWorkers) {
+		return nil, err
+	}
+
+	// Bare metal hosts are provisioned one per node, so a cloned worker MachineSet
+	// has no host to boot and its Machines never become Ready.
+	bareMetal, err := isBareMetalCluster(ctx, restConfig)
+	if err != nil {
+		return nil, fmt.Errorf("failed to detect cluster platform: %w", err)
+	}
+	if bareMetal {
+		return nil, errNoUsableWorkers
+	}
+
 	machineClient, err := machineclient.NewForConfig(restConfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create machine API client: %w", err)
@@ -99,57 +120,82 @@ func createStaticNodeResourcePool(ctx context.Context, restConfig *rest.Config, 
 	return createCAPINodeResourcePool(ctx, restConfig, kubeClient, size)
 }
 
-func createMAPINodeResourcePool(ctx context.Context, machineClient machineclient.Interface, kubeClient kubernetes.Interface, template *machinev1beta1.MachineSet, size int) (*nodeResourcePool, error) {
-	poolMachineSet := buildPoolMachineSet(template, size)
-	logrus.Infof("Creating dedicated NodeResource worker pool MachineSet %s/%s with %d replicas (cloned from %s)",
-		poolMachineSet.Namespace, poolMachineSet.Name, size, template.Name)
-	created, err := machineClient.MachineV1beta1().MachineSets(machineAPINamespace).Create(ctx, poolMachineSet, metav1.CreateOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("failed to create NodeResource pool MachineSet: %w", err)
-	}
-	pool := &nodeResourcePool{machineSetName: created.Name}
-	nodeNames, err := waitForPoolNodesReady(ctx, created.Name, size, func(ctx context.Context) ([]string, error) {
-		return readyNodeNamesForMachineSet(ctx, machineClient, kubeClient, created.Name)
-	})
-	if err != nil {
-		return pool, fmt.Errorf("NodeResource pool %s did not become ready: %w", created.Name, err)
-	}
-	pool.nodeNames = nodeNames
-	logrus.Infof("NodeResource pool %s ready with %d node(s): %v", created.Name, len(nodeNames), nodeNames)
-	return pool, nil
-}
-
-// createCAPINodeResourcePool provisions the pool from openshift-cluster-api when
-// TechPreview clusters have no MAPI worker MachineSet to clone.
-func createCAPINodeResourcePool(ctx context.Context, restConfig *rest.Config, kubeClient kubernetes.Interface, size int) (*nodeResourcePool, error) {
-	dc, err := dynamic.NewForConfig(restConfig)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create dynamic client: %w", err)
-	}
-	template, err := findCAPITemplateWorkerMachineSet(ctx, dc)
+// createExistingWorkersPool selects all plain, schedulable Ready workers from the existing pool.
+// No MachineSet is created, so teardown is a no-op; the scheduler labels and unlabels
+// the nodes per test.
+func createExistingWorkersPool(ctx context.Context, kubeClient kubernetes.Interface) (*nodeResourcePool, error) {
+	workers, err := plainReadyWorkers(ctx, kubeClient)
 	if err != nil {
 		return nil, err
 	}
-	if template == nil {
-		return nil, errMachineAPIUnavailable
+	names := make([]string, 0, len(workers))
+	for i := range workers {
+		if workers[i].Spec.Unschedulable {
+			continue
+		}
+		names = append(names, workers[i].Name)
 	}
-	poolMS := buildPoolCAPIMachineSet(template, size)
-	logrus.Infof("Creating dedicated NodeResource worker pool MachineSet %s/%s with %d replicas (cloned from CAPI %s)",
-		capiNamespace, poolMS.GetName(), size, template.GetName())
-	created, err := dc.Resource(capiMachineSetGVR).Namespace(capiNamespace).Create(ctx, poolMS, metav1.CreateOptions{})
+	if len(names) == 0 {
+		return nil, errNoUsableWorkers
+	}
+	logrus.Infof("Reusing %d existing worker node(s) as the NodeResource pool: %v", len(names), names)
+	return &nodeResourcePool{nodeNames: names}, nil
+}
+
+// plainReadyWorkers returns the cluster's plain, Ready worker nodes in name order,
+// excluding nodes already used as a NodeResource pool.
+func plainReadyWorkers(ctx context.Context, kubeClient kubernetes.Interface) ([]corev1.Node, error) {
+	nodes, err := kubeClient.CoreV1().Nodes().List(ctx, metav1.ListOptions{LabelSelector: workerNodeRoleLabel})
 	if err != nil {
-		return nil, fmt.Errorf("failed to create NodeResource pool MachineSet: %w", err)
+		return nil, fmt.Errorf("failed to list worker nodes: %w", err)
 	}
-	pool := &nodeResourcePool{machineSetName: created.GetName(), capi: true}
-	nodeNames, err := waitForPoolNodesReady(ctx, created.GetName(), size, func(ctx context.Context) ([]string, error) {
-		return readyNodeNamesForCAPIMachineSet(ctx, dc, kubeClient, created.GetName())
-	})
+	sort.Slice(nodes.Items, func(i, j int) bool { return nodes.Items[i].Name < nodes.Items[j].Name })
+	workers := make([]corev1.Node, 0, len(nodes.Items))
+	for i := range nodes.Items {
+		node := &nodes.Items[i]
+		if !isNodeReady(node) || !isPlainWorkerNode(*node) || node.Labels[nodeResourcePoolLabelKey] == nodeResourcePoolLabelValue {
+			continue
+		}
+		workers = append(workers, *node)
+	}
+	return workers, nil
+}
+
+func isPlainWorkerNode(node corev1.Node) bool {
+	if _, ok := node.Labels[workerNodeRoleLabel]; !ok {
+		return false
+	}
+	if _, ok := node.Labels[infraNodeRoleLabel]; ok {
+		return false
+	}
+	for label := range node.Labels {
+		role, ok := strings.CutPrefix(label, "node-role.kubernetes.io/")
+		if !ok || role == "worker" {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// isBareMetalCluster reports whether the cluster runs on bare metal.
+func isBareMetalCluster(ctx context.Context, restConfig *rest.Config) (bool, error) {
+	if restConfig == nil {
+		return false, fmt.Errorf("REST config is nil")
+	}
+	configClient, err := configclient.NewForConfig(restConfig)
 	if err != nil {
-		return pool, fmt.Errorf("NodeResource pool %s did not become ready: %w", created.GetName(), err)
+		return false, fmt.Errorf("failed to create config client: %w", err)
 	}
-	pool.nodeNames = nodeNames
-	logrus.Infof("NodeResource pool %s ready with %d node(s): %v", created.GetName(), len(nodeNames), nodeNames)
-	return pool, nil
+	infra, err := configClient.ConfigV1().Infrastructures().Get(ctx, "cluster", metav1.GetOptions{})
+	if err != nil {
+		return false, fmt.Errorf("failed to get cluster infrastructure: %w", err)
+	}
+	return platformIsBareMetal(infra), nil
+}
+
+func platformIsBareMetal(infra *configv1.Infrastructure) bool {
+	return infra != nil && infra.Status.PlatformStatus != nil && infra.Status.PlatformStatus.Type == configv1.BareMetalPlatformType
 }
 
 // findTemplateWorkerMachineSet returns a MAPI worker template, or (nil, nil) to try CAPI.
@@ -177,19 +223,12 @@ func findTemplateWorkerMachineSet(ctx context.Context, machineClient machineclie
 // templateWorkerMachineSetFromNode resolves a MAPI worker MachineSet via a plain
 // worker Node's machine.openshift.io/machine annotation (no CAPI clusters).
 func templateWorkerMachineSetFromNode(ctx context.Context, machineClient machineclient.Interface, kubeClient kubernetes.Interface) (*machinev1beta1.MachineSet, error) {
-	nodes, err := kubeClient.CoreV1().Nodes().List(ctx, metav1.ListOptions{LabelSelector: workerNodeRoleLabel})
+	nodes, err := plainReadyWorkers(ctx, kubeClient)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list worker nodes: %w", err)
+		return nil, err
 	}
-	sort.Slice(nodes.Items, func(i, j int) bool { return nodes.Items[i].Name < nodes.Items[j].Name })
-	for i := range nodes.Items {
-		node := &nodes.Items[i]
-		if !isNodeReady(node) || node.Labels[nodeResourcePoolLabelKey] == nodeResourcePoolLabelValue {
-			continue
-		}
-		if !isPlainWorkerNode(*node) {
-			continue
-		}
+	for i := range nodes {
+		node := &nodes[i]
 		namespace, name, ok := strings.Cut(node.Annotations[machineAnnotationKey], "/")
 		if !ok {
 			continue
@@ -217,21 +256,80 @@ func templateWorkerMachineSetFromNode(ctx context.Context, machineClient machine
 	return nil, nil
 }
 
-func isPlainWorkerNode(node corev1.Node) bool {
-	if _, ok := node.Labels[workerNodeRoleLabel]; !ok {
-		return false
+func createMAPINodeResourcePool(ctx context.Context, machineClient machineclient.Interface, kubeClient kubernetes.Interface, template *machinev1beta1.MachineSet, size int) (*nodeResourcePool, error) {
+	poolMachineSet := buildPoolMachineSet(template, size)
+	logrus.Infof("Creating dedicated NodeResource worker pool MachineSet %s/%s with %d replicas (cloned from %s)",
+		poolMachineSet.Namespace, poolMachineSet.Name, size, template.Name)
+	created, err := machineClient.MachineV1beta1().MachineSets(machineAPINamespace).Create(ctx, poolMachineSet, metav1.CreateOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create NodeResource pool MachineSet: %w", err)
 	}
-	if _, ok := node.Labels[infraNodeRoleLabel]; ok {
-		return false
+	pool := &nodeResourcePool{machineSetName: created.Name}
+	nodeNames, err := waitForPoolNodesReady(ctx, created.Name, size, func(ctx context.Context) ([]string, error) {
+		return readyNodeNamesForMachineSet(ctx, machineClient, kubeClient, created.Name)
+	})
+	if err != nil {
+		return pool, fmt.Errorf("NodeResource pool %s did not become ready: %w", created.Name, err)
 	}
-	for label := range node.Labels {
-		role, ok := strings.CutPrefix(label, "node-role.kubernetes.io/")
-		if !ok || role == "worker" {
-			continue
-		}
-		return false
+	pool.nodeNames = nodeNames
+	logrus.Infof("NodeResource pool %s ready with %d node(s): %v", created.Name, len(nodeNames), nodeNames)
+	return pool, nil
+}
+
+// buildPoolMachineSet clones a MAPI template; pool labels propagate to Nodes via MachineSpec.ObjectMeta.
+func buildPoolMachineSet(template *machinev1beta1.MachineSet, size int) *machinev1beta1.MachineSet {
+	pool := template.DeepCopy()
+	name := nodeResourcePoolNamePrefix + rand.String(5)
+	replicas := int32(size)
+	pool.ObjectMeta = metav1.ObjectMeta{Name: name, Namespace: machineAPINamespace}
+	pool.Status = machinev1beta1.MachineSetStatus{}
+	pool.Spec.Replicas = &replicas
+	pool.Spec.Selector = metav1.LabelSelector{MatchLabels: map[string]string{machineSetOwningLabel: name}}
+	if pool.Spec.Template.Labels == nil {
+		pool.Spec.Template.Labels = map[string]string{}
 	}
-	return true
+	pool.Spec.Template.Labels[machineSetOwningLabel] = name
+	if pool.Spec.Template.Spec.Labels == nil {
+		pool.Spec.Template.Spec.Labels = map[string]string{}
+	}
+	pool.Spec.Template.Spec.Labels[nodeResourcePoolLabelKey] = nodeResourcePoolLabelValue
+	// Clear ProviderID so the machine-api provisions a fresh machine.
+	pool.Spec.Template.Spec.ProviderID = nil
+	pool.Spec.Template.Spec.LifecycleHooks = machinev1beta1.LifecycleHooks{}
+	return pool
+}
+
+// createCAPINodeResourcePool provisions the pool from openshift-cluster-api when
+// TechPreview clusters have no MAPI worker MachineSet to clone.
+func createCAPINodeResourcePool(ctx context.Context, restConfig *rest.Config, kubeClient kubernetes.Interface, size int) (*nodeResourcePool, error) {
+	dc, err := dynamic.NewForConfig(restConfig)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create dynamic client: %w", err)
+	}
+	template, err := findCAPITemplateWorkerMachineSet(ctx, dc)
+	if err != nil {
+		return nil, err
+	}
+	if template == nil {
+		return nil, errNoUsableWorkers
+	}
+	poolMS := buildPoolCAPIMachineSet(template, size)
+	logrus.Infof("Creating dedicated NodeResource worker pool MachineSet %s/%s with %d replicas (cloned from CAPI %s)",
+		capiNamespace, poolMS.GetName(), size, template.GetName())
+	created, err := dc.Resource(capiMachineSetGVR).Namespace(capiNamespace).Create(ctx, poolMS, metav1.CreateOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create NodeResource pool MachineSet: %w", err)
+	}
+	pool := &nodeResourcePool{machineSetName: created.GetName(), capi: true}
+	nodeNames, err := waitForPoolNodesReady(ctx, created.GetName(), size, func(ctx context.Context) ([]string, error) {
+		return readyNodeNamesForCAPIMachineSet(ctx, dc, kubeClient, created.GetName())
+	})
+	if err != nil {
+		return pool, fmt.Errorf("NodeResource pool %s did not become ready: %w", created.GetName(), err)
+	}
+	pool.nodeNames = nodeNames
+	logrus.Infof("NodeResource pool %s ready with %d node(s): %v", created.GetName(), len(nodeNames), nodeNames)
+	return pool, nil
 }
 
 // findCAPITemplateWorkerMachineSet picks a worker CAPI MachineSet in openshift-cluster-api.
@@ -278,29 +376,6 @@ func capiMachineSetIsNodeResourcePool(ms *unstructured.Unstructured) bool {
 	}
 	v, _ := tplLabels[nodeResourcePoolLabelKey].(string)
 	return v == nodeResourcePoolLabelValue
-}
-
-// buildPoolMachineSet clones a MAPI template; pool labels propagate to Nodes via MachineSpec.ObjectMeta.
-func buildPoolMachineSet(template *machinev1beta1.MachineSet, size int) *machinev1beta1.MachineSet {
-	pool := template.DeepCopy()
-	name := nodeResourcePoolNamePrefix + rand.String(5)
-	replicas := int32(size)
-	pool.ObjectMeta = metav1.ObjectMeta{Name: name, Namespace: machineAPINamespace}
-	pool.Status = machinev1beta1.MachineSetStatus{}
-	pool.Spec.Replicas = &replicas
-	pool.Spec.Selector = metav1.LabelSelector{MatchLabels: map[string]string{machineSetOwningLabel: name}}
-	if pool.Spec.Template.Labels == nil {
-		pool.Spec.Template.Labels = map[string]string{}
-	}
-	pool.Spec.Template.Labels[machineSetOwningLabel] = name
-	if pool.Spec.Template.Spec.Labels == nil {
-		pool.Spec.Template.Spec.Labels = map[string]string{}
-	}
-	pool.Spec.Template.Spec.Labels[nodeResourcePoolLabelKey] = nodeResourcePoolLabelValue
-	// Clear ProviderID so the machine-api provisions a fresh machine.
-	pool.Spec.Template.Spec.ProviderID = nil
-	pool.Spec.Template.Spec.LifecycleHooks = machinev1beta1.LifecycleHooks{}
-	return pool
 }
 
 // buildPoolCAPIMachineSet clones a CAPI worker template with a unique set-name and pool marker.
