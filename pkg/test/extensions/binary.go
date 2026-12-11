@@ -499,8 +499,8 @@ func (b *TestBinary) RunTests(ctx context.Context, timeout time.Duration, env []
 	return b.RunTestSpecs(ctx, timeout, env, members)
 }
 
-// RunTestSpecs runs the given tests in one child. The listed lifecycles are kept on the
-// results, including on the failures synthesized for tests without a result.
+// RunTestSpecs dispatches a planned unit. Multi-member units with group metadata
+// require group validation. RunTests callers can still request arbitrary names.
 func (b *TestBinary) RunTestSpecs(ctx context.Context, timeout time.Duration, env []string, members extensiontests.ExtensionTestSpecs) []*ExtensionTestResult {
 	if len(members) == 0 {
 		return nil
@@ -523,12 +523,30 @@ func (b *TestBinary) RunTestSpecs(ctx context.Context, timeout time.Duration, en
 
 	// Build command
 	args := []string{"run-test"}
+	isGroup := len(names) > 1 && members[0].Group != nil
+	if isGroup {
+		// A dispatched group: the child validates that all names are members of one group.
+		args = append(args, "--require-group")
+		if timeout > 0 {
+			args = append(args, "--timeout="+timeout.String())
+		}
+	}
 	for _, name := range names {
 		args = append(args, "-n", name)
 	}
 	args = append(args, "-o", "jsonl")
 	command := exec.Command(b.binaryPath, args...)
 	command.Env = env
+	if isGroup {
+		var stdout, stderr bytes.Buffer
+		command.Stdout, command.Stderr = &stdout, &stderr
+		start := time.Now().UTC()
+		cmdErr := runCommandWithTimeout(ctx, command, timeout)
+		for _, r := range extensiontests.DecodeGroupResults(members, stdout.Bytes(), stderr.Bytes(), cmdErr, start, time.Now().UTC()) {
+			results = append(results, &ExtensionTestResult{r, info.Source})
+		}
+		return results
+	}
 	start := time.Now().UTC()
 	testResult, cmdErr := runWithTimeout(ctx, command, timeout)
 	end := time.Now().UTC()

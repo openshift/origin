@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/ioutil"
+	"maps"
 	"math/rand"
 	"os"
 	"os/signal"
@@ -311,13 +312,6 @@ func countRealFailures(testCases []*junitapi.JUnitTestCase) int {
 	return realFailures.Len()
 }
 
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
 func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdiscovery.ClusterConfiguration, junitSuiteName string, monitorTestInfo monitortestframework.MonitorTestInitializationInfo,
 	upgrade bool) error {
 	ctx := context.Background()
@@ -371,6 +365,9 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 
 	logrus.Infof("Discovered %d total tests", len(specs))
 
+	// Remember the full size of each ordered group, to detect groups that filtering cuts short.
+	groupTotals := countGroupMembers(specs)
+
 	// skip tests due to newer k8s
 	restConfig, err := clusterinfo.GetMonitorRESTConfig()
 	if err != nil {
@@ -411,6 +408,13 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 		return errors.WithMessage(err, "could not convert test specs to origin test cases")
 	}
 
+	// Plan units: the selected members of a group form one unit, every other test is a unit of its own.
+	// This must happen before shuffling and sharding so that a whole group lands in a single shard.
+	units, err := planUnits(tests, groupTotals, suite.Name)
+	if err != nil {
+		return err
+	}
+
 	// We want to intentionally reduce variability
 	// in the ordering to highlight interactions between
 	// tests that lead to higher failures
@@ -426,7 +430,7 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	// seed := suiteConfig.RandomSeed
 
 	r := rand.New(rand.NewSource(seed))
-	r.Shuffle(len(tests), func(i, j int) { tests[i], tests[j] = tests[j], tests[i] })
+	r.Shuffle(len(units), func(i, j int) { units[i], units[j] = units[j], units[i] })
 
 	count := o.Count
 	if count == 0 {
@@ -449,11 +453,11 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	testRunnerContext := newCommandContext(o.AsEnv(), timeout)
 
 	if o.PrintCommands {
-		newParallelTestQueue(testRunnerContext).OutputCommands(ctx, tests, o.Out)
+		newParallelTestQueue(testRunnerContext).OutputCommands(ctx, units, o.Out)
 		return nil
 	}
 	if o.DryRun {
-		for _, test := range sortedTests(tests) {
+		for _, test := range sortedTests(unitTests(units)) {
 			fmt.Fprintf(o.Out, "%q\n", test.name)
 		}
 		return nil
@@ -572,21 +576,21 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 
 	// if we run a single test, always include success output
 	includeSuccess := o.IncludeSuccessOutput
-	if len(tests) == 1 && count == 1 {
+	if countTests(units) == 1 && count == 1 {
 		includeSuccess = true
 	}
 	testOutputLock := &sync.Mutex{}
 	testOutputConfig := newTestOutputConfig(testOutputLock, o.Out, monitorEventRecorder, includeSuccess)
 
-	early, notEarly := splitTests(tests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[Early]")
+	early, notEarly := splitTests(units, func(t *testUnit) bool {
+		return unitAnyNameContains(t, "[Early]")
 	})
-	logrus.Infof("Found %d early tests", len(early))
+	logrus.Infof("Found %d early tests", countTests(early))
 
-	late, primaryTests := splitTests(notEarly, func(t *testCase) bool {
-		return strings.Contains(t.name, "[Late]")
+	late, primaryTests := splitTests(notEarly, func(t *testUnit) bool {
+		return unitAnyNameContains(t, "[Late]")
 	})
-	logrus.Infof("Found %d late tests", len(late))
+	logrus.Infof("Found %d late tests", countTests(late))
 
 	// Sharding always runs early and late tests in every invocation. I think this
 	// makes sense, because these tests may collect invariant data we want to know about
@@ -598,57 +602,57 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 
 	// NodeResource bucket + pool only for nodes/isolated; other suites
 	// may carry NodeResource labels without triggering pool provisioning.
-	var nodeResourceTests []*testCase
+	var nodeResourceTests []*testUnit
 	if suite.Name == nodeResourceSuiteName {
-		nodeResourceTests, primaryTests = splitTests(primaryTests, isNodeResourceTest)
-		logrus.Infof("Found %d node resource tests", len(nodeResourceTests))
+		nodeResourceTests, primaryTests = splitTests(primaryTests, func(u *testUnit) bool { return needsDedicatedPool(u.Members[0]) })
+		logrus.Infof("Found %d node resource tests", countTests(nodeResourceTests))
 	}
 
-	kubeTests, openshiftTests := splitTests(primaryTests, func(t *testCase) bool {
-		return k8sTestNames[t.name]
+	kubeTests, openshiftTests := splitTests(primaryTests, func(t *testUnit) bool {
+		return unitAnyName(t, func(name string) bool { return k8sTestNames[name] })
 	})
 
-	storageTests, kubeTests := splitTests(kubeTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[sig-storage]")
+	storageTests, kubeTests := splitTests(kubeTests, func(t *testUnit) bool {
+		return unitAnyNameContains(t, "[sig-storage]")
 	})
 
-	networkK8sTests, kubeTests := splitTests(kubeTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[sig-network]")
+	networkK8sTests, kubeTests := splitTests(kubeTests, func(t *testUnit) bool {
+		return unitAnyNameContains(t, "[sig-network]")
 	})
 
-	orderedNamespaceDeletionTests, kubeTests := splitTests(kubeTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "OrderedNamespaceDeletion")
+	orderedNamespaceDeletionTests, kubeTests := splitTests(kubeTests, func(t *testUnit) bool {
+		return unitAnyNameContains(t, "OrderedNamespaceDeletion")
 	})
 
-	networkTests, openshiftTests := splitTests(openshiftTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[sig-network]")
+	networkTests, openshiftTests := splitTests(openshiftTests, func(t *testUnit) bool {
+		return unitAnyNameContains(t, "[sig-network]")
 	})
 
-	netpolTests, networkK8sTests := splitTests(networkK8sTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "Netpol")
+	netpolTests, networkK8sTests := splitTests(networkK8sTests, func(t *testUnit) bool {
+		return unitAnyNameContains(t, "Netpol")
 	})
 
-	buildsTests, openshiftTests := splitTests(openshiftTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[sig-builds]")
+	buildsTests, openshiftTests := splitTests(openshiftTests, func(t *testUnit) bool {
+		return unitAnyNameContains(t, "[sig-builds]")
 	})
 
 	// separate from cliTests
-	mustGatherTests, openshiftTests := splitTests(openshiftTests, func(t *testCase) bool {
-		return strings.Contains(t.name, "[sig-cli] oc adm must-gather")
+	mustGatherTests, openshiftTests := splitTests(openshiftTests, func(t *testUnit) bool {
+		return unitAnyNameContains(t, "[sig-cli] oc adm must-gather")
 	})
 
-	logrus.Infof("Found %d openshift tests", len(openshiftTests))
-	logrus.Infof("Found %d kubernetes tests", len(kubeTests))
-	logrus.Infof("Found %d storage tests", len(storageTests))
-	logrus.Infof("Found %d network k8s tests", len(networkK8sTests))
-	logrus.Infof("Found %d ordered namespace deletion k8s tests", len(orderedNamespaceDeletionTests))
-	logrus.Infof("Found %d network tests", len(networkTests))
-	logrus.Infof("Found %d netpol tests", len(netpolTests))
-	logrus.Infof("Found %d builds tests", len(buildsTests))
-	logrus.Infof("Found %d must-gather tests", len(mustGatherTests))
+	logrus.Infof("Found %d openshift tests", countTests(openshiftTests))
+	logrus.Infof("Found %d kubernetes tests", countTests(kubeTests))
+	logrus.Infof("Found %d storage tests", countTests(storageTests))
+	logrus.Infof("Found %d network k8s tests", countTests(networkK8sTests))
+	logrus.Infof("Found %d ordered namespace deletion k8s tests", countTests(orderedNamespaceDeletionTests))
+	logrus.Infof("Found %d network tests", countTests(networkTests))
+	logrus.Infof("Found %d netpol tests", countTests(netpolTests))
+	logrus.Infof("Found %d builds tests", countTests(buildsTests))
+	logrus.Infof("Found %d must-gather tests", countTests(mustGatherTests))
 
 	// If user specifies a count, duplicate the kube and openshift tests that many times.
-	expectedTestCount := len(early) + len(late)
+	expectedTestCount := countTests(early) + countTests(late)
 	if count != -1 {
 		originalKube := kubeTests
 		originalOpenshift := openshiftTests
@@ -662,19 +666,19 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 		originalNodeResource := nodeResourceTests
 
 		for i := 1; i < count; i++ {
-			kubeTests = append(kubeTests, copyTests(originalKube)...)
-			openshiftTests = append(openshiftTests, copyTests(originalOpenshift)...)
-			storageTests = append(storageTests, copyTests(originalStorage)...)
-			networkK8sTests = append(networkK8sTests, copyTests(originalNetworkK8s)...)
-			orderedNamespaceDeletionTests = append(orderedNamespaceDeletionTests, copyTests(originalOrderedNamespaceDeletionTests)...)
-			networkTests = append(networkTests, copyTests(originalNetwork)...)
-			netpolTests = append(netpolTests, copyTests(originalNetpol)...)
-			buildsTests = append(buildsTests, copyTests(originalBuilds)...)
-			mustGatherTests = append(mustGatherTests, copyTests(originalMustGather)...)
-			nodeResourceTests = append(nodeResourceTests, copyTests(originalNodeResource)...)
+			kubeTests = append(kubeTests, copyUnits(originalKube)...)
+			openshiftTests = append(openshiftTests, copyUnits(originalOpenshift)...)
+			storageTests = append(storageTests, copyUnits(originalStorage)...)
+			networkK8sTests = append(networkK8sTests, copyUnits(originalNetworkK8s)...)
+			orderedNamespaceDeletionTests = append(orderedNamespaceDeletionTests, copyUnits(originalOrderedNamespaceDeletionTests)...)
+			networkTests = append(networkTests, copyUnits(originalNetwork)...)
+			netpolTests = append(netpolTests, copyUnits(originalNetpol)...)
+			buildsTests = append(buildsTests, copyUnits(originalBuilds)...)
+			mustGatherTests = append(mustGatherTests, copyUnits(originalMustGather)...)
+			nodeResourceTests = append(nodeResourceTests, copyUnits(originalNodeResource)...)
 		}
 	}
-	expectedTestCount += len(openshiftTests) + len(kubeTests) + len(storageTests) + len(networkK8sTests) + len(orderedNamespaceDeletionTests) + len(networkTests) + len(netpolTests) + len(buildsTests) + len(mustGatherTests) + len(nodeResourceTests)
+	expectedTestCount += countTests(openshiftTests) + countTests(kubeTests) + countTests(storageTests) + countTests(networkK8sTests) + countTests(orderedNamespaceDeletionTests) + countTests(networkTests) + countTests(netpolTests) + countTests(buildsTests) + countTests(mustGatherTests) + countTests(nodeResourceTests)
 
 	abortFn := neverAbort
 	testCtx := ctx
@@ -683,6 +687,12 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	}
 
 	tests = nil
+	// Tests that ran in a unit with other tests can't be retried on their own.
+	groupedTests := map[*testCase]struct{}{}
+	collect := func(executed []*testUnit) {
+		tests = append(tests, unitTests(executed)...)
+		maps.Copy(groupedTests, multiMemberTests(executed))
+	}
 
 	// run our Early tests
 	q := newParallelTestQueue(testRunnerContext)
@@ -690,7 +700,7 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	q.Execute(testCtx, early, parallelism, testOutputConfig, abortFn)
 	monitorEventRecorder.EndInterval(earlyIntervalID, time.Now())
 	logrus.Infof("Completed Early test bucket in %v", time.Since(earlyStartTime))
-	tests = append(tests, early...)
+	collect(early)
 
 	// TODO: will move to the monitor
 	pc.SetEvents([]string{upgradeEvent})
@@ -699,82 +709,82 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	// we loop indefinitely.
 	for i := 0; (i < 1 || count == -1) && testCtx.Err() == nil; i++ {
 
-		kubeTestsCopy := copyTests(kubeTests)
+		kubeTestsCopy := copyUnits(kubeTests)
 		kubeIntervalID, kubeStartTime := recordTestBucketInterval(monitorEventRecorder, "Kubernetes")
 		q.Execute(testCtx, kubeTestsCopy, parallelism, testOutputConfig, abortFn)
 		monitorEventRecorder.EndInterval(kubeIntervalID, time.Now())
 		logrus.Infof("Completed Kubernetes test bucket in %v", time.Since(kubeStartTime))
-		tests = append(tests, kubeTestsCopy...)
+		collect(kubeTestsCopy)
 
 		// I thought about randomizing the order of the kube, storage, and openshift tests, but storage dominates our e2e runs, so it doesn't help much.
-		storageTestsCopy := copyTests(storageTests)
+		storageTestsCopy := copyUnits(storageTests)
 		storageIntervalID, storageStartTime := recordTestBucketInterval(monitorEventRecorder, "Storage")
 		q.Execute(testCtx, storageTestsCopy, max(1, parallelism/2), testOutputConfig, abortFn) // storage tests only run at half the parallelism, so we can avoid cloud provider quota problems.
 		monitorEventRecorder.EndInterval(storageIntervalID, time.Now())
 		logrus.Infof("Completed Storage test bucket in %v", time.Since(storageStartTime))
-		tests = append(tests, storageTestsCopy...)
+		collect(storageTestsCopy)
 
-		networkK8sTestsCopy := copyTests(networkK8sTests)
+		networkK8sTestsCopy := copyUnits(networkK8sTests)
 		networkK8sIntervalID, networkK8sStartTime := recordTestBucketInterval(monitorEventRecorder, "NetworkK8s")
 		q.Execute(testCtx, networkK8sTestsCopy, max(1, parallelism/2), testOutputConfig, abortFn) // run network tests separately.
 		monitorEventRecorder.EndInterval(networkK8sIntervalID, time.Now())
 		logrus.Infof("Completed NetworkK8s test bucket in %v", time.Since(networkK8sStartTime))
-		tests = append(tests, networkK8sTestsCopy...)
+		collect(networkK8sTestsCopy)
 
-		orderedNamespaceDeletionTestsCopy := copyTests(orderedNamespaceDeletionTests)
+		orderedNamespaceDeletionTestsCopy := copyUnits(orderedNamespaceDeletionTests)
 		orderedNamespaceDeletionIntervalID, orderedNamespaceDeletionStartTime := recordTestBucketInterval(monitorEventRecorder, "OrderedNamespaceDeletion")
 		q.Execute(testCtx, orderedNamespaceDeletionTestsCopy, 1, testOutputConfig, abortFn) // Run ordered namespace deletion tests one at a time. They are sensitive to backlogs in the namespace controller's workqueue that have been observed during high test paralellism as many ephemeral test namespaces are being finalized concurrently.
 		monitorEventRecorder.EndInterval(orderedNamespaceDeletionIntervalID, time.Now())
 		logrus.Infof("Completed OrderedNamespaceDeletion test bucket in %v", time.Since(orderedNamespaceDeletionStartTime))
-		tests = append(tests, orderedNamespaceDeletionTestsCopy...)
+		collect(orderedNamespaceDeletionTestsCopy)
 
-		networkTestsCopy := copyTests(networkTests)
+		networkTestsCopy := copyUnits(networkTests)
 		networkIntervalID, networkStartTime := recordTestBucketInterval(monitorEventRecorder, "Network")
 		q.Execute(testCtx, networkTestsCopy, max(1, parallelism/2), testOutputConfig, abortFn) // run network tests separately.
 		monitorEventRecorder.EndInterval(networkIntervalID, time.Now())
 		logrus.Infof("Completed Network test bucket in %v", time.Since(networkStartTime))
-		tests = append(tests, networkTestsCopy...)
+		collect(networkTestsCopy)
 
 		// k8s netpol tests are known to be heavy and there are cases when run in parallel it can overload
 		// a cluster causing negative side effects (e.g., https://issues.redhat.com/browse/OCPBUGS-57665)
 		// https://github.com/openshift/origin/pull/26775/changes#diff-998be43366fe821c61ca242aa34949870c9c6df2572cc060000e4cd990a72bebL58-L62
 		// this will only run 2 in parallel at once
-		netpolTestsCopy := copyTests(netpolTests)
+		netpolTestsCopy := copyUnits(netpolTests)
 		netpolIntervalID, netpolStartTime := recordTestBucketInterval(monitorEventRecorder, "Netpol")
 		q.Execute(testCtx, netpolTestsCopy, 2, testOutputConfig, abortFn)
 		monitorEventRecorder.EndInterval(netpolIntervalID, time.Now())
 		logrus.Infof("Completed Netpol test bucket in %v", time.Since(netpolStartTime))
-		tests = append(tests, netpolTestsCopy...)
+		collect(netpolTestsCopy)
 
-		buildsTestsCopy := copyTests(buildsTests)
+		buildsTestsCopy := copyUnits(buildsTests)
 		buildsIntervalID, buildsStartTime := recordTestBucketInterval(monitorEventRecorder, "Builds")
 		q.Execute(testCtx, buildsTestsCopy, max(1, parallelism/2), testOutputConfig, abortFn) // builds tests only run at half the parallelism, so we can avoid high cpu problems.
 		monitorEventRecorder.EndInterval(buildsIntervalID, time.Now())
 		logrus.Infof("Completed Builds test bucket in %v", time.Since(buildsStartTime))
-		tests = append(tests, buildsTestsCopy...)
+		collect(buildsTestsCopy)
 
-		openshiftTestsCopy := copyTests(openshiftTests)
+		openshiftTestsCopy := copyUnits(openshiftTests)
 		openshiftIntervalID, openshiftStartTime := recordTestBucketInterval(monitorEventRecorder, "OpenShift")
 		q.Execute(testCtx, openshiftTestsCopy, parallelism, testOutputConfig, abortFn)
 		monitorEventRecorder.EndInterval(openshiftIntervalID, time.Now())
 		logrus.Infof("Completed OpenShift test bucket in %v", time.Since(openshiftStartTime))
-		tests = append(tests, openshiftTestsCopy...)
+		collect(openshiftTestsCopy)
 
 		// run the must-gather tests after parallel tests to reduce resource contention
-		mustGatherTestsCopy := copyTests(mustGatherTests)
+		mustGatherTestsCopy := copyUnits(mustGatherTests)
 		mustGatherIntervalID, mustGatherStartTime := recordTestBucketInterval(monitorEventRecorder, "MustGather")
 		q.Execute(testCtx, mustGatherTestsCopy, parallelism, testOutputConfig, abortFn)
 		monitorEventRecorder.EndInterval(mustGatherIntervalID, time.Now())
 		logrus.Infof("Completed MustGather test bucket in %v", time.Since(mustGatherStartTime))
-		tests = append(tests, mustGatherTestsCopy...)
+		collect(mustGatherTestsCopy)
 
 		if len(nodeResourceTests) > 0 {
-			nodeResourceTestsCopy := copyTests(nodeResourceTests)
+			nodeResourceTestsCopy := copyUnits(nodeResourceTests)
 			nodeResourceIntervalID, nodeResourceStartTime := recordTestBucketInterval(monitorEventRecorder, "NodeResource")
-			executeNodeResourceTests(testCtx, nodeResourceTestsCopy, testRunnerContext, testOutputConfig, abortFn, restConfig)
+			executeNodeResourceTests(testCtx, unitTests(nodeResourceTestsCopy), testRunnerContext, testOutputConfig, abortFn, restConfig)
 			monitorEventRecorder.EndInterval(nodeResourceIntervalID, time.Now())
 			logrus.Infof("Completed NodeResource test bucket in %v", time.Since(nodeResourceStartTime))
-			tests = append(tests, nodeResourceTestsCopy...)
+			collect(nodeResourceTestsCopy)
 		}
 	}
 
@@ -786,7 +796,7 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	q.Execute(testCtx, late, parallelism, testOutputConfig, abortFn)
 	monitorEventRecorder.EndInterval(lateIntervalID, time.Now())
 	logrus.Infof("Completed Late test bucket in %v", time.Since(lateStartTime))
-	tests = append(tests, late...)
+	collect(late)
 
 	// TODO: will move to the monitor
 	if len(o.JUnitDir) > 0 {
@@ -836,7 +846,7 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	var flaky int
 	if o.RetryStrategy.ShouldAttemptRetries(retryCandidates, suite) {
 		logrus.Infof("Using retry strategy: %s for %d failing tests", o.RetryStrategy.Name(), len(retryCandidates))
-		tests, retryCandidates, flaky = o.performRetries(testCtx, tests, retryCandidates, testRunnerContext, parallelism, testOutputConfig, abortFn)
+		tests, retryCandidates, flaky = o.performRetries(testCtx, tests, retryCandidates, groupedTests, testRunnerContext, parallelism, testOutputConfig, abortFn)
 		_, _, skip, _ = summarizeTests(tests)
 	} else if len(retryCandidates) > 0 {
 		logrus.Infof("Retry strategy %s decided not to retry %d failing tests", o.RetryStrategy.Name(), len(retryCandidates))
@@ -1034,7 +1044,7 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 
 // performRetries implements retry behavior using the configured RetryStrategy
 // to determine retry eligibility, attempt limits, and when to stop retrying.
-func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*testCase, failing []*testCase, testRunnerContext *commandContext, parallelism int, testOutputConfig testOutputConfig, abortFn testAbortFunc) ([]*testCase, []*testCase, int) {
+func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*testCase, failing []*testCase, grouped map[*testCase]struct{}, testRunnerContext *commandContext, parallelism int, testOutputConfig testOutputConfig, abortFn testAbortFunc) ([]*testCase, []*testCase, int) {
 	// Names can repeat across binaries and --count occurrences.
 	testAttempts := make(map[*testCase][]*testCase)
 
@@ -1044,6 +1054,11 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 	for _, test := range failing {
 		if isNodeResourceTest(test) {
 			logrus.Infof("Test %s not eligible for retries (NodeResource pool already torn down)", test.name)
+			continue
+		}
+		// TODO: retry the whole original unit instead, see docs/ordered-group-design.md §8 and §9.9.
+		if _, ok := grouped[test]; ok {
+			logrus.Infof("Test %s not eligible for retries (ran in a unit with other tests of its group)", test.name)
 			continue
 		}
 		maxRetries := o.RetryStrategy.GetMaxRetries(test)
@@ -1073,7 +1088,7 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 			break
 		}
 		logrus.Infof("Retrying %d tests", len(retries))
-		q.Execute(ctx, retries, parallelism, testOutputConfig, abortFn)
+		q.Execute(ctx, singletonUnits(retries), parallelism, testOutputConfig, abortFn)
 		for i, retry := range retries {
 			original := originals[i]
 			if !retry.success && !retry.failed && !retry.skipped {

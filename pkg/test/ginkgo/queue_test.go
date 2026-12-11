@@ -12,7 +12,6 @@ import (
 
 	extensiontests "github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 	"github.com/openshift/origin/pkg/test/extensions"
-	"k8s.io/apimachinery/pkg/util/sets"
 )
 
 //go:embed testNames.txt
@@ -52,6 +51,12 @@ type testingSuiteRunner struct {
 	testsRun []string
 }
 
+func (r *testingSuiteRunner) RunUnit(ctx context.Context, unit *testUnit) {
+	for _, m := range unit.Members {
+		r.RunOneTest(ctx, m)
+	}
+}
+
 func (r *testingSuiteRunner) RunOneTest(ctx context.Context, test *testCase) {
 	var delay int64
 	delay = rand.Int63n(30)
@@ -76,7 +81,7 @@ func Test_execute(t *testing.T) {
 	tests := makeTestCases()
 	testSuiteRunner := &testingSuiteRunner{}
 	parallelism := 30
-	execute(context.TODO(), testSuiteRunner, tests, parallelism)
+	execute(context.TODO(), testSuiteRunner, singletonUnits(tests), parallelism)
 
 	testsCompleted := testSuiteRunner.getTestsRun()
 	if len(tests) != len(testsCompleted) {
@@ -99,6 +104,12 @@ func newTrackingTestRunner() *trackingTestRunner {
 		runningTests: make(map[string]bool),
 		startTimes:   make(map[string]time.Time),
 		endTimes:     make(map[string]time.Time),
+	}
+}
+
+func (r *trackingTestRunner) RunUnit(ctx context.Context, unit *testUnit) {
+	for _, m := range unit.Members {
+		r.RunOneTest(ctx, m)
 	}
 }
 
@@ -171,7 +182,7 @@ func tryScheduleAndRunNext(ctx context.Context, scheduler TestScheduler, runner 
 	}
 
 	// Run the test (matches production logic)
-	runner.RunOneTest(ctx, test)
+	runner.RunUnit(ctx, singletonUnit(test))
 
 	// Mark test as complete (matches production logic)
 	scheduler.MarkTestComplete(test)
@@ -614,6 +625,12 @@ type blockingTestRunner struct {
 }
 
 // Implement testSuiteRunner interface
+func (r *blockingTestRunner) RunUnit(ctx context.Context, unit *testUnit) {
+	for _, m := range unit.Members {
+		r.RunOneTest(ctx, m)
+	}
+}
+
 func (r *blockingTestRunner) RunOneTest(ctx context.Context, test *testCase) {
 	// Add to completed list
 	r.mu.Lock()
@@ -624,252 +641,6 @@ func (r *blockingTestRunner) RunOneTest(ctx context.Context, test *testCase) {
 	// Don't block tests that have neither (they should be blocked by scheduler)
 	if test.spec != nil && (len(test.spec.Resources.Isolation.Taint) > 0 || len(test.spec.Resources.Isolation.Toleration) > 0) {
 		<-r.blockChan
-	}
-}
-
-// Test taint reference counting - multiple tests with same taint
-func TestScheduler_TaintReferenceCounting(t *testing.T) {
-	scheduler := newTestScheduler([]*testCase{}).(*testScheduler)
-
-	runner := newTrackingTestRunner()
-
-	// Two tests both applying the same taint "gpu"
-	testWithTaint1 := newTestCaseWithIsolation("test-with-taint-1", extensiontests.Isolation{
-		Taint:      []string{"gpu"},
-		Toleration: []string{"gpu"}, // Can tolerate its own taint
-	})
-
-	testWithTaint2 := newTestCaseWithIsolation("test-with-taint-2", extensiontests.Isolation{
-		Taint:      []string{"gpu"},
-		Toleration: []string{"gpu"}, // Can tolerate its own taint
-	})
-
-	// Test that cannot tolerate gpu
-	testIntolerant := newTestCaseWithIsolation("test-intolerant", extensiontests.Isolation{
-		// Cannot tolerate gpu taint
-	})
-
-	ctx := context.Background()
-
-	// Manually test the taint reference counting behavior
-
-	// 1. Start first test with taint - should succeed
-	scheduler.mu.Lock()
-	// Manually mark taint as active
-	scheduler.activeTaints["gpu"]++
-	scheduler.mu.Unlock()
-
-	// 2. Start second test with same taint - should succeed (reference count = 2)
-	scheduler.mu.Lock()
-	scheduler.activeTaints["gpu"]++
-	scheduler.mu.Unlock()
-
-	// 3. Verify reference count is 2
-	scheduler.mu.Lock()
-	gpuCount := scheduler.activeTaints["gpu"]
-	scheduler.mu.Unlock()
-
-	if gpuCount != 2 {
-		t.Errorf("Expected GPU taint reference count to be 2, got %d", gpuCount)
-	}
-
-	// 4. Try to run intolerant test - should be blocked
-	canRun := scheduler.canTolerateTaints(testIntolerant)
-	if canRun {
-		t.Error("Intolerant test should be blocked by active GPU taint")
-	}
-
-	// 5. Complete first test (decrement count to 1)
-	scheduler.mu.Lock()
-	scheduler.activeTaints["gpu"]--
-	if scheduler.activeTaints["gpu"] <= 0 {
-		delete(scheduler.activeTaints, "gpu")
-	}
-	scheduler.mu.Unlock()
-
-	// 6. Verify taint is still active (reference count = 1)
-	scheduler.mu.Lock()
-	gpuCount = scheduler.activeTaints["gpu"]
-	scheduler.mu.Unlock()
-
-	if gpuCount != 1 {
-		t.Errorf("Expected GPU taint reference count to be 1 after first test completion, got %d", gpuCount)
-	}
-
-	// 7. Intolerant test should still be blocked
-	canRun = scheduler.canTolerateTaints(testIntolerant)
-	if canRun {
-		t.Error("Intolerant test should still be blocked (second test still running)")
-	}
-
-	// 8. Complete second test (decrement count to 0, remove taint)
-	scheduler.mu.Lock()
-	scheduler.activeTaints["gpu"]--
-	if scheduler.activeTaints["gpu"] <= 0 {
-		delete(scheduler.activeTaints, "gpu")
-	}
-	scheduler.mu.Unlock()
-
-	// 9. Verify taint is completely removed
-	scheduler.mu.Lock()
-	_, exists := scheduler.activeTaints["gpu"]
-	scheduler.mu.Unlock()
-
-	if exists {
-		t.Error("GPU taint should be completely removed after all tests complete")
-	}
-
-	// 10. Now intolerant test should be able to run
-	canRun = scheduler.canTolerateTaints(testIntolerant)
-	if !canRun {
-		t.Error("Intolerant test should be able to run after all taints are cleaned up")
-	}
-
-	// Test the full execution with actual tests through the scheduler
-	// Create a new scheduler with all three tests for sequential execution
-	execScheduler := newTestScheduler([]*testCase{testWithTaint1, testWithTaint2, testIntolerant})
-
-	ranTest1 := tryScheduleAndRunNext(ctx, execScheduler, runner)
-	ranTest2 := tryScheduleAndRunNext(ctx, execScheduler, runner)
-	ranTest3 := tryScheduleAndRunNext(ctx, execScheduler, runner)
-
-	if ranTest1 == nil || ranTest2 == nil || ranTest3 == nil {
-		t.Error("All tests should succeed when run sequentially (each completes before next starts)")
-	}
-}
-
-// Test conflict groups - tests in different groups should not check conflicts against each other
-func TestScheduler_ConflictGroups(t *testing.T) {
-	scheduler := newTestScheduler([]*testCase{}).(*testScheduler)
-	runner := newTrackingTestRunner()
-
-	// For this test, we'll manually control which conflict group tests belong to
-	// by temporarily replacing getTestConflictGroup
-
-	// Create two tests with same conflict but in different groups
-	testGroupA1 := newTestCaseWithIsolation("test-group-a-1", extensiontests.Isolation{
-		Conflict: []string{"database"},
-	})
-
-	testGroupA2 := newTestCaseWithIsolation("test-group-a-2", extensiontests.Isolation{
-		Conflict: []string{"database"},
-	})
-
-	testGroupB1 := newTestCaseWithIsolation("test-group-b-1", extensiontests.Isolation{
-		Conflict: []string{"database"}, // Same conflict name but different group
-	})
-
-	ctx := context.Background()
-
-	// Since getTestConflictGroup currently returns "default" for all tests,
-	// we'll test the data structure behavior directly
-
-	// Manually set up scheduler state to simulate different groups
-	scheduler.mu.Lock()
-	scheduler.runningConflicts["groupA"] = sets.New[string]()
-	scheduler.runningConflicts["groupB"] = sets.New[string]()
-	scheduler.runningConflicts["groupA"].Insert("database") // Mark database as running in groupA
-	scheduler.mu.Unlock()
-
-	// Verify that "database" conflict exists in groupA
-	scheduler.mu.Lock()
-	hasConflictGroupA := scheduler.runningConflicts["groupA"].Has("database")
-	scheduler.mu.Unlock()
-
-	if !hasConflictGroupA {
-		t.Error("Expected database conflict to be marked as running in groupA")
-	}
-
-	// Verify that "database" conflict does NOT exist in groupB
-	scheduler.mu.Lock()
-	hasConflictGroupB := scheduler.runningConflicts["groupB"].Has("database")
-	scheduler.mu.Unlock()
-
-	if hasConflictGroupB {
-		t.Error("Expected database conflict to NOT be running in groupB")
-	}
-
-	// Verify default group doesn't have the conflict
-	scheduler.mu.Lock()
-	defaultGroup, exists := scheduler.runningConflicts["default"]
-	hasConflictDefault := exists && defaultGroup.Has("database")
-	scheduler.mu.Unlock()
-
-	if hasConflictDefault {
-		t.Error("Expected database conflict to NOT be running in default group")
-	}
-
-	// Test that getTestConflictGroup returns "default" for all tests currently
-	group1 := getTestConflictGroup(testGroupA1)
-	group2 := getTestConflictGroup(testGroupA2)
-	group3 := getTestConflictGroup(testGroupB1)
-
-	if group1 != "default" {
-		t.Errorf("Expected testGroupA1 to return 'default', got '%s'", group1)
-	}
-
-	if group2 != "default" {
-		t.Errorf("Expected testGroupA2 to return 'default', got '%s'", group2)
-	}
-
-	if group3 != "default" {
-		t.Errorf("Expected testGroupB1 to return 'default', got '%s'", group3)
-	}
-
-	// Create scheduler with tests (matches production)
-	execScheduler := newTestScheduler([]*testCase{testGroupA1, testGroupA2})
-
-	var wg sync.WaitGroup
-	wg.Add(2)
-
-	// Use 2 workers to process tests
-	for i := 0; i < 2; i++ {
-		go func() {
-			defer wg.Done()
-			runTestsUntilDone(ctx, execScheduler, runner)
-		}()
-	}
-
-	wg.Wait()
-
-	// Both tests should complete (testGroupA2 runs after testGroupA1)
-	testsRun := runner.getTestsRun()
-	if len(testsRun) != 2 {
-		t.Errorf("Expected 2 tests to complete, got %d", len(testsRun))
-	}
-
-	// They should not run simultaneously (same conflict)
-	if runner.wereTestsRunningSimultaneously("test-group-a-1", "test-group-a-2") {
-		t.Error("testGroupA1 and testGroupA2 should not run simultaneously (same conflict in default group)")
-	}
-}
-
-// Test conflict group assignment - now simplified to always return "default"
-func TestScheduler_ModeBased_ConflictGroups(t *testing.T) {
-	// Test that all modes now return "default" (simplified behavior)
-	testCases := []struct {
-		name string
-		mode string
-	}{
-		{"instance mode", "instance"},
-		{"bucket mode", "bucket"},
-		{"exec mode", "exec"},
-		{"empty mode", ""},
-		{"unknown mode", "unknown"},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			test := newTestCaseWithIsolation("test-"+tc.name, extensiontests.Isolation{
-				Mode:     tc.mode,
-				Conflict: []string{"test-conflict"},
-			})
-
-			group := getTestConflictGroup(test)
-			if group != "default" {
-				t.Errorf("Expected %s to return 'default', got '%s'", tc.name, group)
-			}
-		})
 	}
 }
 

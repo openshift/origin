@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"k8s.io/apimachinery/pkg/util/sets"
+	"github.com/openshift-eng/openshift-tests-extension/pkg/execution"
 )
 
 // parallelByFileTestQueue runs tests in parallel unless they have
@@ -18,17 +18,8 @@ type parallelByFileTestQueue struct {
 	commandContext *commandContext
 }
 
-// getTestConflictGroup returns the conflict group for a test.
-// Conflicts are only checked within the same conflict group.
-// Conflict group is a concept designed to support future functionality
-// like mode defined in Isolation. As of now, all tests belong to the
-// default group and behave like the "exec" mode.
-func getTestConflictGroup(test *testCase) string {
-	return "default"
-}
-
-// TestScheduler defines the interface for test scheduling
-// Different implementations can provide various scheduling strategies
+// TestScheduler hands out single tests. The NodeResource runner has its own implementation; the ordinary
+// queue schedules units through execution.ResourceScheduler directly.
 type TestScheduler interface {
 	// GetNextTestToRun blocks until a test is available, then returns it.
 	// Returns nil when all tests have been distributed (queue is empty) or context is cancelled.
@@ -42,155 +33,43 @@ type TestScheduler interface {
 	MarkTestComplete(test *testCase)
 }
 
-// testScheduler manages test scheduling based on conflicts, taints, and tolerations
-// It maintains an ordered queue of tests and provides thread-safe scheduling operations
+// testScheduler adapts execution.ResourceScheduler, which schedules units, to TestScheduler: every test is a
+// unit of its own.
 type testScheduler struct {
-	mu               sync.Mutex
-	cond             *sync.Cond                  // condition variable to signal when tests complete
-	tests            []*testCase                 // ordered queue of tests to execute
-	runningConflicts map[string]sets.Set[string] // tracks which conflicts are running per group: group -> set of conflicts
-	activeTaints     map[string]int              // tracks how many tests are currently applying each taint
+	units *execution.ResourceScheduler[*testCase]
+
+	mu         sync.Mutex
+	dispatched map[*testCase]*testUnit
 }
 
-// newTestScheduler creates a test scheduler. Potentially this can order the
-// tests in any order and schedule tests based on resulted order.
+// newTestScheduler creates a scheduler over single tests, in the given order.
 func newTestScheduler(tests []*testCase) TestScheduler {
-	ts := &testScheduler{
-		tests:            tests,
-		runningConflicts: make(map[string]sets.Set[string]),
-		activeTaints:     make(map[string]int),
+	rs, err := execution.NewResourceScheduler(singletonUnits(tests), nil)
+	if err != nil {
+		// Without pools, validation only rejects empty and repeated units, which can't happen here.
+		panic(err)
 	}
-	ts.cond = sync.NewCond(&ts.mu)
-	return ts
+	return &testScheduler{units: rs, dispatched: map[*testCase]*testUnit{}}
 }
 
-// GetNextTestToRun blocks until a test is available to run, or returns nil if all tests have been distributed
-// or the context is cancelled. It continuously scans the queue and waits for state changes when no tests are runnable.
-// When a test is returned, it is atomically removed from queue and marked as running.
 func (ts *testScheduler) GetNextTestToRun(ctx context.Context) *testCase {
+	unit, ok := ts.units.Next(ctx)
+	if !ok {
+		return nil
+	}
+	test := unit.Members[0]
 	ts.mu.Lock()
-	defer ts.mu.Unlock()
-
-	for {
-		// Check if context is cancelled
-		if ctx.Err() != nil {
-			return nil
-		}
-
-		// Check if all tests have been distributed
-		if len(ts.tests) == 0 {
-			return nil
-		}
-
-		// Scan from beginning to find first runnable test
-		for i, test := range ts.tests {
-			conflictGroup := getTestConflictGroup(test)
-
-			// Ensure the conflict group set exists
-			if ts.runningConflicts[conflictGroup] == nil {
-				ts.runningConflicts[conflictGroup] = sets.New[string]()
-			}
-
-			// Check if any of the test's conflicts are currently running within its group
-			hasConflict := false
-			if test.spec != nil {
-				for _, conflict := range test.spec.Resources.Isolation.Conflict {
-					if ts.runningConflicts[conflictGroup].Has(conflict) {
-						hasConflict = true
-						break
-					}
-				}
-			}
-
-			// Check if test can tolerate all currently active taints
-			canTolerate := ts.canTolerateTaints(test)
-
-			if !hasConflict && canTolerate {
-				// Found a runnable test - ATOMICALLY:
-				// 1. Mark conflicts as running
-				if test.spec != nil {
-					for _, conflict := range test.spec.Resources.Isolation.Conflict {
-						ts.runningConflicts[conflictGroup].Insert(conflict)
-					}
-
-					// 2. Activate taints
-					for _, taint := range test.spec.Resources.Isolation.Taint {
-						ts.activeTaints[taint]++
-					}
-				}
-
-				// 3. Remove test from queue
-				ts.tests = append(ts.tests[:i], ts.tests[i+1:]...)
-
-				// 4. Return the test (now safe to run)
-				return test
-			}
-		}
-
-		// No runnable test found, but tests still exist in queue - wait for state change
-		ts.cond.Wait()
-	}
+	ts.dispatched[test] = unit
+	ts.mu.Unlock()
+	return test
 }
 
-// canTolerateTaints checks if a test can tolerate all currently active taints
-func (ts *testScheduler) canTolerateTaints(test *testCase) bool {
-	// If test has no spec, it has no toleration requirements (can run with any taints)
-	if test.spec == nil {
-		return len(ts.activeTaints) == 0 // Can only run if no taints are active
-	}
-
-	// Check if test tolerates all active taints
-	for taint, count := range ts.activeTaints {
-		// Skip taints with zero count (should be cleaned up but being defensive)
-		if count <= 0 {
-			continue
-		}
-
-		tolerated := false
-		for _, toleration := range test.spec.Resources.Isolation.Toleration {
-			if toleration == taint {
-				tolerated = true
-				break
-			}
-		}
-		if !tolerated {
-			return false // Test cannot tolerate this active taint
-		}
-	}
-	return true
-}
-
-// MarkTestComplete marks all conflicts and taints of a test as no longer running/active
-// and signals waiting workers that blocked tests may now be runnable
-// This should be called after a test completes execution
 func (ts *testScheduler) MarkTestComplete(test *testCase) {
 	ts.mu.Lock()
-	defer ts.mu.Unlock()
-
-	// If test has no spec, there's nothing to clean up
-	if test.spec != nil {
-		// Get the conflict group for this test
-		conflictGroup := getTestConflictGroup(test)
-
-		// Clean up conflicts within this group
-		if groupConflicts, exists := ts.runningConflicts[conflictGroup]; exists {
-			for _, conflict := range test.spec.Resources.Isolation.Conflict {
-				groupConflicts.Delete(conflict)
-			}
-		}
-
-		// Clean up taints with reference counting
-		for _, taint := range test.spec.Resources.Isolation.Taint {
-			ts.activeTaints[taint]--
-			if ts.activeTaints[taint] <= 0 {
-				delete(ts.activeTaints, taint)
-			}
-		}
-	}
-
-	// Signal waiting workers that the state has changed
-	// Some blocked tests might now be runnable
-	ts.cond.Broadcast()
+	unit := ts.dispatched[test]
+	delete(ts.dispatched, test)
+	ts.mu.Unlock()
+	ts.units.Done(unit)
 }
 
 func newParallelTestQueue(commandContext *commandContext) *parallelByFileTestQueue {
@@ -200,9 +79,9 @@ func newParallelTestQueue(commandContext *commandContext) *parallelByFileTestQue
 }
 
 // OutputCommand prints to stdout what would have been executed.
-func (q *parallelByFileTestQueue) OutputCommands(ctx context.Context, tests []*testCase, out io.Writer) {
+func (q *parallelByFileTestQueue) OutputCommands(ctx context.Context, units []*testUnit, out io.Writer) {
 	// for some reason we split the serial and parallel when printing the command
-	serial, parallel := splitTests(tests, func(t *testCase) bool { return strings.Contains(t.name, "[Serial]") })
+	serial, parallel := splitTests(units, isSerialUnit)
 
 	for _, curr := range parallel {
 		commandString := q.commandContext.commandString(curr)
@@ -234,25 +113,18 @@ func abortOnFailure(parentContext context.Context) (testAbortFunc, context.Conte
 // or context is cancelled. Returns when there are no more tests to take from the queue or context is cancelled.
 func runTestsUntilDone(ctx context.Context, scheduler TestScheduler, testSuiteRunner testSuiteRunner) {
 	for {
-		// Get next test - this blocks until a test is available, queue is empty, or context is cancelled
 		test := scheduler.GetNextTestToRun(ctx)
-
 		if test == nil {
-			// No more tests to take from queue or context cancelled
 			return
 		}
-
-		// Run the test
-		testSuiteRunner.RunOneTest(ctx, test)
-
-		// Mark test as complete (clean up conflicts/taints and signal waiting workers)
+		testSuiteRunner.RunUnit(ctx, singletonUnit(test))
 		scheduler.MarkTestComplete(test)
 	}
 }
 
 // tests are currently being mutated during the run process.
-func (q *parallelByFileTestQueue) Execute(ctx context.Context, tests []*testCase, parallelism int, testOutput testOutputConfig, maybeAbortOnFailureFn testAbortFunc) {
-	testSuiteProgress := newTestSuiteProgress(len(tests))
+func (q *parallelByFileTestQueue) Execute(ctx context.Context, units []*testUnit, parallelism int, testOutput testOutputConfig, maybeAbortOnFailureFn testAbortFunc) {
+	testSuiteProgress := newTestSuiteProgress(countTests(units))
 	testSuiteRunner := &testSuiteRunnerImpl{
 		commandContext:        q.commandContext,
 		testOutput:            testOutput,
@@ -260,53 +132,40 @@ func (q *parallelByFileTestQueue) Execute(ctx context.Context, tests []*testCase
 		maybeAbortOnFailureFn: maybeAbortOnFailureFn,
 	}
 
-	execute(ctx, testSuiteRunner, tests, parallelism)
+	execute(ctx, testSuiteRunner, units, parallelism)
 }
 
 // execute is a convenience for unit testing
-func execute(ctx context.Context, testSuiteRunner testSuiteRunner, tests []*testCase, parallelism int) {
+func execute(ctx context.Context, testSuiteRunner testSuiteRunner, units []*testUnit, parallelism int) {
 	if ctx.Err() != nil {
 		return
 	}
 
-	// Split tests into two categories: serial and parallel (including isolated)
-	serial, parallel := splitTests(tests, isSerialTest)
+	// Split units into two categories: serial and parallel (including isolated)
+	serial, parallel := splitTests(units, isSerialUnit)
 
 	if len(parallel) > 0 {
-		// Create test scheduler with all parallel tests
-		// TestScheduler encapsulates the queue and scheduling logic
-		var scheduler TestScheduler = newTestScheduler(parallel)
-
-		var wg sync.WaitGroup
-
-		// Run all non-serial tests with conflict-aware workers
-		// Each worker polls the scheduler for the next runnable test in order
-		for i := 0; i < parallelism; i++ {
-			wg.Add(1)
-			go func(ctx context.Context) {
-				defer wg.Done()
-				runTestsUntilDone(ctx, scheduler, testSuiteRunner)
-			}(ctx)
+		scheduler, err := execution.NewResourceScheduler(parallel, nil)
+		if err != nil {
+			// Without pools only empty or repeated units are rejected, which planning never produces.
+			panic(err)
 		}
-
-		wg.Wait()
+		execution.Run[*testCase](ctx, scheduler, parallelism, func(ctx context.Context, unit *testUnit) {
+			testSuiteRunner.RunUnit(ctx, unit)
+		})
 	}
 
-	// Run serial tests sequentially at the end
-	for _, test := range serial {
+	// Run serial units sequentially at the end
+	for _, unit := range serial {
 		if ctx.Err() != nil {
 			return
 		}
-		testSuiteRunner.RunOneTest(ctx, test)
+		testSuiteRunner.RunUnit(ctx, unit)
 	}
 }
 
 func isSerialTest(test *testCase) bool {
-	if strings.Contains(test.name, "[Serial]") {
-		return true
-	}
-
-	return false
+	return strings.Contains(test.name, "[Serial]")
 }
 
 func copyTests(tests []*testCase) []*testCase {
@@ -318,7 +177,7 @@ func copyTests(tests []*testCase) []*testCase {
 	return copied
 }
 
-func splitTests(tests []*testCase, fn func(*testCase) bool) (a, b []*testCase) {
+func splitTests[T any](tests []T, fn func(T) bool) (a, b []T) {
 	for _, t := range tests {
 		if fn(t) {
 			a = append(a, t)
