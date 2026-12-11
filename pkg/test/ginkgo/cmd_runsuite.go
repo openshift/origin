@@ -160,7 +160,7 @@ func (o *GinkgoRunSuiteOptions) BindFlags(flags *pflag.FlagSet) {
 	flags.StringVar(&o.WithHypervisorConfigJSON, "with-hypervisor-json", os.Getenv("HYPERVISOR_CONFIG"), "JSON configuration for hypervisor-based recovery operations. Must contain hypervisorIP, sshUser, and privateKeyPath fields.")
 	flags.StringSliceVar(&o.LocalExtensionBinaries, "extension-local-binaries", defaultLocalBinaries, "Paths to local extension binaries. These are loaded directly without payload extraction.")
 	flags.BoolVar(&o.LocalExtensionBinariesOnly, "extension-local-binaries-only", os.Getenv("EXTENSION_LOCAL_BINARIES_ONLY") != "", "Skip payload extraction and use only local extension binaries.")
-	flags.BoolVar(&o.NativeGinkgo, "native-ginkgo", os.Getenv("OPENSHIFT_TESTS_NATIVE_GINKGO") == "true", "EXPERIMENTAL: run each extension binary's tests in a single native Ginkgo invocation (supports Ordered/BeforeAll). Disables test bucketing and retries.")
+	flags.BoolVar(&o.NativeGinkgo, "native-ginkgo", os.Getenv("OPENSHIFT_TESTS_NATIVE_GINKGO") != "false", "EXPERIMENTAL: run each extension binary's tests in a single native Ginkgo invocation (supports Ordered/BeforeAll). Disables test bucketing and retries.")
 }
 
 func (o *GinkgoRunSuiteOptions) Validate() error {
