@@ -12,9 +12,9 @@ func TestHashSharder_DeterministicSharding(t *testing.T) {
 	shardID := 3
 
 	// Generate 1000 unique test cases
-	var allTests []*testCase
+	var allTests []*testUnit
 	for i := 0; i < 1000; i++ {
-		allTests = append(allTests, &testCase{name: fmt.Sprintf("test-%d", i)})
+		allTests = append(allTests, &testUnit{Name: fmt.Sprintf("test-%d", i)})
 	}
 
 	// Shard multiple times and ensure determinism
@@ -34,8 +34,8 @@ func TestHashSharder_DeterministicSharding(t *testing.T) {
 		}
 
 		for j := range shardedOnce {
-			if shardedOnce[j].name != shardedAgain[j].name {
-				t.Errorf("iteration %d, test %d: expected %s, got %s", i, j, shardedOnce[j].name, shardedAgain[j].name)
+			if shardedOnce[j].Name != shardedAgain[j].Name {
+				t.Errorf("iteration %d, test %d: expected %s, got %s", i, j, shardedOnce[j].Name, shardedAgain[j].Name)
 			}
 		}
 	}
@@ -47,9 +47,9 @@ func TestHashSharder_BalancedSharding(t *testing.T) {
 	numTests := 12345
 	allowedDeviation := 0.10 // 10%
 
-	var allTests []*testCase
+	var allTests []*testUnit
 	for i := 0; i < numTests; i++ {
-		allTests = append(allTests, &testCase{name: fmt.Sprintf("test-%d", i)})
+		allTests = append(allTests, &testUnit{Name: fmt.Sprintf("test-%d", i)})
 	}
 
 	shardCounts := make([]int, totalShards)
@@ -75,7 +75,7 @@ func TestHashSharder_BalancedSharding(t *testing.T) {
 
 func TestHashSharder_DisabledSharding(t *testing.T) {
 	sharder := &HashSharder{}
-	tests := []*testCase{{name: "test-a"}, {name: "test-b"}}
+	tests := []*testUnit{{Name: "test-a"}, {Name: "test-b"}}
 
 	sharded, err := sharder.Shard(tests, 0, 0)
 	if err != nil {
@@ -88,7 +88,7 @@ func TestHashSharder_DisabledSharding(t *testing.T) {
 
 func TestHashSharder_InvalidShardID(t *testing.T) {
 	sharder := &HashSharder{}
-	tests := []*testCase{{name: "test-a"}}
+	tests := []*testUnit{{Name: "test-a"}}
 
 	_, err := sharder.Shard(tests, 10, 11)
 	if err == nil {
@@ -98,7 +98,7 @@ func TestHashSharder_InvalidShardID(t *testing.T) {
 
 func TestHashSharder_EmptyInput(t *testing.T) {
 	sharder := &HashSharder{}
-	var empty []*testCase
+	var empty []*testUnit
 
 	sharded, err := sharder.Shard(empty, 5, 1)
 	if err != nil {
@@ -114,9 +114,9 @@ func TestHashSharder_MoreShardsThanTests(t *testing.T) {
 	totalShards := 20
 	numTests := 10
 
-	var allTests []*testCase
+	var allTests []*testUnit
 	for i := 0; i < numTests; i++ {
-		allTests = append(allTests, &testCase{name: fmt.Sprintf("test-%d", i)})
+		allTests = append(allTests, &testUnit{Name: fmt.Sprintf("test-%d", i)})
 	}
 
 	seenTests := make(map[string]bool)
@@ -129,10 +129,10 @@ func TestHashSharder_MoreShardsThanTests(t *testing.T) {
 		}
 
 		for _, test := range sharded {
-			if seenTests[test.name] {
-				t.Errorf("test %s assigned to multiple shards", test.name)
+			if seenTests[test.Name] {
+				t.Errorf("test %s assigned to multiple shards", test.Name)
 			}
-			seenTests[test.name] = true
+			seenTests[test.Name] = true
 		}
 
 		totalAssigned += len(sharded)

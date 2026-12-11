@@ -35,6 +35,13 @@ func (s *testSuiteProgress) LogTestStart(out io.Writer, testName string) {
 	fmt.Fprintf(out, "started: %d/%d/%d %q\n\n", s.failures, s.index, s.total, testName)
 }
 
+// LogGroupStart logs the start of an ordered group, whose members are logged individually
+// only after the whole group finished.
+func (s *testSuiteProgress) LogGroupStart(out io.Writer, groupName string, tests int) {
+	// Not "started:", so that tools parsing the per-test "started: f/i/t" lines don't match it.
+	fmt.Fprintf(out, "starting ordered group: %q (%d tests)\n\n", groupName, tests)
+}
+
 func (s *testSuiteProgress) TestEnded(testName string, testRunResult *testRunResultHandle) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
