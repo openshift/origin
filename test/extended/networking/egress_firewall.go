@@ -117,7 +117,13 @@ var _ = g.Describe("[sig-network][Feature:EgressFirewall]", func() {
 		serverPod := &kapiv1.Pod{
 			ObjectMeta: metav1.ObjectMeta{GenerateName: "egress-firewall-server-"},
 			Spec: kapiv1.PodSpec{
-				// Serve the selected node InternalIP outside the pod and service CIDRs.
+				// HostNetwork lets the fixture listener serve on the selected node's InternalIP.
+				// The test verifies this address is outside the pod and service CIDRs and
+				// targets it in the EgressFirewall assertion. A hostPort-only equivalent
+				// for this assertion remains unverified.
+				// This Pod is created in the spec-owned EgressFirewall test namespace.
+				// Its spec leaves privileged mode, hostPID, and hostIPC off and disables
+				// service account token automount.
 				HostNetwork:                  true,
 				AutomountServiceAccountToken: ptr.To(false),
 				RestartPolicy:                kapiv1.RestartPolicyNever,
