@@ -160,6 +160,35 @@ func (e *Extension) FindSpecsByName(names ...string) (et.ExtensionTestSpecs, err
 	return specs, nil
 }
 
+// FindSpecsByNameExact is like FindSpecsByName, but each name must be unique: it fails when a name is
+// requested twice or matches more than one spec.
+func (e *Extension) FindSpecsByNameExact(names ...string) (et.ExtensionTestSpecs, error) {
+	requested := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if _, dup := requested[name]; dup {
+			return nil, fmt.Errorf("test requested more than once: %s", name)
+		}
+		requested[name] = struct{}{}
+	}
+
+	matches := make(map[string]int, len(names))
+	for _, spec := range e.specs {
+		if _, ok := requested[spec.Name]; ok {
+			matches[spec.Name]++
+		}
+	}
+	var ambiguous []string
+	for _, name := range names {
+		if matches[name] > 1 {
+			ambiguous = append(ambiguous, name)
+		}
+	}
+	if len(ambiguous) > 0 {
+		return nil, fmt.Errorf("test names match more than one test: %s", strings.Join(ambiguous, ", "))
+	}
+	return e.FindSpecsByName(names...)
+}
+
 func (e *Component) Identifier() string {
 	return fmt.Sprintf("%s:%s:%s", e.Product, e.Kind, e.Name)
 }

@@ -48,7 +48,6 @@ func configureGinkgo() (*types.SuiteConfig, *types.ReporterConfig, error) {
 // of specs, applied in the order provided.
 func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunction) (ext.ExtensionTestSpecs, error) {
 	var specs ext.ExtensionTestSpecs
-	var enforceSerialExecutionForGinkgo sync.Mutex // in-process parallelization for ginkgo is impossible so far
 
 	if _, _, err := configureGinkgo(); err != nil {
 		return nil, err
@@ -58,6 +57,9 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 	if err != nil {
 		return nil, fmt.Errorf("couldn't get current working directory: %w", err)
 	}
+
+	runner := &ginkgoRunner{cwd: cwd}
+	groups := newOrderedGroups(runner)
 
 	ginkgo.GetSuite().WalkTests(func(name string, spec types.TestSpec) {
 		var codeLocations []string
@@ -71,86 +73,21 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 			CodeLocations: codeLocations,
 			Lifecycle:     GetLifecycle(spec.Labels()),
 			Run: func(ctx context.Context) *ext.ExtensionTestResult {
-				enforceSerialExecutionForGinkgo.Lock()
-				defer enforceSerialExecutionForGinkgo.Unlock()
-
-				suiteConfig, reporterConfig, _ := configureGinkgo()
-
 				result := &ext.ExtensionTestResult{
 					Name: spec.Text(),
 				}
-
-				ginkgo.GetSuite().RunSpec(spec, ginkgo.Labels{}, "", cwd, ginkgo.GetFailer(), ginkgo.GetWriter(), *suiteConfig,
-					*reporterConfig)
-				summary := findSpecReport(ginkgo.GetSuite().GetReport().SpecReports)
-
-				result.Output = summary.CapturedGinkgoWriterOutput
-				result.Error = summary.CapturedStdOutErr
-
-				switch summary.State {
-				case types.SpecStatePassed:
-					result.Result = ext.ResultPassed
-				case types.SpecStateSkipped, types.SpecStatePending:
-					result.Result = ext.ResultSkipped
-					if len(summary.Failure.Message) > 0 {
-						result.Output = fmt.Sprintf(
-							"%s\n skip [%s:%d]: %s\n",
-							result.Output,
-							lastFilenameSegment(summary.Failure.Location.FileName),
-							summary.Failure.Location.LineNumber,
-							summary.Failure.Message,
-						)
-					} else if len(summary.Failure.ForwardedPanic) > 0 {
-						result.Output = fmt.Sprintf(
-							"%s\n skip [%s:%d]: %s\n",
-							result.Output,
-							lastFilenameSegment(summary.Failure.Location.FileName),
-							summary.Failure.Location.LineNumber,
-							summary.Failure.ForwardedPanic,
-						)
-					}
-				case types.SpecStateFailed, types.SpecStatePanicked, types.SpecStateInterrupted, types.SpecStateAborted:
-					result.Result = ext.ResultFailed
-					var errors []string
-					if len(summary.Failure.ForwardedPanic) > 0 {
-						if len(summary.Failure.Location.FullStackTrace) > 0 {
-							errors = append(errors, fmt.Sprintf("\n%s\n", summary.Failure.Location.FullStackTrace))
-						}
-						errors = append(errors, fmt.Sprintf("fail [%s:%d]: Test Panicked: %s", lastFilenameSegment(summary.Failure.Location.FileName), summary.Failure.Location.LineNumber, summary.Failure.ForwardedPanic))
-					}
-					errors = append(errors, fmt.Sprintf("fail [%s:%d]: %s", lastFilenameSegment(summary.Failure.Location.FileName), summary.Failure.Location.LineNumber, summary.Failure.Message))
-					result.Error = strings.Join(errors, "\n")
-				case types.SpecStateTimedout:
-					result.Result = ext.ResultFailed
-					var errors []string
-					for _, additionalFailure := range summary.AdditionalFailures {
-						collectAdditionalFailures(&errors, "  ", additionalFailure.Failure)
-					}
-					if summary.Failure.AdditionalFailure != nil {
-						collectAdditionalFailures(&errors, "  ", summary.Failure.AdditionalFailure.Failure)
-					}
-					errors = append(errors, fmt.Sprintf("fail [%s:%d]: %s", lastFilenameSegment(summary.Failure.Location.FileName), summary.Failure.Location.LineNumber, summary.Failure.Message))
-					result.Error = strings.Join(errors, "\n")
-				case types.SpecStateInvalid:
-					result.Result = ext.ResultFailed
-					result.Error = fmt.Sprintf("test produced no spec report; this is a bug in the test framework: %#v", summary)
-				default:
-					result.Result = ext.ResultFailed
-					result.Error = fmt.Sprintf("test produced unknown outcome: %#v", summary)
-				}
-
+				specReportToResult(result, runner.runSpec(spec))
 				return result
 			},
 		}
-		testCase.RunParallel = func(ctx context.Context) *ext.ExtensionTestResult {
-			timeout := 90 * time.Minute
-			if testCase.Timeout > 0 {
-				timeout = testCase.Timeout
-			}
-			return SpawnProcessToRunTest(ctx, name, timeout)
-		}
+		testCase.RunParallel = runParallelWithSpecEnv(testCase)
+		groups.add(testCase, spec)
 		specs = append(specs, testCase)
 	})
+
+	if err := groups.err(); err != nil {
+		return nil, err
+	}
 
 	// Default select function is to exclude vendored specs.  When relying on Kubernetes test framework for its helpers,
 	// it also unfortunately ends up importing *all* Gingko specs.  This is unsafe: it would potentially override the
@@ -166,6 +103,109 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 	}
 
 	return specs, nil
+}
+
+// ginkgoRunner runs Ginkgo specs in-process. Ginkgo can't run specs in parallel in one process, so runs
+// are serialized.
+type ginkgoRunner struct {
+	cwd string
+	mu  sync.Mutex
+}
+
+// runSpec runs a single spec and returns its report.
+func (r *ginkgoRunner) runSpec(spec types.TestSpec) types.SpecReport {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	suiteConfig, reporterConfig, _ := configureGinkgo()
+	ginkgo.GetSuite().RunSpec(spec, ginkgo.Labels{}, "", r.cwd, ginkgo.GetFailer(), ginkgo.GetWriter(), *suiteConfig,
+		*reporterConfig)
+	return findSpecReport(ginkgo.GetSuite().GetReport().SpecReports)
+}
+
+// runSpecGroup runs the specs of one ordered group, in the given order, in a single Ginkgo run, and returns
+// their reports.
+func (r *ginkgoRunner) runSpecGroup(ctx context.Context, specs []types.TestSpec) (types.Report, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	suiteConfig, reporterConfig, err := configureGinkgo()
+	if err != nil {
+		return types.Report{}, err
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		suiteConfig.Timeout = time.Until(deadline)
+		if suiteConfig.Timeout <= 0 {
+			return types.Report{}, context.DeadlineExceeded
+		}
+	}
+	ginkgo.GetSuite().RunSpecGroup(specs, ginkgo.Labels{}, "", r.cwd, ginkgo.GetFailer(), ginkgo.GetWriter(), *suiteConfig,
+		*reporterConfig)
+	report := ginkgo.GetSuite().GetReport()
+	for _, node := range report.SpecReports {
+		if node.LeafNodeType != types.NodeTypeIt && node.Failed() {
+			return report, fmt.Errorf("%s %q failed: %s", node.LeafNodeType, node.LeafNodeText, node.Failure.Message)
+		}
+	}
+	return report, nil
+}
+
+// specReportToResult fills result from a Ginkgo spec report.
+func specReportToResult(result *ext.ExtensionTestResult, summary types.SpecReport) {
+	result.Output = summary.CapturedGinkgoWriterOutput
+	result.Error = summary.CapturedStdOutErr
+
+	switch summary.State {
+	case types.SpecStatePassed:
+		result.Result = ext.ResultPassed
+	case types.SpecStateSkipped, types.SpecStatePending:
+		result.Result = ext.ResultSkipped
+		if len(summary.Failure.Message) > 0 {
+			result.Output = fmt.Sprintf(
+				"%s\n skip [%s:%d]: %s\n",
+				result.Output,
+				lastFilenameSegment(summary.Failure.Location.FileName),
+				summary.Failure.Location.LineNumber,
+				summary.Failure.Message,
+			)
+		} else if len(summary.Failure.ForwardedPanic) > 0 {
+			result.Output = fmt.Sprintf(
+				"%s\n skip [%s:%d]: %s\n",
+				result.Output,
+				lastFilenameSegment(summary.Failure.Location.FileName),
+				summary.Failure.Location.LineNumber,
+				summary.Failure.ForwardedPanic,
+			)
+		}
+	case types.SpecStateFailed, types.SpecStatePanicked, types.SpecStateInterrupted, types.SpecStateAborted:
+		result.Result = ext.ResultFailed
+		var errors []string
+		if len(summary.Failure.ForwardedPanic) > 0 {
+			if len(summary.Failure.Location.FullStackTrace) > 0 {
+				errors = append(errors, fmt.Sprintf("\n%s\n", summary.Failure.Location.FullStackTrace))
+			}
+			errors = append(errors, fmt.Sprintf("fail [%s:%d]: Test Panicked: %s", lastFilenameSegment(summary.Failure.Location.FileName), summary.Failure.Location.LineNumber, summary.Failure.ForwardedPanic))
+		}
+		errors = append(errors, fmt.Sprintf("fail [%s:%d]: %s", lastFilenameSegment(summary.Failure.Location.FileName), summary.Failure.Location.LineNumber, summary.Failure.Message))
+		result.Error = strings.Join(errors, "\n")
+	case types.SpecStateTimedout:
+		result.Result = ext.ResultFailed
+		var errors []string
+		for _, additionalFailure := range summary.AdditionalFailures {
+			collectAdditionalFailures(&errors, "  ", additionalFailure.Failure)
+		}
+		if summary.Failure.AdditionalFailure != nil {
+			collectAdditionalFailures(&errors, "  ", summary.Failure.AdditionalFailure.Failure)
+		}
+		errors = append(errors, fmt.Sprintf("fail [%s:%d]: %s", lastFilenameSegment(summary.Failure.Location.FileName), summary.Failure.Location.LineNumber, summary.Failure.Message))
+		result.Error = strings.Join(errors, "\n")
+	case types.SpecStateInvalid:
+		result.Result = ext.ResultFailed
+		result.Error = fmt.Sprintf("test produced no spec report; this is a bug in the test framework: %#v", summary)
+	default:
+		result.Result = ext.ResultFailed
+		result.Error = fmt.Sprintf("test produced unknown outcome: %#v", summary)
+	}
 }
 
 func Informing() ginkgo.Labels {
@@ -198,6 +238,20 @@ func MustLifecycle(l string) ext.Lifecycle {
 		return ext.Lifecycle(l)
 	default:
 		panic(fmt.Sprintf("unknown test lifecycle: %s", l))
+	}
+}
+
+// runParallelWithSpecEnv returns a RunParallel func that reads the spec's Env and
+// Timeout at invocation time, so BeforeSpawn mutations are visible to the child.
+func runParallelWithSpecEnv(testCase *ext.ExtensionTestSpec) func(ctx context.Context) *ext.ExtensionTestResult {
+	// Reads testCase.Env at call time so BeforeSpawn mutations are visible.
+	// NewScheduler rejects duplicate spec pointers, so this spec has one execution.
+	return func(ctx context.Context) *ext.ExtensionTestResult {
+		spec := *testCase
+		if spec.Timeout <= 0 {
+			spec.Timeout = ext.DefaultSpawnTimeout
+		}
+		return ext.SpawnProcessToRunSpec(ctx, &spec)
 	}
 }
 
