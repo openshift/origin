@@ -36,6 +36,27 @@ type NativeRunOptions struct {
 	LogDir string
 }
 
+var nativeSupport sync.Map // binaryPath -> bool
+
+// SupportsNative reports whether the binary implements run-native. Knowing this before scheduling lets
+// legacy binaries share a single process-per-test pool instead of each taking a slice of parallelism.
+func (b *TestBinary) SupportsNative(ctx context.Context) bool {
+	if v, ok := nativeSupport.Load(b.binaryPath); ok {
+		return v.(bool)
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(probeCtx, b.binaryPath, "run-native", "--help").CombinedOutput()
+	supported := err == nil && !strings.Contains(string(out), `unknown command "run-native"`)
+	if err != nil && !strings.Contains(string(out), `unknown command "run-native"`) {
+		logrus.WithError(err).Warningf("Unable to determine run-native support for %s, assuming unsupported", filepath.Base(b.binaryPath))
+	}
+	if ctx.Err() == nil {
+		nativeSupport.Store(b.binaryPath, supported)
+	}
+	return supported
+}
+
 // RunNative executes the named tests in a single native Ginkgo invocation of the extension binary
 // (`run-native`), using Ginkgo's own parallel protocol with opts.Procs worker processes. onResult is
 // called as each test completes. Every requested test gets exactly one result.

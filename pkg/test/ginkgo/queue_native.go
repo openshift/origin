@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
+	"golang.org/x/sync/semaphore"
 
 	"github.com/openshift/origin/pkg/monitor/monitorapi"
 	"github.com/openshift/origin/pkg/test/extensions"
@@ -41,20 +42,36 @@ func (q *parallelByFileTestQueue) ExecuteNative(ctx context.Context, tests []*te
 		toRun = append(toRun, t)
 	}
 
-	serial, parallel := splitTests(toRun, isSerialTest)
-	parallelByBinary := groupByBinary(parallel)
-
-	var wg sync.WaitGroup
-	for binary, binTests := range parallelByBinary {
-		// share parallelism between binaries in proportion to how many tests each one has
-		procs := max(1, (parallelism*len(binTests)+len(parallel)-1)/len(parallel))
-		wg.Add(1)
-		go func(binary *extensions.TestBinary, binTests []*testCase, procs int) {
-			defer wg.Done()
-			q.runNativeBinary(ctx, runner, binary, binTests, procs, logDir)
-		}(binary, binTests, procs)
+	// probe binaries concurrently up front; results are cached
+	var probes sync.WaitGroup
+	for binary := range groupByBinary(toRun) {
+		probes.Add(1)
+		go func() {
+			defer probes.Done()
+			supportsNative(ctx, binary)
+		}()
 	}
-	wg.Wait()
+	probes.Wait()
+	isNative := func(t *testCase) bool { return supportsNative(ctx, t.binary) }
+	serial, parallel := splitTests(toRun, isSerialTest)
+	parallel, legacy := splitTests(parallel, isNative)
+	serial, legacySerial := splitTests(serial, isNative)
+
+	// Every native binary is one group with its own long-lived workers. Tests from binaries without
+	// run-native share a single process-per-test pool, exactly like the legacy path.
+	var groups []nativeGroup
+	for binary, binTests := range groupByBinary(parallel) {
+		groups = append(groups, nativeGroup{tests: binTests, run: func(procs int) {
+			q.runNativeBinary(ctx, runner, binary, binTests, procs, logDir)
+		}})
+	}
+	if len(legacy) > 0 {
+		logrus.Infof("Running %d tests from binaries without run-native support one process per test", len(legacy))
+		groups = append(groups, nativeGroup{tests: legacy, run: func(procs int) {
+			execute(ctx, runner, legacy, procs)
+		}})
+	}
+	runGroups(groups, parallelism)
 
 	for binary, binTests := range groupByBinary(serial) {
 		if ctx.Err() != nil {
@@ -62,6 +79,90 @@ func (q *parallelByFileTestQueue) ExecuteNative(ctx context.Context, tests []*te
 		}
 		q.runNativeBinary(ctx, runner, binary, binTests, 1, logDir)
 	}
+	execute(ctx, runner, legacySerial, 1)
+}
+
+var supportsNative = func(ctx context.Context, binary *extensions.TestBinary) bool {
+	return binary.SupportsNative(ctx)
+}
+
+type nativeGroup struct {
+	tests []*testCase
+	run   func(procs int)
+}
+
+// runGroups runs the groups concurrently without the total number of worker processes ever exceeding
+// parallelism. Larger groups start first; when there are more groups than slots the rest wait.
+func runGroups(groups []nativeGroup, parallelism int) {
+	parallelism = max(1, parallelism)
+	sort.SliceStable(groups, func(i, j int) bool { return len(groups[i].tests) > len(groups[j].tests) })
+	counts := make([]int, len(groups))
+	for i, g := range groups {
+		counts[i] = len(g.tests)
+	}
+	procs := allocateProcs(counts, parallelism)
+
+	sem := semaphore.NewWeighted(int64(parallelism))
+	var wg sync.WaitGroup
+	for i, g := range groups {
+		// acquire in order so the semaphore's FIFO queue preserves largest-first
+		_ = sem.Acquire(context.Background(), int64(procs[i]))
+		wg.Add(1)
+		go func(g nativeGroup, procs int) {
+			defer wg.Done()
+			defer sem.Release(int64(procs))
+			g.run(procs)
+		}(g, procs[i])
+	}
+	wg.Wait()
+}
+
+// allocateProcs splits parallelism between groups in proportion to their test counts. Every group gets
+// at least one process and never more than it has tests. The total equals parallelism when there are
+// enough groups and tests to use it, and never exceeds it unless there are more groups than slots.
+func allocateProcs(counts []int, parallelism int) []int {
+	procs := make([]int, len(counts))
+	total := 0
+	for _, c := range counts {
+		total += c
+	}
+	if len(counts) == 0 || total == 0 {
+		return procs
+	}
+	sum := 0
+	for i, c := range counts {
+		procs[i] = max(1, min(c, parallelism*c/total))
+		sum += procs[i]
+	}
+	// the minimum of one per group can push us over; take back from the least loaded groups
+	for sum > parallelism {
+		best := -1
+		for i := range procs {
+			if procs[i] > 1 && (best < 0 || counts[i]*procs[best] < counts[best]*procs[i]) {
+				best = i
+			}
+		}
+		if best < 0 {
+			break // more groups than slots: one each, the caller queues the rest
+		}
+		procs[best]--
+		sum--
+	}
+	// hand rounding leftovers to the groups with the most tests per process
+	for sum < parallelism {
+		best := -1
+		for i := range procs {
+			if procs[i] < counts[i] && (best < 0 || counts[i]*procs[best] > counts[best]*procs[i]) {
+				best = i
+			}
+		}
+		if best < 0 {
+			break
+		}
+		procs[best]++
+		sum++
+	}
+	return procs
 }
 
 func groupByBinary(tests []*testCase) map[*extensions.TestBinary][]*testCase {
