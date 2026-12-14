@@ -7,9 +7,13 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/onsi/ginkgo/v2/ginkgo/command"
+	"github.com/onsi/ginkgo/v2/ginkgo/run"
+	ginkgotypes "github.com/onsi/ginkgo/v2/types"
 	"github.com/spf13/cobra"
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension"
@@ -18,8 +22,18 @@ import (
 	otegingko "github.com/openshift-eng/openshift-tests-extension/pkg/ginkgo"
 )
 
-// NewRunNativeCommand runs many tests through one invocation of Ginkgo, using Ginkgo's own parallel
-// protocol, rather than one process per test. This gives tests native Ginkgo semantics such as
+// NewNativeCommands returns run-native and the two hidden commands it runs: the embedded ginkgo CLI and
+// the test binary entrypoint the CLI runs.
+func NewNativeCommands(registry *extension.Registry) []*cobra.Command {
+	return []*cobra.Command{
+		NewRunNativeCommand(registry),
+		newGinkgoCommand(),
+		newGinkgoSuiteCommand(registry),
+	}
+}
+
+// NewRunNativeCommand runs many tests in one ordinary Ginkgo run (the ginkgo CLI with this binary as a
+// precompiled suite) rather than one process per test, giving tests native Ginkgo semantics such as
 // Ordered containers with BeforeAll/AfterAll.
 func NewRunNativeCommand(registry *extension.Registry) *cobra.Command {
 	opts := struct {
@@ -39,8 +53,8 @@ func NewRunNativeCommand(registry *extension.Registry) *cobra.Command {
 	}
 
 	cmd := &cobra.Command{
-		Use:          "run-native [-n NAME...]",
-		Short:        "Runs tests by name in a single native Ginkgo invocation (supports Ordered/BeforeAll)",
+		Use:          "run-native [-n NAME...] [--label-filter EXPR]",
+		Short:        "Runs tests in a single native Ginkgo run (supports Ordered/BeforeAll)",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ext := registry.Get(opts.componentFlags.Component)
@@ -60,17 +74,19 @@ func NewRunNativeCommand(registry *extension.Registry) *cobra.Command {
 			} else if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice == 0 {
 				names = append(names, readLines(os.Stdin)...)
 			}
-			if len(names) == 0 {
-				return fmt.Errorf("must specify at least one test")
+
+			specs := ext.GetSpecs()
+			if len(names) > 0 {
+				var err error
+				if specs, err = ext.FindSpecsByName(names...); err != nil {
+					return err
+				}
+			} else if opts.native.LabelFilter == "" {
+				return fmt.Errorf("must specify tests by name or with --label-filter")
 			}
-			specs, err := ext.FindSpecsByName(names...)
+			specs, err := otegingko.FilterByGinkgoLabels(specs, opts.native.LabelFilter)
 			if err != nil {
 				return err
-			}
-
-			if opts.native.WorkerTotal > 0 {
-				// Ginkgo's interrupt handler owns signals in worker processes.
-				return otegingko.RunNativeWorker(specs, opts.native)
 			}
 
 			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -92,17 +108,58 @@ func NewRunNativeCommand(registry *extension.Registry) *cobra.Command {
 	opts.nameFlags.BindFlags(cmd.Flags())
 	opts.outputFlags.BindFlags(cmd.Flags())
 	cmd.Flags().StringVar(&opts.namesFile, "names-file", "", "file containing test names, one per line")
+	cmd.Flags().StringVar(&opts.native.LabelFilter, "label-filter", "", "Ginkgo label filter selecting the tests to run")
 	cmd.Flags().IntVar(&opts.native.Procs, "procs", opts.native.Procs, "number of parallel ginkgo worker processes")
 	cmd.Flags().Int64Var(&opts.native.Seed, "seed", 0, "randomization seed (0 picks one)")
 	cmd.Flags().DurationVar(&opts.native.DefaultSpecTimeout, "spec-timeout", opts.native.DefaultSpecTimeout, "default per-spec timeout")
 	cmd.Flags().IntVar(&opts.native.FlakeAttempts, "flake-attempts", 0, "ginkgo flake attempts for each spec")
-	cmd.Flags().IntVar(&opts.native.WorkerProcess, "worker-process", 0, "internal: ginkgo parallel process number")
-	cmd.Flags().IntVar(&opts.native.WorkerTotal, "worker-total", 0, "internal: ginkgo parallel total")
-	cmd.Flags().StringVar(&opts.native.WorkerHost, "worker-host", "", "internal: ginkgo parallel server address")
-	for _, f := range []string{"worker-process", "worker-total", "worker-host"} {
-		_ = cmd.Flags().MarkHidden(f)
-	}
 	return cmd
+}
+
+// newGinkgoCommand embeds the stock ginkgo CLI's run command.
+func newGinkgoCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:                "ginkgo",
+		Short:              "The ginkgo CLI (run command only), used by run-native",
+		Hidden:             true,
+		DisableFlagParsing: true,
+		Run: func(cmd *cobra.Command, args []string) {
+			runCommand := run.BuildRunCommand()
+			command.Program{
+				Name:           "ginkgo",
+				Heading:        fmt.Sprintf("Ginkgo Version %s", ginkgotypes.VERSION),
+				Commands:       []command.Command{runCommand},
+				DefaultCommand: runCommand,
+			}.RunAndExit(append([]string{"ginkgo"}, args...))
+		},
+	}
+}
+
+// newGinkgoSuiteCommand is the entrypoint the ginkgo CLI runs, as it would a compiled Ginkgo test binary.
+func newGinkgoSuiteCommand(registry *extension.Registry) *cobra.Command {
+	return &cobra.Command{
+		Use:                "ginkgo-suite",
+		Short:              "Runs as a compiled Ginkgo test suite under the ginkgo CLI, used by run-native",
+		Hidden:             true,
+		DisableFlagParsing: true,
+		SilenceUsage:       true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			component := ""
+			var rest []string
+			for _, arg := range args {
+				if v, ok := strings.CutPrefix(arg, "--component="); ok {
+					component = v
+					continue
+				}
+				rest = append(rest, arg)
+			}
+			ext := registry.Get(component)
+			if ext == nil {
+				return fmt.Errorf("component not found: %s", component)
+			}
+			return otegingko.RunNativeSuite(ext.GetSpecs(), rest)
+		},
+	}
 }
 
 func readLines(f *os.File) []string {

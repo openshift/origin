@@ -113,7 +113,6 @@ func main() {
 		run_upgrade.NewRunUpgradeCommand(ioStreams),
 		images.NewImagesCommand(),
 		cmdrun.NewRunTestCommand(extensionRegistry),
-		cmdrun.NewRunNativeCommand(extensionRegistry),
 		dev.NewDevCommand(),
 		run_monitor.NewRunMonitorCommand(ioStreams),
 		monitor.NewMonitorCommand(ioStreams),
@@ -127,6 +126,8 @@ func main() {
 		extensionadmission.NewExtensionAdmissionCommand(ioStreams),
 		versioncmd.NewVersionCommand(ioStreams),
 	)
+
+	root.AddCommand(cmdrun.NewNativeCommands(extensionRegistry)...)
 
 	f := flag.CommandLine.Lookup("v")
 	root.PersistentFlags().AddGoFlag(f)

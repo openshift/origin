@@ -3,7 +3,7 @@ package ginkgo
 import (
 	"context"
 	"fmt"
-	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -17,29 +17,41 @@ import (
 	ext "github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 )
 
-func configureGinkgo() (*types.SuiteConfig, *types.ReporterConfig, error) {
-	if !ginkgo.GetSuite().InPhaseBuildTree() {
-		if err := ginkgo.GetSuite().BuildTree(); err != nil {
-			return nil, nil, fmt.Errorf("couldn't build ginkgo tree: %w", err)
-		}
-	}
+// Everything in this package uses only upstream Ginkgo APIs:
+//   - specs are discovered with ginkgo.PreviewSpecs, which leaves the suite untouched so it can still run;
+//   - a spec runs through ginkgo.RunSpecs, selected with an exact focus on its name;
+//   - many specs run through the stock ginkgo CLI (see native.go).
 
-	// Ginkgo initialization
-	ginkgo.GetSuite().ClearBeforeAndAfterSuiteNodes()
-	suiteConfig, reporterConfig := ginkgo.GinkgoConfiguration()
-	suiteConfig.RandomizeAllSpecs = true
-	suiteConfig.Timeout = 24 * time.Hour
-	reporterConfig.NoColor = true
-	reporterConfig.Verbose = true
-	ginkgo.SetReporterConfig(reporterConfig)
+// suiteDescription is passed to Ginkgo as the suite description. Ginkgo matches focus expressions against
+// "<description> <spec text>".
+const suiteDescription = "openshift-tests-extension"
 
-	// Write output to Stderr
-	ginkgo.GinkgoWriter = ginkgo.NewWriter(os.Stderr)
-	ginkgo.GinkgoLogr = GinkgoLogrFunc(ginkgo.GinkgoWriter)
-
+func configureGinkgo() {
 	gomega.RegisterFailHandler(ginkgo.Fail)
+}
 
-	return &suiteConfig, &reporterConfig, nil
+// ginkgoSpec is what Ginkgo itself reported for a spec. Extensions may rename OTE specs (origin appends
+// suite names) and add OTE-only labels afterwards, but Ginkgo selects and reports specs by its own text.
+type ginkgoSpec struct {
+	text   string
+	labels []string
+}
+
+var discovered = struct {
+	sync.Mutex
+	specs      map[*ext.ExtensionTestSpec]ginkgoSpec
+	suiteNodes []types.SpecReport
+}{specs: map[*ext.ExtensionTestSpec]ginkgoSpec{}}
+
+// ginkgoSpecFor returns what Ginkgo reported for spec. Specs that were not discovered from this process's
+// Ginkgo suite fall back to their OTE name and labels.
+func ginkgoSpecFor(spec *ext.ExtensionTestSpec) ginkgoSpec {
+	discovered.Lock()
+	defer discovered.Unlock()
+	if gs, ok := discovered.specs[spec]; ok {
+		return gs
+	}
+	return ginkgoSpec{text: spec.Name, labels: spec.Labels.UnsortedList()}
 }
 
 // BuildExtensionTestSpecsFromOpenShiftGinkgoSuite generates OTE specs for Gingko tests. While OTE isn't limited to
@@ -48,41 +60,40 @@ func configureGinkgo() (*types.SuiteConfig, *types.ReporterConfig, error) {
 // of specs, applied in the order provided.
 func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunction) (ext.ExtensionTestSpecs, error) {
 	var specs ext.ExtensionTestSpecs
-	var enforceSerialExecutionForGinkgo sync.Mutex // in-process parallelization for ginkgo is impossible so far
+	configureGinkgo()
 
-	if _, _, err := configureGinkgo(); err != nil {
-		return nil, err
-	}
+	var report types.Report
+	// tree construction may write to stdout, which belongs to list's output
+	withStdoutToStderr(func() {
+		report = ginkgo.PreviewSpecs(suiteDescription)
+	})
 
-	cwd, err := os.Getwd()
-	if err != nil {
-		return nil, fmt.Errorf("couldn't get current working directory: %w", err)
-	}
+	discovered.Lock()
+	defer discovered.Unlock()
+	for _, spec := range report.SpecReports {
+		if !spec.LeafNodeType.Is(types.NodeTypeIt) {
+			discovered.suiteNodes = append(discovered.suiteNodes, spec)
+			continue
+		}
+		name := spec.FullText()
+		labels := spec.Labels()
 
-	ginkgo.GetSuite().WalkTests(func(name string, spec types.TestSpec) {
 		var codeLocations []string
-		for _, cl := range spec.CodeLocations() {
+		for _, cl := range spec.ContainerHierarchyLocations {
 			codeLocations = append(codeLocations, cl.String())
 		}
+		codeLocations = append(codeLocations, spec.LeafNodeLocation.String())
 
 		testCase := &ext.ExtensionTestSpec{
-			Name:          spec.Text(),
-			Labels:        sets.New[string](spec.Labels()...),
+			Name:          name,
+			Labels:        sets.New[string](labels...),
 			CodeLocations: codeLocations,
-			Lifecycle:     GetLifecycle(spec.Labels()),
-			Run: func(ctx context.Context) *ext.ExtensionTestResult {
-				enforceSerialExecutionForGinkgo.Lock()
-				defer enforceSerialExecutionForGinkgo.Unlock()
-
-				suiteConfig, reporterConfig, _ := configureGinkgo()
-
-				ginkgo.GetSuite().RunSpec(spec, ginkgo.Labels{}, "", cwd, ginkgo.GetFailer(), ginkgo.GetWriter(), *suiteConfig,
-					*reporterConfig)
-				summary := findSpecReport(ginkgo.GetSuite().GetReport().SpecReports)
-				return resultFromSpecReport(spec.Text(), summary)
-			},
+			Lifecycle:     GetLifecycle(labels),
 		}
-		registerNativeSpec(testCase, spec)
+		discovered.specs[testCase] = ginkgoSpec{text: name, labels: labels}
+		testCase.Run = func(ctx context.Context) *ext.ExtensionTestResult {
+			return runOne(ctx, testCase)
+		}
 		testCase.RunParallel = func(ctx context.Context) *ext.ExtensionTestResult {
 			timeout := 90 * time.Minute
 			if testCase.Timeout > 0 {
@@ -91,7 +102,7 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 			return SpawnProcessToRunTest(ctx, name, timeout)
 		}
 		specs = append(specs, testCase)
-	})
+	}
 
 	// Default select function is to exclude vendored specs.  When relying on Kubernetes test framework for its helpers,
 	// it also unfortunately ends up importing *all* Gingko specs.  This is unsafe: it would potentially override the
@@ -107,6 +118,61 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 	}
 
 	return specs, nil
+}
+
+// exactNamesFocus returns a focus expression that selects exactly the named specs.
+func exactNamesFocus(names []string) string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = regexp.QuoteMeta(name)
+	}
+	return "^" + regexp.QuoteMeta(suiteDescription) + " (?:" + strings.Join(quoted, "|") + ")$"
+}
+
+type ginkgoTestingT struct{}
+
+func (ginkgoTestingT) Fail() {}
+
+var ranInProcess sync.Once
+
+// runOne runs a single spec in this process through ginkgo.RunSpecs. Ginkgo allows one run per process.
+func runOne(ctx context.Context, spec *ext.ExtensionTestSpec) *ext.ExtensionTestResult {
+	result := &ext.ExtensionTestResult{
+		Name:   spec.Name,
+		Result: ext.ResultFailed,
+		Error:  "ginkgo can only run once per process; this spec was not run",
+	}
+	ranInProcess.Do(func() {
+		text := ginkgoSpecFor(spec).text
+		var report *types.SpecReport
+		ginkgo.ReportAfterEach(func(r types.SpecReport) {
+			if r.LeafNodeType.Is(types.NodeTypeIt) && r.FullText() == text {
+				report = &r
+			}
+		})
+
+		suiteConfig, reporterConfig := ginkgo.GinkgoConfiguration()
+		suiteConfig.FocusStrings = []string{exactNamesFocus([]string{text})}
+		suiteConfig.Timeout = 24 * time.Hour
+		if deadline, ok := ctx.Deadline(); ok {
+			suiteConfig.Timeout = time.Until(deadline)
+		}
+		reporterConfig.NoColor = true
+		reporterConfig.Verbose = true
+
+		timeouts := map[string]time.Duration{text: specTimeout(spec, 0)}
+		// Ginkgo's reporter and verbose GinkgoWriter stream to stdout, which belongs to our results
+		withStdoutToStderr(func() {
+			ginkgo.RunSpecs(ginkgoTestingT{}, suiteDescription, suiteConfig, reporterConfig, specTimeoutAroundNode(timeouts))
+		})
+
+		if report == nil {
+			result.Error = "ginkgo did not report a result for this spec"
+			return
+		}
+		result = resultFromSpecReport(spec.Name, *report)
+	})
+	return result
 }
 
 // resultFromSpecReport converts a Ginkgo spec report into an OTE result.
@@ -214,25 +280,6 @@ func lastFilenameSegment(filename string) string {
 		return parts[len(parts)-1]
 	}
 	return filename
-}
-
-// findSpecReport selects the best matching spec report from the list of reports
-// produced by RunSpec. It first looks for a report that was actually attempted
-// (NumAttempts > 0), which covers passed/failed/panicked specs. If none is found
-// (as happens with Pending or Skipped specs where Ginkgo never enters the
-// execution loop), it falls back to the last report in the list.
-func findSpecReport(reports types.SpecReports) types.SpecReport {
-	var summary types.SpecReport
-	for _, report := range reports {
-		if report.NumAttempts > 0 {
-			summary = report
-		}
-	}
-	// Pending/Skipped specs have NumAttempts==0; fall back to the last report
-	if summary.State == types.SpecStateInvalid && len(reports) > 0 {
-		summary = reports[len(reports)-1]
-	}
-	return summary
 }
 
 func collectAdditionalFailures(errors *[]string, suffix string, failure types.Failure) {

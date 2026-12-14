@@ -118,8 +118,8 @@ func main() {
 		cmdinfo.NewInfoCommand(registry),
 		cmdlist.NewListCommand(registry),
 		cmdrun.NewRunTestCommand(registry),
-		cmdrun.NewRunNativeCommand(registry),
 	)
+	root.AddCommand(cmdrun.NewNativeCommands(registry)...)
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
