@@ -1389,23 +1389,22 @@ func tryStonithDisableCleanup(testConfig *TNFTestConfig, oc *exutil.CLI) {
 	waitForBaremetalOperatorWebhookReady(oc, baremetalWebhookWaitTimeout)
 }
 
-// capturePreReplacementNodeIdentity records k8s.ovn.org/node-chassis-id and the Node UID on testConfig.Execution for
-// recoverClusterFromBackup Step 8 (clear stale chassis) and for OVN SB chassis-del. Call at deleteNodeReferences entry
-// so a failure before Node delete (e.g. waitForBaremetalOperatorDeploymentReady, BMH/Machine delete) still leaves
-// PreReplacementChassisID set; call again immediately before Node delete to refresh values for SB cleanup.
-func capturePreReplacementNodeIdentity(oc *exutil.CLI, testConfig *TNFTestConfig, phase string) {
+// Capture identity before VM destruction for replacement validation and OVN chassis cleanup.
+func capturePreReplacementNodeIdentity(oc *exutil.CLI, testConfig *TNFTestConfig) error {
 	nodeName := testConfig.TargetNode.Name
 	ctx, cancel := context.WithTimeout(context.Background(), shortK8sClientTimeout)
 	defer cancel()
 	node, err := oc.AdminKubeClient().CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
 	if err != nil {
-		e2e.Logf("[chassis provision observe] %s: could not get node %s: %v", phase, nodeName, err)
-		return
+		return fmt.Errorf("get original Node %s: %w", nodeName, err)
+	}
+	if node.UID == "" {
+		return fmt.Errorf("original Node %s has no UID", nodeName)
 	}
 	testConfig.Execution.PreReplacementChassisID = nodeOVNChassisIDFromNode(node)
 	testConfig.Execution.PreReplacementNodeUID = string(node.UID)
-	e2e.Logf("[chassis provision observe] %s: node-chassis-id=%q node.uid=%s (for recovery Step 8 + SB chassis-del; after same-name reprovision expect new uid)",
-		phase, testConfig.Execution.PreReplacementChassisID, testConfig.Execution.PreReplacementNodeUID)
+	e2e.Logf("[chassis provision observe] original node-chassis-id=%q node.uid=%s", testConfig.Execution.PreReplacementChassisID, testConfig.Execution.PreReplacementNodeUID)
+	return nil
 }
 
 // deleteNodeReferences deletes OpenShift resources for the target node: BMH, Machine, Node; clears OVN SB chassis;
@@ -1414,8 +1413,6 @@ func capturePreReplacementNodeIdentity(oc *exutil.CLI, testConfig *TNFTestConfig
 // (recoverClusterFromBackup restores those files best-effort; CEO may not recreate immediately if the Node API object remains).
 func deleteNodeReferences(testConfig *TNFTestConfig, oc *exutil.CLI) {
 	e2e.Logf("Deleting OpenShift resources for node: %s", testConfig.TargetNode.Name)
-
-	capturePreReplacementNodeIdentity(oc, testConfig, "deleteNodeReferences entry")
 
 	// Ensure BMO is ready to process deletes (reconciler running). We already waited for webhook earlier;
 	// this waits for the deployment to have a ready replica so the controller can remove finalizers after Ironic cleanup.
@@ -1434,7 +1431,6 @@ func deleteNodeReferences(testConfig *TNFTestConfig, oc *exutil.CLI) {
 	// Delete the Node after BMH/Machine so the name is free when the replacement registers and CSRs are approved.
 	// Etcd member TLS Secrets are removed at the end of this function (after Node removal and operator/OVN cleanup).
 	nodeName := testConfig.TargetNode.Name
-	capturePreReplacementNodeIdentity(oc, testConfig, "immediately before Node delete")
 	logNodeOVNChassisWebhookDiag(oc, nodeName, "immediately before Node delete (pre-replacement)")
 	err = core.RetryWithOptions(func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), shortK8sClientTimeout)
