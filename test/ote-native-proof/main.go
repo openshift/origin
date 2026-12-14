@@ -13,6 +13,7 @@ import (
 	o "github.com/onsi/gomega"
 	"github.com/spf13/cobra"
 
+	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdinfo"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdlist"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdrun"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension"
@@ -114,6 +115,7 @@ func main() {
 
 	root := &cobra.Command{Use: "ote-native-proof"}
 	root.AddCommand(
+		cmdinfo.NewInfoCommand(registry),
 		cmdlist.NewListCommand(registry),
 		cmdrun.NewRunTestCommand(registry),
 		cmdrun.NewRunNativeCommand(registry),
