@@ -4,6 +4,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -27,8 +28,11 @@ func event(format string, args ...any) {
 	if err != nil {
 		panic(err)
 	}
-	defer f.Close()
-	fmt.Fprintf(f, "%s pid=%d %s\n", time.Now().Format("15:04:05.000"), os.Getpid(), fmt.Sprintf(format, args...))
+	_, writeErr := fmt.Fprintf(f, "%s pid=%d %s\n", time.Now().Format("15:04:05.000"), os.Getpid(), fmt.Sprintf(format, args...))
+	// a missing event would make the proof misleading, so fail loudly
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		panic(fmt.Sprintf("recording proof event: %v", err))
+	}
 }
 
 var _ = g.Describe("[sig-proof] expensive shared setup", g.Ordered, func() {
