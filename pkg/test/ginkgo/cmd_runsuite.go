@@ -885,6 +885,10 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	syntheticTestResults = append(syntheticTestResults, stableClusterTestResults...)
 	syntheticTestResults = append(syntheticTestResults, duplicateTestCases...)
 	syntheticTestResults = append(syntheticTestResults, unpermittedTestCases...)
+	if nativeSuiteFailures := q.NativeSuiteFailures(); len(nativeSuiteFailures) > 0 {
+		syntheticTestResults = append(syntheticTestResults, nativeSuiteFailures...)
+		syntheticFailure = true
+	}
 
 	// Detect precondition checks and generate a synthetic JUnit entry if any were performed.
 	// The synthetic test passes if all checks passed, fails if any tests were skipped.

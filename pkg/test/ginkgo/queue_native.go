@@ -3,8 +3,10 @@ package ginkgo
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 
 	"github.com/openshift/origin/pkg/monitor/monitorapi"
 	"github.com/openshift/origin/pkg/test/extensions"
+	"github.com/openshift/origin/pkg/test/ginkgo/junitapi"
 )
 
 // ExecuteNative runs tests by handing each extension binary its whole set of tests in one native Ginkgo
@@ -199,6 +202,9 @@ func (q *parallelByFileTestQueue) runNativeBinary(ctx context.Context, runner *t
 	err := binary.RunNative(ctx, env, opts, names, func(result *extensions.ExtensionTestResult) {
 		test := byName[result.Name]
 		if test == nil {
+			if strings.HasPrefix(result.Name, extensions.NativeSuiteFailurePrefix) {
+				q.recordNativeSuiteFailure(binary, result)
+			}
 			return
 		}
 		runner.recordCompletedTest(test, result)
@@ -214,6 +220,27 @@ func (q *parallelByFileTestQueue) runNativeBinary(ctx context.Context, runner *t
 	if len(duplicates) > 0 {
 		execute(ctx, runner, duplicates, procs)
 	}
+}
+
+// recordNativeSuiteFailure keeps a failed suite level node (BeforeSuite, ReportAfterSuite, ...) so the
+// run can report it. Without this the run would pass whenever every requested test passed.
+func (q *parallelByFileTestQueue) recordNativeSuiteFailure(binary *extensions.TestBinary, result *extensions.ExtensionTestResult) {
+	q.nativeLock.Lock()
+	defer q.nativeLock.Unlock()
+	q.nativeSuiteFailures = append(q.nativeSuiteFailures, &junitapi.JUnitTestCase{
+		Name: fmt.Sprintf("%s %s: %s", extensions.NativeSuiteFailurePrefix, binary.Name(),
+			strings.TrimSpace(strings.TrimPrefix(result.Name, extensions.NativeSuiteFailurePrefix))),
+		FailureOutput: &junitapi.FailureOutput{
+			Output: result.Error + "\n" + result.Output,
+		},
+	})
+}
+
+// NativeSuiteFailures returns synthetic failures for suite level nodes that failed during native runs.
+func (q *parallelByFileTestQueue) NativeSuiteFailures() []*junitapi.JUnitTestCase {
+	q.nativeLock.Lock()
+	defer q.nativeLock.Unlock()
+	return append([]*junitapi.JUnitTestCase(nil), q.nativeSuiteFailures...)
 }
 
 // recordCompletedTest records a result produced outside RunOneTest, mirroring what RunOneTest records.

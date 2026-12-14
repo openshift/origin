@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"k8s.io/apimachinery/pkg/util/sets"
+
+	"github.com/openshift/origin/pkg/test/ginkgo/junitapi"
 )
 
 // parallelByFileTestQueue runs tests in parallel unless they have
@@ -16,6 +18,9 @@ import (
 // defered until all other tests are completed.
 type parallelByFileTestQueue struct {
 	commandContext *commandContext
+
+	nativeLock          sync.Mutex
+	nativeSuiteFailures []*junitapi.JUnitTestCase
 }
 
 // getTestConflictGroup returns the conflict group for a test.

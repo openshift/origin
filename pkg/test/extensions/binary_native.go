@@ -36,6 +36,14 @@ type NativeRunOptions struct {
 	LogDir string
 }
 
+// NativeSuiteFailurePrefix marks results for failed suite level nodes rather than requested tests.
+const NativeSuiteFailurePrefix = "[ginkgo-native]"
+
+// Name is the binary's file name, for logs and synthetic results.
+func (b *TestBinary) Name() string {
+	return filepath.Base(b.binaryPath)
+}
+
 var nativeSupport sync.Map // binaryPath -> bool
 
 // SupportsNative reports whether the binary implements run-native. Knowing this before scheduling lets
@@ -59,7 +67,8 @@ func (b *TestBinary) SupportsNative(ctx context.Context) bool {
 
 // RunNative executes the named tests in a single native Ginkgo invocation of the extension binary
 // (`run-native`), using Ginkgo's own parallel protocol with opts.Procs worker processes. onResult is
-// called as each test completes. Every requested test gets exactly one result.
+// called as each test completes. Every requested test gets exactly one result. Failures of suite level
+// nodes are also passed to onResult, with names starting with NativeSuiteFailurePrefix.
 func (b *TestBinary) RunNative(ctx context.Context, env []string, opts NativeRunOptions, names []string,
 	onResult func(*ExtensionTestResult)) error {
 	reported := sets.New[string]()
@@ -156,8 +165,12 @@ func (b *TestBinary) runNative(ctx context.Context, env []string, opts NativeRun
 			continue
 		}
 		if !expected.Has(result.Name) {
-			if strings.HasPrefix(result.Name, "[ginkgo-native]") {
+			if strings.HasPrefix(result.Name, NativeSuiteFailurePrefix) {
+				// suite level nodes (BeforeSuite, ReportAfterSuite, ...) have no test of their own;
+				// forward them so the caller can fail the run
 				logrus.Warningf("%s: suite level failure: %s: %s", binName, result.Name, result.Error)
+				result.Source = b.info.Source
+				onResult(result)
 			} else {
 				logrus.Warningf("%s returned an unexpected or duplicate result: %s", binName, result.Name)
 			}
