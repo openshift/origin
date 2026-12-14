@@ -21,7 +21,8 @@ import (
 // ExecuteNative runs tests by handing each extension binary its whole set of tests in one native Ginkgo
 // invocation (`run-native`), instead of one process per test. Ginkgo schedules the specs across its own
 // long-lived worker processes, which gives Ordered containers with BeforeAll/AfterAll their real
-// semantics. Tests marked [Serial] run afterwards, one binary at a time, with a single worker.
+// semantics. Tests marked [Serial] run afterwards, one binary at a time, with a single worker. Tests
+// declaring isolation conflicts or taints keep the legacy scheduler, which is what enforces them.
 //
 // Results are recorded exactly as RunOneTest records them (log, monitor intervals, testCase state) so
 // junit and everything downstream is unchanged. Binaries that predate run-native fall back to Execute.
@@ -57,7 +58,11 @@ func (q *parallelByFileTestQueue) ExecuteNative(ctx context.Context, tests []*te
 	probes.Wait()
 	isNative := func(t *testCase) bool { return supportsNative(ctx, t.binary) }
 	serial, parallel := splitTests(toRun, isSerialTest)
-	parallel, legacy := splitTests(parallel, isNative)
+	// Ginkgo workers know nothing about isolation. Tests declaring conflicts go through the shared
+	// legacy scheduler, which enforces them, and tainted tests get a phase of their own so nothing
+	// that doesn't tolerate them runs alongside.
+	tainted, parallel := splitTests(parallel, hasIsolationTaint)
+	parallel, legacy := splitTests(parallel, func(t *testCase) bool { return isNative(t) && !hasIsolationConflict(t) })
 	serial, legacySerial := splitTests(serial, isNative)
 
 	// Every native binary is one group with its own long-lived workers. Tests from binaries without
@@ -76,6 +81,11 @@ func (q *parallelByFileTestQueue) ExecuteNative(ctx context.Context, tests []*te
 	}
 	runGroups(groups, parallelism)
 
+	if len(tainted) > 0 {
+		logrus.Infof("Running %d tests that declare isolation taints after the parallel phase", len(tainted))
+		execute(ctx, runner, tainted, parallelism)
+	}
+
 	for binary, binTests := range groupByBinary(serial) {
 		if ctx.Err() != nil {
 			return
@@ -83,6 +93,14 @@ func (q *parallelByFileTestQueue) ExecuteNative(ctx context.Context, tests []*te
 		q.runNativeBinary(ctx, runner, binary, binTests, 1, logDir)
 	}
 	execute(ctx, runner, legacySerial, 1)
+}
+
+func hasIsolationConflict(t *testCase) bool {
+	return t.spec != nil && len(t.spec.Resources.Isolation.Conflict) > 0
+}
+
+func hasIsolationTaint(t *testCase) bool {
+	return t.spec != nil && len(t.spec.Resources.Isolation.Taint) > 0
 }
 
 var supportsNative = func(ctx context.Context, binary *extensions.TestBinary) bool {
