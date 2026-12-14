@@ -75,11 +75,6 @@ type TestData struct {
 func Run(f *framework.Framework, description, testname string, adapter TestData, invariants []upgrades.Test, fn func()) {
 	testSuite := &junitapi.JUnitTestSuite{Name: description}
 
-	// Ensure colors aren't emitted by chaos monkey tests
-	_, reporterConfig := g.GinkgoConfiguration()
-	reporterConfig.NoColor = true
-	g.SetReporterConfig(reporterConfig)
-
 	cm := chaosmonkey.New(func(ctx context.Context) {
 		start := time.Now()
 		defer finalizeTest(start, testname, testname, testSuite, f)
