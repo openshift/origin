@@ -35,8 +35,17 @@ import (
 	// Initialize external as a provider
 	_ "github.com/openshift/origin/test/extended/util/external"
 
-	// these are loading important global flags that we need to get and set
-	_ "k8s.io/kubernetes/test/e2e"
+	// The side effects we need from k8s.io/kubernetes/test/e2e, without importing it: that package also
+	// registers suite level Ginkgo nodes (SynchronizedBeforeSuite, invariant ReportAfterSuites) meant for
+	// upstream clusters, which would run for every native Ginkgo invocation of openshift-tests.
+	_ "k8s.io/client-go/plugin/pkg/client/auth"
+	_ "k8s.io/component-base/logs/testinit"
+	_ "k8s.io/kubernetes/test/e2e/framework/providers/aws"
+	_ "k8s.io/kubernetes/test/e2e/framework/providers/azure"
+	_ "k8s.io/kubernetes/test/e2e/framework/providers/gce"
+	_ "k8s.io/kubernetes/test/e2e/framework/providers/kubemark"
+	_ "k8s.io/kubernetes/test/e2e/framework/providers/openstack"
+	_ "k8s.io/kubernetes/test/e2e/framework/providers/vsphere"
 )
 
 func InitializeTestFramework(context *e2e.TestContextType, config *ClusterConfiguration, dryRun bool) error {
