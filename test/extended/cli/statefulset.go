@@ -12,7 +12,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-cli] oc statefulset", func() {
+var _ = g.Describe("[sig-cli] oc statefulset", g.Label("sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	var oc = exutil.NewCLIWithPodSecurityLevel("oc-statefulset", admissionapi.LevelBaseline)

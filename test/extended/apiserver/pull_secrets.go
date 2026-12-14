@@ -17,12 +17,12 @@ import (
 	e2e "k8s.io/kubernetes/test/e2e/framework"
 )
 
-var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:PullSecret]", func() {
+var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:PullSecret]", g.Label("Feature:APIServer", "Feature:PullSecret", "sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLI("apiserver-pullsecret")
 
-	g.It("[OTP][OCP-12036] User can pull a private image from a registry when a pull secret is defined [Serial][apigroup:build.openshift.io][apigroup:apps.openshift.io]",
+	g.It("[OTP][OCP-12036] User can pull a private image from a registry when a pull secret is defined [Serial][apigroup:build.openshift.io][apigroup:apps.openshift.io]", g.Label("Serial", "apigroup:apps.openshift.io", "apigroup:build.openshift.io"), g.Serial,
 		ote.Informing(), func() {
 			skipIfBaselineCapsMissingCapabilities(oc, "Build", "DeploymentConfig")
 			skipIfProxyCluster(oc)
@@ -85,7 +85,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:PullSecret]",
 			compat_otp.AssertPodToBeReady(oc, podsList[0], oc.Namespace())
 		})
 
-	g.It("[OTP][OCP-11905] Use well-formed pull secret with incorrect credentials will fail to build and deploy [Serial][apigroup:build.openshift.io][apigroup:apps.openshift.io]",
+	g.It("[OTP][OCP-11905] Use well-formed pull secret with incorrect credentials will fail to build and deploy [Serial][apigroup:build.openshift.io][apigroup:apps.openshift.io]", g.Label("Serial", "apigroup:apps.openshift.io", "apigroup:build.openshift.io"), g.Serial,
 		ote.Informing(), func() {
 			skipIfBaselineCapsMissingCapabilities(oc, "Build", "DeploymentConfig")
 			skipIfProxyCluster(oc)
@@ -153,7 +153,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:PullSecret]",
 			compat_otp.AssertWaitPollNoErr(err, "pod did not show up with the expected status")
 		})
 
-	g.It("[OTP][OCP-11138] Deploy will fail with incorrectly formed pull secrets [apigroup:build.openshift.io][apigroup:apps.openshift.io][apigroup:image.openshift.io]",
+	g.It("[OTP][OCP-11138] Deploy will fail with incorrectly formed pull secrets [apigroup:build.openshift.io][apigroup:apps.openshift.io][apigroup:image.openshift.io]", g.Label("apigroup:apps.openshift.io", "apigroup:build.openshift.io", "apigroup:image.openshift.io"),
 		ote.Informing(), func() {
 			skipIfBaselineCapsMissingCapabilities(oc, "Build", "DeploymentConfig", "ImageRegistry")
 			skipIfProxyCluster(oc)
@@ -228,7 +228,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:PullSecret]",
 			compat_otp.AssertWaitPollNoErr(err, "pod did not show up with the expected status")
 		})
 
-	g.It("[OTP][OCP-70369] Use bound service account tokens when generating pull secrets [apigroup:image.openshift.io]",
+	g.It("[OTP][OCP-70369] Use bound service account tokens when generating pull secrets [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"),
 		ote.Informing(), func() {
 			randomSaAcc := "test-" + compat_otp.GetRandomString()
 
@@ -311,7 +311,7 @@ metadata:
 			}
 		})
 
-	g.It("[OTP][OCP-68400] should not generate image pull secrets for internal registry when internal registry is disabled [APIServer_Disruptive][Slow][Disruptive][apigroup:imageregistry.operator.openshift.io]",
+	g.It("[OTP][OCP-68400] should not generate image pull secrets for internal registry when internal registry is disabled [APIServer_Disruptive][Slow][Disruptive][apigroup:imageregistry.operator.openshift.io]", g.Label("Disruptive", "Slow", "apigroup:imageregistry.operator.openshift.io"),
 		ote.Informing(), func() {
 			namespace := "ocp-68400"
 

@@ -25,7 +25,7 @@ import (
 )
 
 // ensure that template instantiation waits for annotated objects
-var _ = g.Describe("[sig-devex][Feature:Templates] templateinstance readiness test", func() {
+var _ = g.Describe("[sig-devex][Feature:Templates] templateinstance readiness test", g.Label("Feature:Templates", "sig-devex"), func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -122,7 +122,7 @@ var _ = g.Describe("[sig-devex][Feature:Templates] templateinstance readiness te
 			}
 		})
 
-		g.It("should report ready soon after all annotated objects are ready [apigroup:template.openshift.io][apigroup:build.openshift.io]", func() {
+		g.It("should report ready soon after all annotated objects are ready [apigroup:template.openshift.io][apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io", "apigroup:template.openshift.io"), func() {
 			var err error
 
 			templateinstance = &templatev1.TemplateInstance{
@@ -171,7 +171,7 @@ var _ = g.Describe("[sig-devex][Feature:Templates] templateinstance readiness te
 			o.Expect(err).NotTo(o.HaveOccurred())
 		})
 
-		g.It("should report failed soon after an annotated objects has failed [apigroup:template.openshift.io][apigroup:build.openshift.io]", func() {
+		g.It("should report failed soon after an annotated objects has failed [apigroup:template.openshift.io][apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io", "apigroup:template.openshift.io"), func() {
 			var err error
 
 			secret, err := cli.KubeClient().CoreV1().Secrets(cli.Namespace()).Create(context.Background(), &v1.Secret{

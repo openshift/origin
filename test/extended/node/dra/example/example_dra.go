@@ -31,7 +31,7 @@ var (
 	prerequisitesError     error
 )
 
-var _ = g.Describe("[sig-scheduling][Feature:DRA-Example][Suite:openshift/dra-example][Serial][Skipped:Disconnected]", func() {
+var _ = g.Describe("[sig-scheduling][Feature:DRA-Example][Suite:openshift/dra-example][Serial][Skipped:Disconnected]", g.Label("Feature:DRA-Example", "Serial", "Skipped:Disconnected", "sig-scheduling"), g.Serial, func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithPodSecurityLevel("dra-example", admissionapi.LevelPrivileged)

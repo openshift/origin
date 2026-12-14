@@ -35,7 +35,7 @@ const (
 	oVNKWCManifest    = "ovnk-egressfirewall-wildcard-test.yaml"
 )
 
-var _ = g.Describe("[sig-network][Feature:EgressFirewall]", func() {
+var _ = g.Describe("[sig-network][Feature:EgressFirewall]", g.Label("Feature:EgressFirewall", "sig-network"), func() {
 
 	egFwoc := exutil.NewCLIWithPodSecurityLevel(egressFWE2E, admissionapi.LevelPrivileged)
 	egFwf := egFwoc.KubeFramework()
@@ -82,7 +82,7 @@ var _ = g.Describe("[sig-network][Feature:EgressFirewall]", func() {
 	})
 })
 
-var _ = g.Describe("[sig-network][OCPFeatureGate:DNSNameResolver][Feature:EgressFirewall]", func() {
+var _ = g.Describe("[sig-network][OCPFeatureGate:DNSNameResolver][Feature:EgressFirewall]", g.Label("Feature:EgressFirewall", "OCPFeatureGate:DNSNameResolver", "sig-network"), func() {
 	// When OVNKubernetes subnet and coredns-ocp-dnsnameresolver plugins are enabled.
 	// coredns-ocp-dnsnameresolver plugin is a TechPreview feature.
 	// TODO:

@@ -123,7 +123,7 @@ func scanPlatformDaemonSets(ctx context.Context, namespaces coreclient.Namespace
 	return eligibilityErrors
 }
 
-var _ = g.Describe("[sig-node][apigroup:config.openshift.io] CPU Partitioning cluster platform workloads", func() {
+var _ = g.Describe("[sig-node][apigroup:config.openshift.io] CPU Partitioning cluster platform workloads", g.Label("apigroup:config.openshift.io", "sig-node"), func() {
 	defer g.GinkgoRecover()
 
 	var (

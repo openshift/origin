@@ -25,7 +25,7 @@ const (
 )
 
 // This is [Serial] because it modifies a CSIDriver object that is used by multiple tests.
-var _ = g.Describe("[sig-storage][Feature:CSIInlineVolumeAdmission][Serial]", func() {
+var _ = g.Describe("[sig-storage][Feature:CSIInlineVolumeAdmission][Serial]", g.Label("Feature:CSIInlineVolumeAdmission", "Serial", "sig-storage"), g.Serial, func() {
 	defer g.GinkgoRecover()
 	var (
 		ctx = context.Background()

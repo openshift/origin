@@ -17,7 +17,7 @@ const (
 	clusterConfigName = "cluster"
 )
 
-var _ = g.Describe("[sig-imageregistry][OCPFeatureGate:ChunkSizeMiB][Serial][apigroup:imageregistry.operator.openshift.io] Image Registry Config ChunkSizeMiB", func() {
+var _ = g.Describe("[sig-imageregistry][OCPFeatureGate:ChunkSizeMiB][Serial][apigroup:imageregistry.operator.openshift.io] Image Registry Config ChunkSizeMiB", g.Label("OCPFeatureGate:ChunkSizeMiB", "Serial", "apigroup:imageregistry.operator.openshift.io", "sig-imageregistry"), g.Serial, func() {
 	defer g.GinkgoRecover()
 	var (
 		ctx                = context.Background()

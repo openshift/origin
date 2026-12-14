@@ -21,7 +21,7 @@ import (
 	"k8s.io/kubernetes/test/e2e/framework"
 )
 
-var _ = g.Describe("[Serial][sig-cli] oc adm upgrade recommend", g.Ordered, func() {
+var _ = g.Describe("[Serial][sig-cli] oc adm upgrade recommend", g.Label("Serial", "sig-cli"), g.Serial, g.Ordered, func() {
 	defer g.GinkgoRecover()
 	ctx := context.Background()
 

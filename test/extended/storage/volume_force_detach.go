@@ -255,7 +255,7 @@ func restoreControllerManagerAndSettle(ctx context.Context, oc *exutil.CLI, orig
 // [Timeout:45m] overrides the default 15m per-test timeout. A mutating scenario
 // does two KCM rollouts within the per-test budget (the It applies the policy,
 // then AfterEach restores it), each bounded by kcmRolloutTimeout.
-var _ = g.Describe("[sig-storage][OCPFeatureGate:ControllerManagerConfig][Serial][apigroup:config.openshift.io][Timeout:45m] ControllerManager volumeForceDetach config", func() {
+var _ = g.Describe("[sig-storage][OCPFeatureGate:ControllerManagerConfig][Serial][apigroup:config.openshift.io][Timeout:45m] ControllerManager volumeForceDetach config", g.Label("OCPFeatureGate:ControllerManagerConfig", "Serial", "apigroup:config.openshift.io", "sig-storage"), g.Serial, func() {
 	defer g.GinkgoRecover()
 	var (
 		oc             = exutil.NewCLIWithoutNamespace("volume-force-detach-config")
@@ -424,7 +424,7 @@ func waitForNodeReadiness(ctx context.Context, oc *exutil.CLI, nodeName string, 
 // exceed for graceful failures. (Realistic end-to-end runtime is ~38m healthy,
 // ~50-58m loaded; 75m leaves headroom without budgeting for the broken-cluster
 // case where every cap fires at once and restore could not complete anyway.)
-var _ = g.Describe("[sig-storage][Suite:openshift/disruptive-longrunning][OCPFeatureGate:ControllerManagerConfig][Serial][Disruptive][apigroup:config.openshift.io][Skipped:SingleReplicaTopology][Timeout:75m] ControllerManager volumeForceDetach behavior", func() {
+var _ = g.Describe("[sig-storage][Suite:openshift/disruptive-longrunning][OCPFeatureGate:ControllerManagerConfig][Serial][Disruptive][apigroup:config.openshift.io][Skipped:SingleReplicaTopology][Timeout:75m] ControllerManager volumeForceDetach behavior", g.Label("Disruptive", "OCPFeatureGate:ControllerManagerConfig", "Serial", "Skipped:SingleReplicaTopology", "apigroup:config.openshift.io", "sig-storage"), g.Serial, func() {
 	defer g.GinkgoRecover()
 	var (
 		oc             = exutil.NewCLIWithPodSecurityLevel("volume-force-detach-behavior", admissionapi.LevelPrivileged)

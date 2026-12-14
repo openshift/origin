@@ -14,7 +14,7 @@ import (
 	e2e "k8s.io/kubernetes/test/e2e/framework"
 )
 
-var _ = g.Describe("[sig-api-machinery] [Jira:apiserver-auth] API Server Error Monitoring", func() {
+var _ = g.Describe("[sig-api-machinery] [Jira:apiserver-auth] API Server Error Monitoring", g.Label("sig-api-machinery"), func() {
 	oc := exutil.NewCLIWithoutNamespace("error-monitoring")
 
 	g.BeforeEach(func() {

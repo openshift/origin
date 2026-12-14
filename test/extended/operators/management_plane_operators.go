@@ -422,7 +422,7 @@ var (
 	}
 )
 
-var _ = g.Describe("[sig-arch][Early] Operators", func() {
+var _ = g.Describe("[sig-arch][Early] Operators", g.Label("Early", "sig-arch"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("management-plane-operators")

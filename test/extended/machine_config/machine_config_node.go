@@ -29,7 +29,7 @@ const (
 	arbiter = "arbiter"
 )
 
-var _ = g.Describe("[sig-mco][OCPFeatureGate:MachineConfigNodes]", func() {
+var _ = g.Describe("[sig-mco][OCPFeatureGate:MachineConfigNodes]", g.Label("OCPFeatureGate:MachineConfigNodes", "sig-mco"), func() {
 	defer g.GinkgoRecover()
 	var (
 		MCOMachineConfigPoolBaseDir    = exutil.FixturePath("testdata", "machine_config", "machineconfigpool")
@@ -53,20 +53,20 @@ var _ = g.Describe("[sig-mco][OCPFeatureGate:MachineConfigNodes]", func() {
 	})
 
 	// The following 3 tests are `Parallel` because they do not make any changes to the cluster and run quickly (< 5 min).
-	g.It("Should have MCN properties matching associated node properties for nodes in default MCPs [apigroup:machineconfiguration.openshift.io]", func() {
+	g.It("Should have MCN properties matching associated node properties for nodes in default MCPs [apigroup:machineconfiguration.openshift.io]", g.Label("apigroup:machineconfiguration.openshift.io"), func() {
 		ValidateMCNPropertiesByMCPs(oc)
 	})
 
-	g.It("Should properly block MCN updates from a MCD that is not the associated one [apigroup:machineconfiguration.openshift.io]", func() {
+	g.It("Should properly block MCN updates from a MCD that is not the associated one [apigroup:machineconfiguration.openshift.io]", g.Label("apigroup:machineconfiguration.openshift.io"), func() {
 		ValidateMCNScopeSadPathTest(oc)
 	})
 
-	g.It("Should properly block MCN updates by impersonation of the MCD SA [apigroup:machineconfiguration.openshift.io]", func() {
+	g.It("Should properly block MCN updates by impersonation of the MCD SA [apigroup:machineconfiguration.openshift.io]", g.Label("apigroup:machineconfiguration.openshift.io"), func() {
 		ValidateMCNScopeImpersonationPathTest(oc)
 	})
 
 	// The following 3 tests are `Serial` because they makes changes to the cluster that can impact other tests, but still run quickly (< 5 min).
-	g.It("[Serial]Should have MCN properties matching associated node properties for nodes in custom MCPs [apigroup:machineconfiguration.openshift.io]", func() {
+	g.It("[Serial]Should have MCN properties matching associated node properties for nodes in custom MCPs [apigroup:machineconfiguration.openshift.io]", g.Label("Serial", "apigroup:machineconfiguration.openshift.io"), g.Serial, func() {
 		// Get the MCPs in this cluster with machines. Since this cluster attempts to create a
 		// custom MCP, the `worker` MCP must have machines for this test.
 		clientSet, clientErr := machineconfigclient.NewForConfig(oc.KubeFramework().ClientConfig())
@@ -80,7 +80,7 @@ var _ = g.Describe("[sig-mco][OCPFeatureGate:MachineConfigNodes]", func() {
 		ValidateMCNPropertiesCustomMCP(oc, infraMCPFixture)
 	})
 
-	g.It("[Serial]Should properly transition through MCN conditions on rebootless node update [apigroup:machineconfiguration.openshift.io]", func() {
+	g.It("[Serial]Should properly transition through MCN conditions on rebootless node update [apigroup:machineconfiguration.openshift.io]", g.Label("Serial", "apigroup:machineconfiguration.openshift.io"), g.Serial, func() {
 		// Skip this test when the `ImageModeStatusReporting` FeatureGate is enabled, since its
 		// regression tests handle the different conditions list.
 		SkipWhenFeatureGateEnabled(oc.AdminConfigClient(), "ImageModeStatusReporting")
@@ -103,12 +103,12 @@ var _ = g.Describe("[sig-mco][OCPFeatureGate:MachineConfigNodes]", func() {
 		}
 	})
 
-	g.It("[Serial]Should properly update the MCN from the associated MCD [apigroup:machineconfiguration.openshift.io]", func() {
+	g.It("[Serial]Should properly update the MCN from the associated MCD [apigroup:machineconfiguration.openshift.io]", g.Label("Serial", "apigroup:machineconfiguration.openshift.io"), g.Serial, func() {
 		ValidateMCNScopeHappyPathTest(oc)
 	})
 
 	// This test is `Disruptive` because it degrades a node.
-	g.It("[Suite:openshift/machine-config-operator/disruptive][Disruptive]Should properly report MCN conditions on node degrade [apigroup:machineconfiguration.openshift.io]", func() {
+	g.It("[Suite:openshift/machine-config-operator/disruptive][Disruptive]Should properly report MCN conditions on node degrade [apigroup:machineconfiguration.openshift.io]", g.Label("Disruptive", "apigroup:machineconfiguration.openshift.io"), func() {
 		if IsSingleNode(oc) { //handle SNO clusters
 			ValidateMCNConditionOnNodeDegrade(oc, invalidMasterMCFixture, true)
 		} else { //handle standard, non-SNO, clusters

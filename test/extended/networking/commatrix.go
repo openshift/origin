@@ -47,7 +47,7 @@ var (
 	commatrix         *types.ComMatrix
 )
 
-var _ = Describe("[sig-network][Feature:commatrix][apigroup:config.openshift.io][Serial]", func() {
+var _ = Describe("[sig-network][Feature:commatrix][apigroup:config.openshift.io][Serial]", Label("Feature:commatrix", "Serial", "apigroup:config.openshift.io", "sig-network"), Serial, func() {
 	oc := exutil.NewCLI("")
 
 	BeforeEach(func() {

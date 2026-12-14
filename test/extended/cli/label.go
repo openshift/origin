@@ -15,7 +15,7 @@ const (
 	podLabelTemplate = `{{index .metadata.labels "new-label"}}`
 )
 
-var _ = g.Describe("[sig-cli] oc label", func() {
+var _ = g.Describe("[sig-cli] oc label", g.Label("sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	var oc = exutil.NewCLIWithPodSecurityLevel("oc-label", admissionapi.LevelBaseline)

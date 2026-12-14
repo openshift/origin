@@ -29,14 +29,14 @@ const (
 	supplementalGroupsPod = "supplemental-groups"
 )
 
-var _ = g.Describe("[sig-node] supplemental groups", func() {
+var _ = g.Describe("[sig-node] supplemental groups", g.Label("sig-node"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithPodSecurityLevel("sup-groups", admissionapi.LevelBaseline)
 	ctx := context.Background()
 
 	g.Describe("Ensure supplemental groups propagate to docker", func() {
-		g.It("should propagate requested groups to the container [apigroup:security.openshift.io]", func() {
+		g.It("should propagate requested groups to the container [apigroup:security.openshift.io]", g.Label("apigroup:security.openshift.io"), func() {
 
 			fsGroup := int64(1111)
 			supGroup := int64(2222)

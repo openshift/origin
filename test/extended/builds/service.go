@@ -16,7 +16,7 @@ import (
 	"github.com/openshift/origin/test/extended/util/image"
 )
 
-var _ = g.Describe("[sig-builds][Feature:Builds] build can reference a cluster service", func() {
+var _ = g.Describe("[sig-builds][Feature:Builds] build can reference a cluster service", g.Label("Feature:Builds", "sig-builds"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc             = exutil.NewCLIWithPodSecurityLevel("build-service", admissionapi.LevelBaseline)
@@ -42,7 +42,7 @@ RUN curl -vvv hello-nodejs:8080
 		})
 
 		g.Describe("with a build being created from new-build", func() {
-			g.It("should be able to run a build that references a cluster service [apigroup:build.openshift.io]", func() {
+			g.It("should be able to run a build that references a cluster service [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 				g.By("standing up a new hello world nodejs service via oc new-app")
 				err := oc.Run("new-app").Args("registry.redhat.io/ubi8/nodejs-16:latest~https://github.com/sclorg/nodejs-ex.git", "--name", "hello-nodejs").Execute()
 				o.Expect(err).NotTo(o.HaveOccurred())

@@ -21,7 +21,7 @@ import (
 // These build pruning tests create 4 builds and check that 2-3 of them are left after pruning.
 // This variation in the number of builds that could be left is caused by the HandleBuildPruning
 // function using cached information from the buildLister.
-var _ = g.Describe("[sig-builds][Feature:Builds] prune builds based on settings in the buildconfig", func() {
+var _ = g.Describe("[sig-builds][Feature:Builds] prune builds based on settings in the buildconfig", g.Label("Feature:Builds", "sig-builds"), func() {
 	var (
 		buildPruningBaseDir   = exutil.FixturePath("testdata", "builds", "build-pruning")
 		isFixture             = filepath.Join(buildPruningBaseDir, "imagestream.yaml")
@@ -54,7 +54,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds] prune builds based on settings 
 			}
 		})
 
-		g.It("should prune completed builds based on the successfulBuildsHistoryLimit setting [apigroup:build.openshift.io]", func() {
+		g.It("should prune completed builds based on the successfulBuildsHistoryLimit setting [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 
 			g.By("creating test successful build config")
 			err := oc.Run("create").Args("-f", successfulBuildConfig).Execute()
@@ -99,7 +99,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds] prune builds based on settings 
 
 		})
 
-		g.It("should prune failed builds based on the failedBuildsHistoryLimit setting [apigroup:build.openshift.io]", func() {
+		g.It("should prune failed builds based on the failedBuildsHistoryLimit setting [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 
 			g.By("creating test failed build config")
 			err := oc.Run("create").Args("-f", failedBuildConfig).Execute()
@@ -144,7 +144,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds] prune builds based on settings 
 
 		})
 
-		g.It("should prune canceled builds based on the failedBuildsHistoryLimit setting [apigroup:build.openshift.io]", func() {
+		g.It("should prune canceled builds based on the failedBuildsHistoryLimit setting [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 
 			g.By("creating test successful build config")
 			err := oc.Run("create").Args("-f", failedBuildConfig).Execute()
@@ -189,7 +189,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds] prune builds based on settings 
 
 		})
 
-		g.It("should prune errored builds based on the failedBuildsHistoryLimit setting [apigroup:build.openshift.io]", func() {
+		g.It("should prune errored builds based on the failedBuildsHistoryLimit setting [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 			g.By("creating test failed build config")
 			err := oc.Run("create").Args("-f", erroredBuildConfig).Execute()
 			o.Expect(err).NotTo(o.HaveOccurred())
@@ -233,7 +233,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds] prune builds based on settings 
 
 		})
 
-		g.It("should prune builds after a buildConfig change [apigroup:build.openshift.io]", func() {
+		g.It("should prune builds after a buildConfig change [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 
 			g.By("creating test failed build config")
 			err := oc.Run("create").Args("-f", failedBuildConfig).Execute()
@@ -284,7 +284,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds] prune builds based on settings 
 
 		})
 
-		g.It("buildconfigs should have a default history limit set when created via the group api [apigroup:build.openshift.io]", func() {
+		g.It("buildconfigs should have a default history limit set when created via the group api [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 
 			g.By("creating a build config with the group api")
 			err := oc.Run("create").Args("-f", groupBuildConfig).Execute()

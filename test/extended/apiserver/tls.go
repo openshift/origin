@@ -45,7 +45,7 @@ const (
 // openshift/conformance/parallel test suite, and it is expected that there are jobs
 // which run that entire conformance suite against clusters running any TLS profiles
 // that there is a desire to test.
-var _ = g.Describe("[sig-api-machinery][Feature:APIServer]", func() {
+var _ = g.Describe("[sig-api-machinery][Feature:APIServer]", g.Label("Feature:APIServer", "sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 
 	var oc = exutil.NewCLI(namespace)
@@ -208,14 +208,14 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer]", func() {
 	})
 })
 
-var _ = g.Describe("[sig-api-machinery] [Jira:apiserver-auth] Operators / Certs", func() {
+var _ = g.Describe("[sig-api-machinery] [Jira:apiserver-auth] Operators / Certs", g.Label("sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 
 	var oc = exutil.NewCLIWithoutNamespace("apiserver-certs")
 
 	// Add a custom TLS certificate to the cluster API server, verify it is served,
 	// then restore the original configuration.
-	g.It("[OTP][OCP-70020] should support adding a custom TLS certificate for the cluster API [APIServer_Disruptive][Disruptive][Slow][Timeout:50m][apigroup:config.openshift.io]",
+	g.It("[OTP][OCP-70020] should support adding a custom TLS certificate for the cluster API [APIServer_Disruptive][Disruptive][Slow][Timeout:50m][apigroup:config.openshift.io]", g.Label("Disruptive", "Slow", "apigroup:config.openshift.io"),
 		ote.Informing(), func(ctx g.SpecContext) {
 			isHyperShift, err := exutil.IsHypershift(ctx, oc.AdminConfigClient())
 			o.Expect(err).NotTo(o.HaveOccurred())
@@ -418,7 +418,7 @@ DNS.1 = %s`, fqdnName)
 
 	// Delete etcd encryption config and key secrets, then verify the cluster
 	// self-heals by recreating them and completing re-encryption.
-	g.It("[OTP][OCP-25811] should self-recover when etcd encryption configuration secrets are deleted [APIServer_Disruptive][Disruptive][Slow][Timeout:50m][apigroup:config.openshift.io]",
+	g.It("[OTP][OCP-25811] should self-recover when etcd encryption configuration secrets are deleted [APIServer_Disruptive][Disruptive][Slow][Timeout:50m][apigroup:config.openshift.io]", g.Label("Disruptive", "Slow", "apigroup:config.openshift.io"),
 		ote.Informing(), func(ctx g.SpecContext) {
 			g.By("1. ensure etcd encryption is enabled")
 			_, cleanup, err := exutil.EnsureEncryptionEnabled(ctx, oc)
@@ -563,7 +563,7 @@ DNS.1 = %s`, fqdnName)
 			o.Expect(completedKAS).To(o.BeTrue())
 		})
 
-	g.It("[OTP][OCP-25926] should propagate TLS cipher configuration from apiservers/cluster to control plane operators [APIServer_Disruptive][Slow][Disruptive]", ote.Informing(), func() {
+	g.It("[OTP][OCP-25926] should propagate TLS cipher configuration from apiservers/cluster to control plane operators [APIServer_Disruptive][Slow][Disruptive]", g.Label("Disruptive", "Slow"), ote.Informing(), func() {
 		var (
 			availableWaitTime = 1800
 			cipherToRecover   = `{"spec":{"tlsSecurityProfile":null}}`
@@ -735,12 +735,12 @@ func verifyKubeletModernTLSConfig(oc *exutil.CLI) {
 }
 
 // Additional encryption and TLS tests
-var _ = g.Describe("[sig-api-machinery][Feature:APIServer] Encryption and TLS advanced scenarios", func() {
+var _ = g.Describe("[sig-api-machinery][Feature:APIServer] Encryption and TLS advanced scenarios", g.Label("Feature:APIServer", "sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLIWithoutNamespace("apiserver-encryption-tls")
 	ctx := context.Background()
 
-	g.It("[OTP][OCP-63273] should support etcd encryption type migration between aescbc and aesgcm [APIServer_Disruptive][Slow][Disruptive][apigroup:config.openshift.io]", ote.Informing(), func() {
+	g.It("[OTP][OCP-63273] should support etcd encryption type migration between aescbc and aesgcm [APIServer_Disruptive][Slow][Disruptive][apigroup:config.openshift.io]", g.Label("Disruptive", "Slow", "apigroup:config.openshift.io"), ote.Informing(), func() {
 		g.By("1) Check if cluster has Etcd Encryption enabled")
 		encryptionType, err := oc.WithoutNamespace().Run("get").Args("apiserver/cluster", "-o=jsonpath={.spec.encryption.type}").Output()
 		o.Expect(err).NotTo(o.HaveOccurred())
@@ -873,7 +873,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer] Encryption and TLS ad
 		e2e.Logf("Encryption type migration from %s to %s completed successfully", encryptionType, migrateEncTo)
 	})
 
-	g.It("[OTP][OCP-65924] should handle non-existent secret for API namedCertificates gracefully [APIServer_Disruptive][Disruptive][apigroup:config.openshift.io]", ote.Informing(), func(ctx context.Context) {
+	g.It("[OTP][OCP-65924] should handle non-existent secret for API namedCertificates gracefully [APIServer_Disruptive][Disruptive][apigroup:config.openshift.io]", g.Label("Disruptive", "apigroup:config.openshift.io"), ote.Informing(), func(ctx context.Context) {
 		var (
 			apiserver           = "apiserver/cluster"
 			kasOpExpectedStatus = map[string]string{"Available": "True", "Progressing": "False", "Degraded": "False"}
@@ -959,7 +959,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer] Encryption and TLS ad
 		e2e.Logf("kube-apiserver pods are stable - no crash-looping")
 	})
 
-	g.It("[OTP][OCP-84783] should verify certificates for authentication and encryption of communications [apigroup:config.openshift.io]", ote.Informing(), func() {
+	g.It("[OTP][OCP-84783] should verify certificates for authentication and encryption of communications [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), ote.Informing(), func() {
 		g.By("1) Verify TLS secrets in openshift-kube-apiserver namespace")
 		ns := "openshift-kube-apiserver"
 		e2e.Logf("OpenShift TLS Secrets Verification")

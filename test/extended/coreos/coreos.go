@@ -24,12 +24,12 @@ type stream struct {
 }
 
 // This test validates https://github.com/openshift/enhancements/pull/679
-var _ = g.Describe("[sig-coreos] [Conformance] CoreOS bootimages", func() {
+var _ = g.Describe("[sig-coreos] [Conformance] CoreOS bootimages", g.Label("Conformance", "sig-coreos"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("coreos")
 
-	g.It("TestBootimagesPresent [apigroup:machineconfiguration.openshift.io]", func() {
+	g.It("TestBootimagesPresent [apigroup:machineconfiguration.openshift.io]", g.Label("apigroup:machineconfiguration.openshift.io"), func() {
 		client := oc.AdminKubeClient()
 		cm, err := client.CoreV1().ConfigMaps(mcoNamespace).Get(context.Background(), cmName, metav1.GetOptions{})
 		o.Expect(err).NotTo(o.HaveOccurred())

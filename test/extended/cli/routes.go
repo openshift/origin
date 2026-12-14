@@ -12,7 +12,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-cli] oc", func() {
+var _ = g.Describe("[sig-cli] oc", g.Label("sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -22,7 +22,7 @@ var _ = g.Describe("[sig-cli] oc", func() {
 		testService = filepath.Join(cmdTestData, "test-service.json")
 	)
 
-	g.It("can route traffic to services [apigroup:route.openshift.io]", func() {
+	g.It("can route traffic to services [apigroup:route.openshift.io]", g.Label("apigroup:route.openshift.io"), func() {
 		err := oc.Run("get").Args("routes").Execute()
 		o.Expect(err).NotTo(o.HaveOccurred())
 

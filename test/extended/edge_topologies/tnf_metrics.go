@@ -16,7 +16,7 @@ import (
 	podutils "k8s.io/kubernetes/pkg/api/v1/pod"
 )
 
-var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][OCPFeatureGate:DualReplica][Suite:openshift/two-node][TNFMetrics][Serial][Disruptive] TNF metrics", func() {
+var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][OCPFeatureGate:DualReplica][Suite:openshift/two-node][TNFMetrics][Serial][Disruptive] TNF metrics", g.Label("Disruptive", "OCPFeatureGate:DualReplica", "Serial", "apigroup:config.openshift.io", "sig-etcd"), g.Serial, func() {
 	defer g.GinkgoRecover()
 
 	var (

@@ -27,7 +27,7 @@ const topologyKey = "workload-scheduling.openshift.io/rack"
 // must land entirely inside one domain of the given topology key. Upstream has no e2e for
 // this gate, only integration tests in
 // test/integration/scheduler/podgroup/topology_aware_scheduling/.
-var _ = g.Describe("[sig-scheduling][OCPFeatureGate:TopologyAwareWorkloadScheduling][Suite:openshift/workload-scheduling][Serial]", func() {
+var _ = g.Describe("[sig-scheduling][OCPFeatureGate:TopologyAwareWorkloadScheduling][Suite:openshift/workload-scheduling][Serial]", g.Label("OCPFeatureGate:TopologyAwareWorkloadScheduling", "Serial", "sig-scheduling"), g.Serial, func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithPodSecurityLevel("workload-topology", admissionapi.LevelRestricted)

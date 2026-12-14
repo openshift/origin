@@ -30,7 +30,7 @@ var (
 // The primary purpose is to test applying KubeletConfig objects to nodes and verifying that
 // the kubelet configuration changes are properly applied and take effect.
 var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] KubeletConfig Features",
-	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=kubeletconfig_features"),
+	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=kubeletconfig_features", "sig-node"),
 	func() {
 		defer g.GinkgoRecover()
 		var (
@@ -41,7 +41,7 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] KubeletConfig Fea
 		)
 
 		// This test is also considered `Slow` because it takes longer than 5 minutes to run.
-		g.It("[Slow]should apply KubeletConfig with logging verbosity to custom pool [apigroup:machineconfiguration.openshift.io]", func(ctx context.Context) {
+		g.It("[Slow]should apply KubeletConfig with logging verbosity to custom pool [apigroup:machineconfiguration.openshift.io]", g.Label("Slow", "apigroup:machineconfiguration.openshift.io"), func(ctx context.Context) {
 			// Skip this test on single node and two-node platforms since custom MCPs are not supported
 			// for clusters with only a master MCP
 			skipOnSingleNodeTopology(oc)

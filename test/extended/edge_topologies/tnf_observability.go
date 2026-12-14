@@ -26,7 +26,7 @@ import (
 	watchtools "k8s.io/client-go/tools/watch"
 )
 
-var _ = g.Describe("[sig-etcd][apigroup:etcd.openshift.io][OCPFeatureGate:DualReplica][OCPFeatureGate:TNFObservability][Suite:openshift/two-node][TNFObservability][Serial][Disruptive] TNF alert-agent observability", func() {
+var _ = g.Describe("[sig-etcd][apigroup:etcd.openshift.io][OCPFeatureGate:DualReplica][OCPFeatureGate:TNFObservability][Suite:openshift/two-node][TNFObservability][Serial][Disruptive] TNF alert-agent observability", g.Label("Disruptive", "OCPFeatureGate:DualReplica", "OCPFeatureGate:TNFObservability", "Serial", "apigroup:etcd.openshift.io", "sig-etcd"), g.Serial, func() {
 	var (
 		oc    = exutil.NewCLIWithoutNamespace("tnf-observability").AsAdmin()
 		pcs   *tnfPCSRunner

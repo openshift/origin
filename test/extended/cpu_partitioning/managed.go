@@ -21,7 +21,7 @@ import (
 	"github.com/openshift/origin/test/extended/util/image"
 )
 
-var _ = g.Describe("[sig-node][apigroup:config.openshift.io] CPU Partitioning cluster workloads", func() {
+var _ = g.Describe("[sig-node][apigroup:config.openshift.io] CPU Partitioning cluster workloads", g.Label("apigroup:config.openshift.io", "sig-node"), func() {
 	defer g.GinkgoRecover()
 
 	var (

@@ -12,7 +12,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-auth][Feature:OAuthServer] OAuth server [apigroup:auth.openshift.io]", func() {
+var _ = g.Describe("[sig-auth][Feature:OAuthServer] OAuth server [apigroup:auth.openshift.io]", g.Label("Feature:OAuthServer", "apigroup:auth.openshift.io", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLI("oauth")

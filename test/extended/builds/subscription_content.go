@@ -13,7 +13,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-builds][Feature:Builds][subscription-content] builds installing subscription content", func() {
+var _ = g.Describe("[sig-builds][Feature:Builds][subscription-content] builds installing subscription content", g.Label("Feature:Builds", "sig-builds"), func() {
 
 	defer g.GinkgoRecover()
 
@@ -27,7 +27,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds][subscription-content] builds in
 		rhel9BuildConfig = filepath.Join(baseDir, "buildconfig-subscription-content-rhel9.yaml")
 	)
 
-	g.Context("[apigroup:build.openshift.io]", func() {
+	g.Context("[apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 
 		g.BeforeEach(func() {
 			exutil.PreTestDump()

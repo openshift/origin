@@ -116,7 +116,7 @@ func (t *taintObserver) WasAnnotationObserved() bool {
 	return t.annotationObserved
 }
 
-var _ = g.Describe("[sig-node][apigroup:config.openshift.io][OCPFeatureGate:DualReplica][Suite:openshift/two-node] Two Node with Fencing taint safety", func() {
+var _ = g.Describe("[sig-node][apigroup:config.openshift.io][OCPFeatureGate:DualReplica][Suite:openshift/two-node] Two Node with Fencing taint safety", g.Label("OCPFeatureGate:DualReplica", "apigroup:config.openshift.io", "sig-node"), func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -159,7 +159,7 @@ var _ = g.Describe("[sig-node][apigroup:config.openshift.io][OCPFeatureGate:Dual
 	})
 })
 
-var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][OCPFeatureGate:DualReplica][Suite:openshift/two-node][Serial][Disruptive] Two Node with Fencing taint lifecycle", func() {
+var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][OCPFeatureGate:DualReplica][Suite:openshift/two-node][Serial][Disruptive] Two Node with Fencing taint lifecycle", g.Label("Disruptive", "OCPFeatureGate:DualReplica", "Serial", "apigroup:config.openshift.io", "sig-etcd"), g.Serial, func() {
 	defer g.GinkgoRecover()
 
 	var (

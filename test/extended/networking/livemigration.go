@@ -47,7 +47,7 @@ const (
 	vmEgressUDPPort      = 80
 )
 
-var _ = Describe("[sig-network][OCPFeatureGate:PersistentIPsForVirtualization][Feature:Layer2LiveMigration] Kubevirt Virtual Machines", func() {
+var _ = Describe("[sig-network][OCPFeatureGate:PersistentIPsForVirtualization][Feature:Layer2LiveMigration] Kubevirt Virtual Machines", Label("Feature:Layer2LiveMigration", "OCPFeatureGate:PersistentIPsForVirtualization", "sig-network"), func() {
 	// disable automatic namespace creation, we need to add the required UDN label
 	oc := exutil.NewCLIWithoutNamespace("network-segmentation-e2e")
 	f := oc.KubeFramework()
@@ -229,7 +229,7 @@ var _ = Describe("[sig-network][OCPFeatureGate:PersistentIPsForVirtualization][F
 						checkEastWestTraffic(virtClient, vmName, httpServerPodsIPs)
 					},
 						Entry(
-							"[OCPFeatureGate:NetworkSegmentation] when the VM attached to a primary UDN is migrated between nodes",
+							"[OCPFeatureGate:NetworkSegmentation] when the VM attached to a primary UDN is migrated between nodes", Label("OCPFeatureGate:NetworkSegmentation"),
 							networkAttachmentConfigParams{
 								name:               nadName,
 								topology:           "layer2",
@@ -240,7 +240,7 @@ var _ = Describe("[sig-network][OCPFeatureGate:PersistentIPsForVirtualization][F
 							migrateVM,
 						),
 						Entry(
-							"[OCPFeatureGate:NetworkSegmentation] when the VMI attached to a primary UDN is migrated between nodes",
+							"[OCPFeatureGate:NetworkSegmentation] when the VMI attached to a primary UDN is migrated between nodes", Label("OCPFeatureGate:NetworkSegmentation"),
 							networkAttachmentConfigParams{
 								name:               nadName,
 								topology:           "layer2",
@@ -251,7 +251,7 @@ var _ = Describe("[sig-network][OCPFeatureGate:PersistentIPsForVirtualization][F
 							migrateVM,
 						),
 						Entry(
-							"[OCPFeatureGate:NetworkSegmentation] when the VM attached to a primary UDN is restarted",
+							"[OCPFeatureGate:NetworkSegmentation] when the VM attached to a primary UDN is restarted", Label("OCPFeatureGate:NetworkSegmentation"),
 							networkAttachmentConfigParams{
 								name:               nadName,
 								topology:           "layer2",
@@ -295,7 +295,7 @@ var _ = Describe("[sig-network][OCPFeatureGate:PersistentIPsForVirtualization][F
 							restartVM,
 						),
 						Entry(
-							"[OCPFeatureGate:PreconfiguredUDNAddresses] when the VM with preconfigured IPs attached to a primary UDN is restarted",
+							"[OCPFeatureGate:PreconfiguredUDNAddresses] when the VM with preconfigured IPs attached to a primary UDN is restarted", Label("OCPFeatureGate:PreconfiguredUDNAddresses"),
 							networkAttachmentConfigParams{
 								name:               nadName,
 								topology:           "layer2",
@@ -309,7 +309,7 @@ var _ = Describe("[sig-network][OCPFeatureGate:PersistentIPsForVirtualization][F
 							},
 						),
 						Entry(
-							"[OCPFeatureGate:PreconfiguredUDNAddresses] when the VM with preconfigured MAC attached to a primary UDN is restarted",
+							"[OCPFeatureGate:PreconfiguredUDNAddresses] when the VM with preconfigured MAC attached to a primary UDN is restarted", Label("OCPFeatureGate:PreconfiguredUDNAddresses"),
 							networkAttachmentConfigParams{
 								name:               nadName,
 								topology:           "layer2",
@@ -323,7 +323,7 @@ var _ = Describe("[sig-network][OCPFeatureGate:PersistentIPsForVirtualization][F
 							},
 						),
 						Entry(
-							"[OCPFeatureGate:PreconfiguredUDNAddresses] when the VM with preconfigured IP and MAC attached to a primary UDN is migrated between nodes",
+							"[OCPFeatureGate:PreconfiguredUDNAddresses] when the VM with preconfigured IP and MAC attached to a primary UDN is migrated between nodes", Label("OCPFeatureGate:PreconfiguredUDNAddresses"),
 							networkAttachmentConfigParams{
 								name:               nadName,
 								topology:           "layer2",
@@ -338,7 +338,7 @@ var _ = Describe("[sig-network][OCPFeatureGate:PersistentIPsForVirtualization][F
 							},
 						),
 						Entry(
-							"[OCPFeatureGate:PreconfiguredUDNAddresses] when the VM with preconfigured IP address is created when the address is already taken",
+							"[OCPFeatureGate:PreconfiguredUDNAddresses] when the VM with preconfigured IP address is created when the address is already taken", Label("OCPFeatureGate:PreconfiguredUDNAddresses"),
 							networkAttachmentConfigParams{
 								name:               nadName,
 								topology:           "layer2",
@@ -352,7 +352,7 @@ var _ = Describe("[sig-network][OCPFeatureGate:PersistentIPsForVirtualization][F
 							},
 						),
 						Entry(
-							"[OCPFeatureGate:PreconfiguredUDNAddresses] when the VM with preconfigured MAC address is created when the address is already taken",
+							"[OCPFeatureGate:PreconfiguredUDNAddresses] when the VM with preconfigured MAC address is created when the address is already taken", Label("OCPFeatureGate:PreconfiguredUDNAddresses"),
 							networkAttachmentConfigParams{
 								name:               nadName,
 								topology:           "layer2",
@@ -374,7 +374,7 @@ var _ = Describe("[sig-network][OCPFeatureGate:PersistentIPsForVirtualization][F
 					_, err := nadClient.NetworkAttachmentDefinitions(c.namespace).Create(context.Background(), nad, metav1.CreateOptions{})
 					Expect(err).NotTo(HaveOccurred())
 				}),
-				Entry("[OCPFeatureGate:NetworkSegmentation] UserDefinedNetwork", func(c networkAttachmentConfigParams) {
+				Entry("[OCPFeatureGate:NetworkSegmentation] UserDefinedNetwork", Label("OCPFeatureGate:NetworkSegmentation"), func(c networkAttachmentConfigParams) {
 					udnManifest := generateUserDefinedNetworkManifest(&c)
 					By(fmt.Sprintf("Creating UserDefinedNetwork %s/%s", c.namespace, c.name))
 					Expect(applyManifest(c.namespace, udnManifest)).To(Succeed())
@@ -389,7 +389,7 @@ var _ = Describe("[sig-network][OCPFeatureGate:PersistentIPsForVirtualization][F
 	})
 })
 
-var _ = Describe("[sig-network][Feature:Layer2LiveMigration][Feature:baremetal][OCPFeatureGate:NetworkSegmentation][Suite:openshift/network/virtualization] primary UDN migration egress", func() {
+var _ = Describe("[sig-network][Feature:Layer2LiveMigration][Feature:baremetal][OCPFeatureGate:NetworkSegmentation][Suite:openshift/network/virtualization] primary UDN migration egress", Label("Feature:Layer2LiveMigration", "Feature:baremetal", "OCPFeatureGate:NetworkSegmentation", "sig-network"), func() {
 	oc := exutil.NewCLIWithoutNamespace("udn-migration-egress")
 	f := oc.KubeFramework()
 	f.NamespacePodSecurityLevel = admissionapi.LevelPrivileged
@@ -516,7 +516,7 @@ var _ = Describe("[sig-network][Feature:Layer2LiveMigration][Feature:baremetal][
 	})
 })
 
-var _ = Describe("[sig-network][Feature:Layer2LiveMigration][OCPFeatureGate:NetworkSegmentation][Suite:openshift/network/virtualization] primary UDN smoke test", func() {
+var _ = Describe("[sig-network][Feature:Layer2LiveMigration][OCPFeatureGate:NetworkSegmentation][Suite:openshift/network/virtualization] primary UDN smoke test", Label("Feature:Layer2LiveMigration", "OCPFeatureGate:NetworkSegmentation", "sig-network"), func() {
 	// disable automatic namespace creation, we need to add the required UDN label
 	oc := exutil.NewCLIWithoutNamespace("network-segmentation-e2e")
 	f := oc.KubeFramework()
@@ -580,7 +580,7 @@ var _ = Describe("[sig-network][Feature:Layer2LiveMigration][OCPFeatureGate:Netw
 	})
 })
 
-var _ = Describe("[sig-network][Feature:Layer2LiveMigration][Suite:openshift/network/virtualization] Kubevirt Virtual Machines", func() {
+var _ = Describe("[sig-network][Feature:Layer2LiveMigration][Suite:openshift/network/virtualization] Kubevirt Virtual Machines", Label("Feature:Layer2LiveMigration", "sig-network"), func() {
 	It("Placeholder test for GA", func() {
 		Expect(1).To(Equal(1)) // we just need a test to run to ensure the platform comes up correctly
 	})

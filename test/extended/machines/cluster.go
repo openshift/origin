@@ -28,10 +28,10 @@ import (
 	psapi "k8s.io/pod-security-admission/api"
 )
 
-var _ = g.Describe("[sig-cluster-lifecycle][Feature:Machines][Early] Managed cluster should", func() {
+var _ = g.Describe("[sig-cluster-lifecycle][Feature:Machines][Early] Managed cluster should", g.Label("Early", "Feature:Machines", "sig-cluster-lifecycle"), func() {
 	defer g.GinkgoRecover()
 
-	g.It("have same number of Machines and Nodes [apigroup:machine.openshift.io]", func() {
+	g.It("have same number of Machines and Nodes [apigroup:machine.openshift.io]", g.Label("apigroup:machine.openshift.io"), func() {
 		cfg, err := e2e.LoadConfig()
 		o.Expect(err).NotTo(o.HaveOccurred())
 		c, err := e2e.LoadClientset()
@@ -85,14 +85,14 @@ var (
 	displayRebootsPod     = resourceread.ReadPodV1OrDie(displayRebootsPodYaml)
 )
 
-var _ = g.Describe("[sig-node] Managed cluster", func() {
+var _ = g.Describe("[sig-node] Managed cluster", g.Label("sig-node"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc = exutil.NewCLIWithPodSecurityLevel("managed-cluster-node", psapi.LevelPrivileged).AsAdmin()
 	)
 
 	var staticNodeNames []string
-	g.It("record the number of nodes at the beginning of the tests [Early]", func() {
+	g.It("record the number of nodes at the beginning of the tests [Early]", g.Label("Early"), func() {
 		nodeList, err := oc.KubeClient().CoreV1().Nodes().List(context.Background(), metav1.ListOptions{})
 		o.Expect(err).NotTo(o.HaveOccurred())
 
@@ -103,7 +103,7 @@ var _ = g.Describe("[sig-node] Managed cluster", func() {
 
 	// This test makes use of Prometheus metrics, which are not present in the absence of cluster-monitoring-operator, the owner for
 	// the api groups tagged here.
-	g.It("should report ready nodes the entire duration of the test run [Late][apigroup:monitoring.coreos.com]", func() {
+	g.It("should report ready nodes the entire duration of the test run [Late][apigroup:monitoring.coreos.com]", g.Label("Late", "apigroup:monitoring.coreos.com"), func() {
 		// we only consider samples since the beginning of the test
 		testDuration := exutil.DurationSinceStartInSeconds().String()
 
@@ -124,7 +124,7 @@ var _ = g.Describe("[sig-node] Managed cluster", func() {
 		o.Expect(err).NotTo(o.HaveOccurred())
 	})
 
-	g.It("should verify that nodes have no unexpected reboots [Late]", func() {
+	g.It("should verify that nodes have no unexpected reboots [Late]", g.Label("Late"), func() {
 		ctx := context.Background()
 
 		// List all nodes

@@ -31,7 +31,7 @@ const (
 )
 
 var _ = g.Describe("[sig-node][Suite:openshift/nodes/isolated][OCPFeatureGate:KubeletEnsureSecretPulledImages] Kubelet Secret Pulled Images",
-	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=kubelet_secret_images"),
+	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=kubelet_secret_images", "OCPFeatureGate:KubeletEnsureSecretPulledImages", "sig-node"),
 	g.Ordered, func() {
 		defer g.GinkgoRecover()
 
@@ -193,7 +193,7 @@ var _ = g.Describe("[sig-node][Suite:openshift/nodes/isolated][OCPFeatureGate:Ku
 		// - AlwaysVerify: requires valid credentials for all images, pod without secret is rejected
 		// Switching from NeverVerify to AlwaysVerify also verifies that the policy update takes
 		// effect after kubelet restart triggered by the MCO rollout.
-		g.It("Case 4: Credential verification policy [Slow][Skipped:SingleReplicaTopology][Timeout:60m]", func() {
+		g.It("Case 4: Credential verification policy [Slow][Skipped:SingleReplicaTopology][Timeout:60m]", g.Label("Skipped:SingleReplicaTopology", "Slow"), func() {
 			kcName := "cred-verify-policy"
 			mcpName := "cred-verify-policy"
 			ns := "cred-verify-policy"

@@ -19,7 +19,7 @@ import (
 
 const nodeLabelSelectorWorker = "node-role.kubernetes.io/worker,!node-role.kubernetes.io/edge,!node-role.kubernetes.io/infra"
 
-var _ = g.Describe("[sig-network][Feature:tap]", func() {
+var _ = g.Describe("[sig-network][Feature:tap]", g.Label("Feature:tap", "sig-network"), func() {
 	oc := exutil.NewCLI("tap")
 	f := oc.KubeFramework()
 	var worker *corev1.Node
@@ -78,7 +78,7 @@ var _ = g.Describe("[sig-network][Feature:tap]", func() {
 		}
 	})
 
-	g.It(fmt.Sprintf("should create a pod with a tap interface [apigroup:k8s.cni.cncf.io]"), func() {
+	g.It(fmt.Sprintf("should create a pod with a tap interface [apigroup:k8s.cni.cncf.io]"), g.Label("apigroup:k8s.cni.cncf.io"), func() {
 		ns := f.Namespace.Name
 		podName := "pod1"
 		nadName := "nad-tap"

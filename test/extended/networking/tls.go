@@ -51,7 +51,7 @@ func IsTLSAdherenceNotSupported(err error) bool {
 	return ok
 }
 
-var _ = g.Describe("[sig-network][Serial][Disruptive][Suite:openshift/tls-observed-config] TLS Profile Compliance", func() {
+var _ = g.Describe("[sig-network][Serial][Disruptive][Suite:openshift/tls-observed-config] TLS Profile Compliance", g.Label("Disruptive", "Serial", "sig-network"), g.Serial, func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("networking-tls")

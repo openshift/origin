@@ -69,7 +69,7 @@ type hcpContext struct {
 // CR, the guest Ingress config, and (indirectly) drives the route wait.
 type componentRoutesPredicate func([]configv1.ComponentRouteSpec) bool
 
-var _ = g.Describe("[sig-console][apigroup:config.openshift.io][OCPFeatureGate:IngressComponentRouteLabels][Serial] Console operator route label propagation", func() {
+var _ = g.Describe("[sig-console][apigroup:config.openshift.io][OCPFeatureGate:IngressComponentRouteLabels][Serial] Console operator route label propagation", g.Label("OCPFeatureGate:IngressComponentRouteLabels", "Serial", "apigroup:config.openshift.io", "sig-console"), g.Serial, func() {
 	defer g.GinkgoRecover()
 
 	var (

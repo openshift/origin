@@ -31,7 +31,7 @@ func storageSupportsRedirects(storage imageregistryv1.ImageRegistryConfigStorage
 	return storage.S3 != nil || (storage.GCS != nil && authentication.Spec.ServiceAccountIssuer == "") || storage.Azure != nil || storage.Swift != nil || storage.OSS != nil
 }
 
-var _ = g.Describe("[sig-imageregistry] Image registry [apigroup:route.openshift.io]", func() {
+var _ = g.Describe("[sig-imageregistry] Image registry [apigroup:route.openshift.io]", g.Label("apigroup:route.openshift.io", "sig-imageregistry"), func() {
 	defer g.GinkgoRecover()
 
 	routeNamespace := "openshift-image-registry"
@@ -56,7 +56,7 @@ var _ = g.Describe("[sig-imageregistry] Image registry [apigroup:route.openshift
 
 	oc = exutil.NewCLI("image-redirect")
 
-	g.It("should redirect on blob pull [apigroup:image.openshift.io]", func() {
+	g.It("should redirect on blob pull [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 		ctx := context.TODO()
 		imageRegistryConfigClient, err := imageregistry.NewForConfig(oc.AdminConfig())
 		o.Expect(err).NotTo(o.HaveOccurred())

@@ -140,11 +140,11 @@ func SetUpgradeAbortAt(policy string) error {
 	return fmt.Errorf("abort-at must be empty, set to 'random', or an integer in [0,100], inclusive")
 }
 
-var _ = g.Describe("[sig-arch][Feature:ClusterUpgrade]", func() {
+var _ = g.Describe("[sig-arch][Feature:ClusterUpgrade]", g.Label("Feature:ClusterUpgrade", "sig-arch"), func() {
 	f := framework.NewDefaultFramework("cluster-upgrade")
 	f.SkipNamespaceCreation = true
 
-	g.It("Cluster should be upgradeable before beginning upgrade [Early][Suite:upgrade]", func() {
+	g.It("Cluster should be upgradeable before beginning upgrade [Early][Suite:upgrade]", g.Label("Early"), func() {
 		config, err := framework.LoadConfig()
 		framework.ExpectNoError(err)
 		client := configv1client.NewForConfigOrDie(config)
@@ -152,7 +152,7 @@ var _ = g.Describe("[sig-arch][Feature:ClusterUpgrade]", func() {
 		framework.ExpectNoError(err)
 	})
 
-	g.It("All nodes should be in ready state [Early][Suite:upgrade]", func() {
+	g.It("All nodes should be in ready state [Early][Suite:upgrade]", g.Label("Early"), func() {
 		config, err := framework.LoadConfig()
 		framework.ExpectNoError(err)
 		client := kubernetes.NewForConfigOrDie(config)
@@ -176,7 +176,7 @@ var _ = g.Describe("[sig-arch][Feature:ClusterUpgrade]", func() {
 		}
 	})
 
-	g.It("Cluster should remain functional during upgrade [Disruptive]", func() {
+	g.It("Cluster should remain functional during upgrade [Disruptive]", g.Label("Disruptive"), func() {
 		config, err := framework.LoadConfig()
 		framework.ExpectNoError(err)
 		client := configv1client.NewForConfigOrDie(config)
@@ -209,7 +209,7 @@ var _ = g.Describe("[sig-arch][Feature:ClusterUpgrade]", func() {
 		)
 	})
 
-	g.It("Cluster should be upgradeable after finishing upgrade [Late][Suite:upgrade]", func() {
+	g.It("Cluster should be upgradeable after finishing upgrade [Late][Suite:upgrade]", g.Label("Late"), func() {
 		config, err := framework.LoadConfig()
 		framework.ExpectNoError(err)
 		client := configv1client.NewForConfigOrDie(config)

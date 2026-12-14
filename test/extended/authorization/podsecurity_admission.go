@@ -30,7 +30,7 @@ var sleeperContainer = corev1.Container{
 	Args:    []string{"infinity"},
 }
 
-var _ = g.Describe("[sig-auth][Feature:PodSecurity]", func() {
+var _ = g.Describe("[sig-auth][Feature:PodSecurity]", g.Label("Feature:PodSecurity", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithPodSecurityLevel("pod-security", psapi.LevelRestricted)
@@ -51,7 +51,7 @@ var _ = g.Describe("[sig-auth][Feature:PodSecurity]", func() {
 	})
 })
 
-var _ = g.Describe("[sig-auth][Feature:PodSecurity][Feature:SCC]", func() {
+var _ = g.Describe("[sig-auth][Feature:PodSecurity][Feature:SCC]", g.Label("Feature:PodSecurity", "Feature:SCC", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithPodSecurityLevel("pod-security-scc-mutation", psapi.LevelRestricted)

@@ -50,7 +50,7 @@ func secureRandomString(n int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b)[:n], nil
 }
 
-var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][OCPFeatureGate:DualReplica][Suite:openshift/two-node][Serial] Fencing credentials", func() {
+var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][OCPFeatureGate:DualReplica][Suite:openshift/two-node][Serial] Fencing credentials", g.Label("OCPFeatureGate:DualReplica", "Serial", "apigroup:config.openshift.io", "sig-etcd"), g.Serial, func() {
 	defer g.GinkgoRecover()
 
 	var (

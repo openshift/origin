@@ -18,11 +18,11 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-devex][Feature:OpenShiftControllerManager]", func() {
+var _ = g.Describe("[sig-devex][Feature:OpenShiftControllerManager]", g.Label("Feature:OpenShiftControllerManager", "sig-devex"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("pull-secrets")
 
-	g.It("TestAutomaticCreationOfPullSecrets [apigroup:config.openshift.io][apigroup:image.openshift.io]", func() {
+	g.It("TestAutomaticCreationOfPullSecrets [apigroup:config.openshift.io][apigroup:image.openshift.io]", g.Label("apigroup:config.openshift.io", "apigroup:image.openshift.io"), func() {
 		t := g.GinkgoT()
 
 		clusterAdminKubeClient := oc.AdminKubeClient()
@@ -87,7 +87,7 @@ func getServiceAccountPullSecret(client kubernetes.Interface, ns, name string) (
 	return "", "", nil
 }
 
-var _ = g.Describe("[sig-devex][Feature:OpenShiftControllerManager]", func() {
+var _ = g.Describe("[sig-devex][Feature:OpenShiftControllerManager]", g.Label("Feature:OpenShiftControllerManager", "sig-devex"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("pull-secrets")
 
@@ -98,7 +98,7 @@ var _ = g.Describe("[sig-devex][Feature:OpenShiftControllerManager]", func() {
 		}
 	})
 
-	g.It("TestDockercfgTokenDeletedController [apigroup:image.openshift.io]", func() {
+	g.It("TestDockercfgTokenDeletedController [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 		t := g.GinkgoT()
 
 		clusterAdminKubeClient := oc.AdminKubeClient()

@@ -41,7 +41,7 @@ import (
 	"github.com/openshift/origin/test/extended/util/ibmcloud"
 )
 
-var _ = g.Describe("[sig-auth][Feature:OpenShiftAuthorization] authorization", func() {
+var _ = g.Describe("[sig-auth][Feature:OpenShiftAuthorization] authorization", g.Label("Feature:OpenShiftAuthorization", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("bootstrap-policy")
 
@@ -394,13 +394,13 @@ func (test localResourceAccessReviewTest) run() {
 }
 
 // serial because it is vulnerable to access added by other tests
-var _ = g.Describe("[sig-auth][Feature:OpenShiftAuthorization][Serial] authorization", func() {
+var _ = g.Describe("[sig-auth][Feature:OpenShiftAuthorization][Serial] authorization", g.Label("Feature:OpenShiftAuthorization", "Serial", "sig-auth"), g.Serial, func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("bootstrap-policy")
 
 	g.Context("", func() {
 		g.Describe("TestAuthorizationResourceAccessReview", func() {
-			g.It(fmt.Sprintf("should succeed [apigroup:authorization.openshift.io]"), func() {
+			g.It(fmt.Sprintf("should succeed [apigroup:authorization.openshift.io]"), g.Label("apigroup:authorization.openshift.io"), func() {
 				clusterAdminAuthorizationClient := oc.AdminAuthorizationClient().AuthorizationV1()
 
 				hammerProjectName := createProject(oc, "hammer")
@@ -506,13 +506,13 @@ var _ = g.Describe("[sig-auth][Feature:OpenShiftAuthorization][Serial] authoriza
 	})
 })
 
-var _ = g.Describe("[sig-auth][Feature:OpenShiftAuthorization] authorization", func() {
+var _ = g.Describe("[sig-auth][Feature:OpenShiftAuthorization] authorization", g.Label("Feature:OpenShiftAuthorization", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("bootstrap-policy")
 
 	g.Context("", func() {
 		g.Describe("TestAuthorizationSubjectAccessReview", func() {
-			g.It(fmt.Sprintf("should succeed [apigroup:authorization.openshift.io]"), func() {
+			g.It(fmt.Sprintf("should succeed [apigroup:authorization.openshift.io]"), g.Label("apigroup:authorization.openshift.io"), func() {
 				t := g.GinkgoT()
 
 				clusterAdminLocalSARGetter := oc.AdminKubeClient().AuthorizationV1()
@@ -1036,13 +1036,13 @@ func AddUserViewToProject(oc *exutil.CLI, namespace, user string) string {
 	return AddUserToRoleInProject(oc, "view", namespace, user)
 }
 
-var _ = g.Describe("[sig-auth][Feature:OpenShiftAuthorization] authorization", func() {
+var _ = g.Describe("[sig-auth][Feature:OpenShiftAuthorization] authorization", g.Label("Feature:OpenShiftAuthorization", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("bootstrap-policy")
 
 	g.Context("", func() {
 		g.Describe("TestAuthorizationSubjectAccessReviewAPIGroup", func() {
-			g.It(fmt.Sprintf("should succeed [apigroup:authorization.openshift.io]"), func() {
+			g.It(fmt.Sprintf("should succeed [apigroup:authorization.openshift.io]"), g.Label("apigroup:authorization.openshift.io"), func() {
 				t := g.GinkgoT()
 
 				clusterAdminKubeClient := oc.AdminKubeClient()
@@ -1172,13 +1172,13 @@ var _ = g.Describe("[sig-auth][Feature:OpenShiftAuthorization] authorization", f
 	})
 })
 
-var _ = g.Describe("[sig-auth][Feature:OpenShiftAuthorization] authorization", func() {
+var _ = g.Describe("[sig-auth][Feature:OpenShiftAuthorization] authorization", g.Label("Feature:OpenShiftAuthorization", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("bootstrap-policy")
 
 	g.Context("", func() {
 		g.Describe("TestBrowserSafeAuthorizer", func() {
-			g.It(fmt.Sprintf("should succeed [apigroup:user.openshift.io]"), func() {
+			g.It(fmt.Sprintf("should succeed [apigroup:user.openshift.io]"), g.Label("apigroup:user.openshift.io"), func() {
 				t := g.GinkgoT()
 
 				// this client has an API token so it is safe

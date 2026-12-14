@@ -16,7 +16,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-arch] [Conformance] sysctl", func() {
+var _ = g.Describe("[sig-arch] [Conformance] sysctl", g.Label("Conformance", "sig-arch"), func() {
 	oc := exutil.NewCLIWithPodSecurityLevel("sysctl", admissionapi.LevelPrivileged)
 	ctx := context.Background()
 	g.DescribeTable("whitelists", func(sysctl, value, path, defaultSysctlValue string) {

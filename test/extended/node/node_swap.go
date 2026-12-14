@@ -22,7 +22,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[Jira:Node][sig-node] Node non-cnv swap configuration", func() {
+var _ = g.Describe("[Jira:Node][sig-node] Node non-cnv swap configuration", g.Label("sig-node"), func() {
 	defer g.GinkgoRecover()
 
 	var oc = exutil.NewCLI("node-swap")

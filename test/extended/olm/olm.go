@@ -22,7 +22,7 @@ const (
 	packagesGroupName  = "packages." + operatorsGroupName
 )
 
-var _ = g.Describe("[sig-operator] OLM should", func() {
+var _ = g.Describe("[sig-operator] OLM should", g.Label("sig-operator"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("default")
@@ -68,7 +68,7 @@ var _ = g.Describe("[sig-operator] OLM should", func() {
 
 	for i := range providedAPIs {
 		api := providedAPIs[i]
-		g.It(fmt.Sprintf("be installed with %s at version %s [apigroup:%s]", api.plural, api.version, api.group), func() {
+		g.It(fmt.Sprintf("be installed with %s at version %s [apigroup:%s]", api.plural, api.version, api.group), g.Label("apigroup:"+api.group), func() {
 			if api.fromAPIService {
 				// Ensure spec.version matches expected
 				raw, err := oc.AsAdmin().Run("get").Args("apiservices", fmt.Sprintf("%s.%s", api.version, api.group), "-o=jsonpath={.spec.version}").Output()
@@ -119,7 +119,7 @@ var _ = g.Describe("[sig-operator] OLM should", func() {
 
 	// OCP-21082 - Implement packages API server and list packagemanifest info with namespace not NULL
 	// author: bandrade@redhat.com
-	g.It("Implement packages API server and list packagemanifest info with namespace not NULL [apigroup:packages.operators.coreos.com]", func() {
+	g.It("Implement packages API server and list packagemanifest info with namespace not NULL [apigroup:packages.operators.coreos.com]", g.Label("apigroup:packages.operators.coreos.com"), func() {
 		msg, err := oc.AsAdmin().WithoutNamespace().Run("get").Args("packagemanifest", "--all-namespaces", "--no-headers").Output()
 		o.Expect(err).NotTo(o.HaveOccurred())
 		packageserverLines := strings.Split(msg, "\n")
@@ -134,7 +134,7 @@ var _ = g.Describe("[sig-operator] OLM should", func() {
 	})
 })
 
-var _ = g.Describe("[sig-arch] ocp payload should be based on existing source", func() {
+var _ = g.Describe("[sig-arch] ocp payload should be based on existing source", g.Label("sig-arch"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("default")
@@ -261,7 +261,7 @@ func hasRedHatOperatorsSource(oc *exutil.CLI) (bool, error) {
 
 // This context will cover test case: OCP-23440, author: jiazha@redhat.com
 // Uses nfd operator
-var _ = g.Describe("[sig-operator] an end user can use OLM", func() {
+var _ = g.Describe("[sig-operator] an end user can use OLM", g.Label("sig-operator"), func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -273,7 +273,7 @@ var _ = g.Describe("[sig-operator] an end user can use OLM", func() {
 	)
 
 	files := []string{sub}
-	g.It("can subscribe to the operator [apigroup:config.openshift.io]", func() {
+	g.It("can subscribe to the operator [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 		g.By("Cluster-admin user subscribe the operator resource")
 
 		// skip test if marketplace-operator is not enabled
@@ -354,7 +354,7 @@ var _ = g.Describe("[sig-operator] an end user can use OLM", func() {
 
 	// OCP-24829 - Report `Upgradeable` in OLM ClusterOperators status
 	// author: bandrade@redhat.com
-	g.It("Report Upgradeable in OLM ClusterOperators status [apigroup:config.openshift.io]", func() {
+	g.It("Report Upgradeable in OLM ClusterOperators status [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 		olmCOs := []string{"operator-lifecycle-manager", "operator-lifecycle-manager-catalog", "operator-lifecycle-manager-packageserver"}
 		for _, co := range olmCOs {
 			msg, err := oc.AsAdmin().WithoutNamespace().Run("get").Args("co", co, "-o=jsonpath={range .status.conditions[*]}{.type}{' '}{.status}").Output()

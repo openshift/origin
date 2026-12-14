@@ -15,7 +15,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe(`[sig-storage][Feature:BYOK][Jira:"Storage"]`, func() {
+var _ = g.Describe(`[sig-storage][Feature:BYOK][Jira:"Storage"]`, g.Label("Feature:BYOK", "sig-storage"), func() {
 	defer g.GinkgoRecover()
 
 	var (

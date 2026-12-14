@@ -54,7 +54,7 @@ var bgpVIPDay2Timers = [][2]int64{{30, 10}, {24, 8}, {36, 12}}
 
 var bgpVIPNftCounter = regexp.MustCompile(`packets (\d+)`)
 
-var _ = g.Describe(bgpVIPTags+" BGP VIP management [Disruptive]", func() {
+var _ = g.Describe(bgpVIPTags+" BGP VIP management [Disruptive]", g.Label("Disruptive", "Feature:BGPVIPManagement", "OCPFeatureGate:BGPBasedVIPManagement", "apigroup:config.openshift.io", "apigroup:machineconfiguration.openshift.io", "sig-network"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithPodSecurityLevel("bgp-vip-disruptive", admissionapi.LevelPrivileged)

@@ -172,7 +172,7 @@ var (
 	}
 )
 
-var _ = g.Describe("[sig-auth][Feature:OpenShiftAuthorization] The default cluster RBAC policy", func() {
+var _ = g.Describe("[sig-auth][Feature:OpenShiftAuthorization] The default cluster RBAC policy", g.Label("Feature:OpenShiftAuthorization", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLI("default-rbac-policy")

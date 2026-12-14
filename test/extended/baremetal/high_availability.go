@@ -29,7 +29,7 @@ const (
 	metal3Deployment         = "metal3"
 )
 
-var _ = g.Describe("[sig-installer][Feature:baremetal][Serial] Baremetal platform should ensure [apigroup:config.openshift.io]", func() {
+var _ = g.Describe("[sig-installer][Feature:baremetal][Serial] Baremetal platform should ensure [apigroup:config.openshift.io]", g.Label("Feature:baremetal", "Serial", "apigroup:config.openshift.io", "sig-installer"), g.Serial, func() {
 	defer g.GinkgoRecover()
 
 	var (

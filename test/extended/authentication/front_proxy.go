@@ -21,7 +21,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-auth][Feature:Authentication] ", func() {
+var _ = g.Describe("[sig-auth][Feature:Authentication] ", g.Label("Feature:Authentication", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("project-api")
 

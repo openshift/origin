@@ -34,12 +34,12 @@ const (
 	azureLoadBalancerBackendPort        = 8080
 )
 
-var _ = g.Describe("[sig-cloud-provider][Feature:OpenShiftCloudControllerManager][Feature:IPv6DualStack][OCPFeatureGate:AzureDualStackInstall][Late] Azure dual-stack load balancers", func() {
+var _ = g.Describe("[sig-cloud-provider][Feature:OpenShiftCloudControllerManager][Feature:IPv6DualStack][OCPFeatureGate:AzureDualStackInstall][Late] Azure dual-stack load balancers", g.Label("Feature:IPv6DualStack", "Feature:OpenShiftCloudControllerManager", "Late", "OCPFeatureGate:AzureDualStackInstall", "sig-cloud-provider"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithPodSecurityLevel("ccm-azure-dualstack", admissionapi.LevelPrivileged)
 
-	g.It("should expose public and internal services over IPv4 and IPv6 [Timeout:45m][apigroup:config.openshift.io]", func(ctx context.Context) {
+	g.It("should expose public and internal services over IPv4 and IPv6 [Timeout:45m][apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func(ctx context.Context) {
 		exutil.SkipIfNotPlatform(oc, configv1.AzurePlatformType)
 
 		infra, err := oc.AdminConfigClient().ConfigV1().Infrastructures().Get(ctx, "cluster", metav1.GetOptions{})

@@ -15,7 +15,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-auth][Feature:ControlPlaneSecurity]", func() {
+var _ = g.Describe("[sig-auth][Feature:ControlPlaneSecurity]", g.Label("Feature:ControlPlaneSecurity", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 	ctx := context.Background()
 	oc := exutil.NewCLIWithPodSecurityLevel("control-plane-security", admissionapi.LevelPrivileged)

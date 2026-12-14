@@ -175,7 +175,7 @@ func defineTest(name string, t tc, oc *exutil.CLI) {
 	})
 }
 
-var _ = g.Describe("[sig-devex][Feature:ImageEcosystem][Slow] openshift images should be SCL enabled", func() {
+var _ = g.Describe("[sig-devex][Feature:ImageEcosystem][Slow] openshift images should be SCL enabled", g.Label("Feature:ImageEcosystem", "Slow", "sig-devex"), func() {
 	defer g.GinkgoRecover()
 	var oc = exutil.NewCLI("s2i-usage")
 

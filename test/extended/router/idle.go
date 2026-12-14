@@ -30,7 +30,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-var _ = g.Describe("[sig-network-edge][Conformance][Area:Networking][Feature:Router]", func() {
+var _ = g.Describe("[sig-network-edge][Conformance][Area:Networking][Feature:Router]", g.Label("Conformance", "Feature:Router", "sig-network-edge"), func() {
 	defer g.GinkgoRecover()
 
 	var (

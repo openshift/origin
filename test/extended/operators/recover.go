@@ -21,10 +21,10 @@ import (
 	configclient "github.com/openshift/client-go/config/clientset/versioned/typed/config/v1"
 )
 
-var _ = g.Describe("[sig-arch] Managed cluster should recover", func() {
+var _ = g.Describe("[sig-arch] Managed cluster should recover", g.Label("sig-arch"), func() {
 	defer g.GinkgoRecover()
 
-	g.It("when operator-owned objects are deleted [Disruptive][apigroup:config.openshift.io]", func() {
+	g.It("when operator-owned objects are deleted [Disruptive][apigroup:config.openshift.io]", g.Label("Disruptive", "apigroup:config.openshift.io"), func() {
 		daemonsets := false
 		deployments := false
 		secrets := true

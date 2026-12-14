@@ -127,10 +127,10 @@ func isNodeReady(node corev1.Node) bool {
 	return false
 }
 
-var _ = g.Describe("[sig-cluster-lifecycle][Feature:Machines][Disruptive] Managed cluster should", func() {
+var _ = g.Describe("[sig-cluster-lifecycle][Feature:Machines][Disruptive] Managed cluster should", g.Label("Disruptive", "Feature:Machines", "sig-cluster-lifecycle"), func() {
 	defer g.GinkgoRecover()
 
-	g.It("recover from deleted worker machines [apigroup:machine.openshift.io]", func() {
+	g.It("recover from deleted worker machines [apigroup:machine.openshift.io]", g.Label("apigroup:machine.openshift.io"), func() {
 		cfg, err := e2e.LoadConfig()
 		o.Expect(err).NotTo(o.HaveOccurred())
 		c, err := e2e.LoadClientset()

@@ -17,13 +17,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", func() {
+var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", g.Label("Feature:ProjectAPI", "sig-auth"), func() {
 	ctx := context.Background()
 
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("project-api")
 
-	g.It("TestUnprivilegedNewProject [apigroup:project.openshift.io]", func() {
+	g.It("TestUnprivilegedNewProject [apigroup:project.openshift.io]", g.Label("apigroup:project.openshift.io"), func() {
 		t := g.GinkgoT()
 
 		valerieProjectClient := oc.ProjectClient()
@@ -62,12 +62,12 @@ var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", func() {
 	})
 })
 
-var _ = g.Describe("[sig-auth][Feature:ProjectAPI][Serial] ", func() {
+var _ = g.Describe("[sig-auth][Feature:ProjectAPI][Serial] ", g.Label("Feature:ProjectAPI", "Serial", "sig-auth"), g.Serial, func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("project-api")
 	ctx := context.Background()
 
-	g.It("TestUnprivilegedNewProjectDenied [apigroup:authorization.openshift.io][apigroup:project.openshift.io]", func() {
+	g.It("TestUnprivilegedNewProjectDenied [apigroup:authorization.openshift.io][apigroup:project.openshift.io]", g.Label("apigroup:authorization.openshift.io", "apigroup:project.openshift.io"), func() {
 		t := g.GinkgoT()
 
 		clusterAdminAuthorizationConfig := oc.AdminAuthorizationClient().AuthorizationV1()

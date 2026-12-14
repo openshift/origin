@@ -46,7 +46,7 @@ var excludedPriorityClassPods = map[string][]string{
 	},
 }
 
-var _ = Describe("[sig-arch] Managed cluster should", func() {
+var _ = Describe("[sig-arch] Managed cluster should", Label("sig-arch"), func() {
 	oc := exutil.NewCLIWithoutNamespace("pod")
 
 	It("ensure platform components have system-* priority class associated", func() {

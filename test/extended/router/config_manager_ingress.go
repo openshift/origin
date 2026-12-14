@@ -45,7 +45,7 @@ type execPodRef struct {
 	ipAddress string
 }
 
-var _ = g.Describe("[sig-network-edge][Feature:Router][apigroup:route.openshift.io][OCPFeatureGate:IngressControllerDynamicConfigurationManager]", func() {
+var _ = g.Describe("[sig-network-edge][Feature:Router][apigroup:route.openshift.io][OCPFeatureGate:IngressControllerDynamicConfigurationManager]", g.Label("Feature:Router", "OCPFeatureGate:IngressControllerDynamicConfigurationManager", "apigroup:route.openshift.io", "sig-network-edge"), func() {
 	defer g.GinkgoRecover()
 
 	// dcmIngressTimeout defines the maximum amount of time to wait for test operations to complete.

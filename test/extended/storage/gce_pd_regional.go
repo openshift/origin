@@ -50,7 +50,7 @@ var errRegionalDiskTypeUnavailable = errors.New(gcpDiskTypeNotFound)
 // including Dedicated c3 workers, can attach Hyperdisk Balanced High Availability.
 var gcpFamiliesWithoutPDStandard = []string{"c3", "c3d", "c4", "c4a", "c4d", "n4"}
 
-var _ = g.Describe(`[sig-storage][Jira:"Storage"][Driver: pd.csi.storage.gke.io]`, func() {
+var _ = g.Describe(`[sig-storage][Jira:"Storage"][Driver: pd.csi.storage.gke.io]`, g.Label("sig-storage"), func() {
 	defer g.GinkgoRecover()
 
 	var (

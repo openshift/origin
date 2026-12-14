@@ -35,7 +35,7 @@ const checkPodRunningTimeout = 5 * time.Minute
 var podLabelMap = map[string]string{"purpose": "test"}
 var rootDir string
 
-var _ = g.Describe("[sig-scalability][Feature:Performance] Load cluster", func() {
+var _ = g.Describe("[sig-scalability][Feature:Performance] Load cluster", g.Label("Feature:Performance", "sig-scalability"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc                = exutil.NewCLIWithoutNamespace("cl")
@@ -60,7 +60,7 @@ var _ = g.Describe("[sig-scalability][Feature:Performance] Load cluster", func()
 		}
 	})
 
-	g.It("should populate the cluster [Slow][Serial][apigroup:template.openshift.io][apigroup:apps.openshift.io][apigroup:build.openshift.io]", func() {
+	g.It("should populate the cluster [Slow][Serial][apigroup:template.openshift.io][apigroup:apps.openshift.io][apigroup:build.openshift.io]", g.Label("Serial", "Slow", "apigroup:apps.openshift.io", "apigroup:build.openshift.io", "apigroup:template.openshift.io"), g.Serial, func() {
 		project := ConfigContext.ClusterLoader.Projects
 		tuningSets := ConfigContext.ClusterLoader.TuningSets
 		sync := ConfigContext.ClusterLoader.Sync

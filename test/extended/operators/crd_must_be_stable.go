@@ -75,7 +75,7 @@ var testComponentCRDs = map[string]sets.String{
 	"vaultkmsconfigs.kms.openshift.io": sets.NewString("v1alpha1"),
 }
 
-var _ = g.Describe("[sig-arch][Early]", func() {
+var _ = g.Describe("[sig-arch][Early]", g.Label("Early", "sig-arch"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLI("crd-check")

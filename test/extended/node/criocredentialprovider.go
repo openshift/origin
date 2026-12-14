@@ -31,7 +31,7 @@ const (
 	dummypodImage                       = "docker.io/library/nginx@sha256:7f2f2b29e70f2785a697e2364718c6dbbe198ee7e17ae736a9da80bdd85ce843"
 )
 
-var _ = g.Describe("[sig-node][Suite:openshift/disruptive-longrunning][Disruptive][OCPFeatureGate:CRIOCredentialProviderConfig][Serial]", g.Ordered, func() {
+var _ = g.Describe("[sig-node][Suite:openshift/disruptive-longrunning][Disruptive][OCPFeatureGate:CRIOCredentialProviderConfig][Serial]", g.Label("Disruptive", "OCPFeatureGate:CRIOCredentialProviderConfig", "Serial", "sig-node"), g.Serial, g.Ordered, func() {
 	defer g.GinkgoRecover()
 	var (
 		oc                           = exutil.NewCLIWithoutNamespace("crio-credential-provider")

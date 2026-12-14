@@ -20,14 +20,14 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-node][DRA][OCPFeatureGate:DynamicResourceAllocation]", func() {
+var _ = g.Describe("[sig-node][DRA][OCPFeatureGate:DynamicResourceAllocation]", g.Label("OCPFeatureGate:DynamicResourceAllocation", "sig-node"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithPodSecurityLevel("dra-scheduling", admissionapi.LevelPrivileged)
 
 	g.Context("Dynamic Resource Allocation", func() {
 
-		g.It("should serve only the expected DRA API versions [apigroup:resource.k8s.io]", func(ctx context.Context) {
+		g.It("should serve only the expected DRA API versions [apigroup:resource.k8s.io]", g.Label("apigroup:resource.k8s.io"), func(ctx context.Context) {
 			g.By("discovering available API versions for resource.k8s.io group")
 			discoveryClient := oc.AdminKubeClient().Discovery()
 			apiGroup, err := discoveryClient.ServerResourcesForGroupVersion("resource.k8s.io/v1")
@@ -65,7 +65,7 @@ var _ = g.Describe("[sig-node][DRA][OCPFeatureGate:DynamicResourceAllocation]", 
 			o.Expect(resourceAPIGroup.PreferredVersion.Version).To(o.Equal("v1"), "v1 should be the preferred version")
 		})
 
-		g.It("should manage DeviceTaintRules through the v1beta2 API [apigroup:resource.k8s.io] [OCPFeatureGate:DRADeviceTaintRules]", func(ctx context.Context) {
+		g.It("should manage DeviceTaintRules through the v1beta2 API [apigroup:resource.k8s.io] [OCPFeatureGate:DRADeviceTaintRules]", g.Label("OCPFeatureGate:DRADeviceTaintRules", "apigroup:resource.k8s.io"), func(ctx context.Context) {
 			serverVersion, err := oc.AdminKubeClient().Discovery().ServerVersion()
 			o.Expect(err).NotTo(o.HaveOccurred())
 			kubeVersion, err := version.ParseGeneric(serverVersion.GitVersion)

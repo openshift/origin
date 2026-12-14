@@ -28,12 +28,12 @@ import (
 	"github.com/openshift/origin/test/extended/util/image"
 )
 
-var _ = g.Describe("[sig-auth][Feature:SecurityContextConstraints] ", func() {
+var _ = g.Describe("[sig-auth][Feature:SecurityContextConstraints] ", g.Label("Feature:SecurityContextConstraints", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLIWithPodSecurityLevel("scc", admissionapi.LevelPrivileged)
 	ctx := context.Background()
 
-	g.It("TestPodUpdateSCCEnforcement [apigroup:user.openshift.io][apigroup:authorization.openshift.io]", func() {
+	g.It("TestPodUpdateSCCEnforcement [apigroup:user.openshift.io][apigroup:authorization.openshift.io]", g.Label("apigroup:authorization.openshift.io", "apigroup:user.openshift.io"), func() {
 		t := g.GinkgoT()
 
 		projectName := oc.Namespace()
@@ -101,14 +101,14 @@ func RunTestPodUpdateSCCEnforcement(ctx context.Context, restrictedClient, clust
 	}
 }
 
-var _ = g.Describe("[sig-auth][Feature:SecurityContextConstraints] ", func() {
+var _ = g.Describe("[sig-auth][Feature:SecurityContextConstraints] ", g.Label("Feature:SecurityContextConstraints", "sig-auth"), func() {
 	ctx := context.Background()
 
 	defer g.GinkgoRecover()
 	// pods running as root are being started here
 	oc := exutil.NewCLIWithPodSecurityLevel("scc", admissionapi.LevelPrivileged)
 
-	g.It("TestAllowedSCCViaRBAC [apigroup:project.openshift.io][apigroup:user.openshift.io][apigroup:authorization.openshift.io][apigroup:security.openshift.io]", func() {
+	g.It("TestAllowedSCCViaRBAC [apigroup:project.openshift.io][apigroup:user.openshift.io][apigroup:authorization.openshift.io][apigroup:security.openshift.io]", g.Label("apigroup:authorization.openshift.io", "apigroup:project.openshift.io", "apigroup:security.openshift.io", "apigroup:user.openshift.io"), func() {
 		t := g.GinkgoT()
 
 		clusterAdminKubeClientset := oc.AdminKubeClient()
@@ -141,7 +141,7 @@ var _ = g.Describe("[sig-auth][Feature:SecurityContextConstraints] ", func() {
 		)
 	})
 
-	g.It("TestAllowedSCCViaRBAC with service account [apigroup:security.openshift.io]", func() {
+	g.It("TestAllowedSCCViaRBAC with service account [apigroup:security.openshift.io]", g.Label("apigroup:security.openshift.io"), func() {
 		t := g.GinkgoT()
 
 		clusterAdminKubeClientset := oc.AdminKubeClient()
@@ -355,7 +355,7 @@ func RunTestAllowedSCCViaRBAC(
 	}
 }
 
-var _ = g.Describe("[sig-auth][Feature:SecurityContextConstraints] ", func() {
+var _ = g.Describe("[sig-auth][Feature:SecurityContextConstraints] ", g.Label("Feature:SecurityContextConstraints", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLIWithPodSecurityLevel("ssc", admissionapi.LevelBaseline)
 

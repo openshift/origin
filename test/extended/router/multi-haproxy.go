@@ -32,7 +32,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-network-edge][Feature:Router][apigroup:route.openshift.io][OCPFeatureGate:IngressControllerMultipleHAProxyVersions]", func() {
+var _ = g.Describe("[sig-network-edge][Feature:Router][apigroup:route.openshift.io][OCPFeatureGate:IngressControllerMultipleHAProxyVersions]", g.Label("Feature:Router", "OCPFeatureGate:IngressControllerMultipleHAProxyVersions", "apigroup:route.openshift.io", "sig-network-edge"), func() {
 	defer g.GinkgoRecover()
 
 	// testsTimeout defines the maximum amount of time to wait for test operations to complete.

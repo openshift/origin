@@ -105,7 +105,7 @@ var _ = func() bool {
 }()
 
 func registerOperatorPKITests(scenario operatorPKIScenario) {
-	g.Describe(fmt.Sprintf("[%s][OCPFeatureGate:ConfigurablePKI][Serial][Disruptive][Suite:openshift/pkiconfig] PKI Configuration", scenario.sigTag), g.Ordered, func() {
+	g.Describe(fmt.Sprintf("[%s][OCPFeatureGate:ConfigurablePKI][Serial][Disruptive][Suite:openshift/pkiconfig] PKI Configuration", scenario.sigTag), g.Label(scenario.sigTag, "Disruptive", "OCPFeatureGate:ConfigurablePKI", "Serial"), g.Serial, g.Ordered, func() {
 		oc := exutil.NewCLIWithoutNamespace(scenario.cliName)
 
 		var kubeClient kubernetes.Interface
@@ -122,11 +122,11 @@ func registerOperatorPKITests(scenario operatorPKIScenario) {
 			})
 		})
 
-		g.It(fmt.Sprintf("should validate uniform PKI configurations and certificate regeneration for %s [apigroup:config.openshift.io][Skipped:MicroShift]", scenario.displayName), func(ctx context.Context) {
+		g.It(fmt.Sprintf("should validate uniform PKI configurations and certificate regeneration for %s [apigroup:config.openshift.io][Skipped:MicroShift]", scenario.displayName), g.Label("Skipped:MicroShift", "apigroup:config.openshift.io"), func(ctx context.Context) {
 			testUniformOperatorPKIConfigurations(ctx, kubeClient, configClient, scenario)
 		})
 
-		g.It(fmt.Sprintf("should validate mixed PKI configurations and certificate regeneration for %s [apigroup:config.openshift.io][Skipped:MicroShift]", scenario.displayName), func(ctx context.Context) {
+		g.It(fmt.Sprintf("should validate mixed PKI configurations and certificate regeneration for %s [apigroup:config.openshift.io][Skipped:MicroShift]", scenario.displayName), g.Label("Skipped:MicroShift", "apigroup:config.openshift.io"), func(ctx context.Context) {
 			testMixedOperatorPKIConfigurations(ctx, kubeClient, configClient, scenario)
 		})
 	})

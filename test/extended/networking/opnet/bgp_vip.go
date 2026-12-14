@@ -57,7 +57,7 @@ const (
 // the start and end of the restoration.
 var bgpVIPIngressMovePhaseNames = []string{"exposure", "withdrawal", "moved", "restoration", "post-restore"}
 
-var _ = g.Describe(bgpVIPTags+" BGP VIP management", func() {
+var _ = g.Describe(bgpVIPTags+" BGP VIP management", g.Label("Feature:BGPVIPManagement", "OCPFeatureGate:BGPBasedVIPManagement", "apigroup:config.openshift.io", "apigroup:machineconfiguration.openshift.io", "sig-network"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithPodSecurityLevel("bgp-vip", admissionapi.LevelPrivileged)
@@ -182,7 +182,7 @@ var _ = g.Describe(bgpVIPTags+" BGP VIP management", func() {
 		o.Expect(err).NotTo(o.HaveOccurred())
 	})
 
-	g.It("should move the ingress VIP advertisement with the router pods [Serial][Requires:HypervisorSSHConfig]", func(ctx context.Context) {
+	g.It("should move the ingress VIP advertisement with the router pods [Serial][Requires:HypervisorSSHConfig]", g.Label("Serial"), g.Serial, func(ctx context.Context) {
 		h := requireBGPVIPHypervisor()
 		bodyCtx, cancel := context.WithTimeout(ctx, bgpVIPIngressMoveBodyTimeout)
 		defer cancel()

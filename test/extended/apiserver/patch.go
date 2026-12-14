@@ -24,7 +24,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-api-machinery] JSON Patch [apigroup:operator.openshift.io]", func() {
+var _ = g.Describe("[sig-api-machinery] JSON Patch [apigroup:operator.openshift.io]", g.Label("apigroup:operator.openshift.io", "sig-api-machinery"), func() {
 	ctx := context.TODO()
 	gvr := operatorv1.GroupVersion.WithResource("kubeapiservers")
 	gvk := operatorv1.GroupVersion.WithKind("KubeAPIServer")

@@ -24,7 +24,7 @@ import (
 	e2eskipper "k8s.io/kubernetes/test/e2e/framework/skipper"
 )
 
-var _ = g.Describe("[sig-etcd][Feature:EtcdVerticalScaling][Suite:openshift/etcd/scaling][Serial] etcd", func() {
+var _ = g.Describe("[sig-etcd][Feature:EtcdVerticalScaling][Suite:openshift/etcd/scaling][Serial] etcd", g.Label("Feature:EtcdVerticalScaling", "Serial", "sig-etcd"), g.Serial, func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLIWithoutNamespace("etcd-scaling").AsAdmin()
 
@@ -88,7 +88,7 @@ var _ = g.Describe("[sig-etcd][Feature:EtcdVerticalScaling][Suite:openshift/etcd
 	// 4) Then scale-down the machine that is pending deletion by removing its member and deletion hook
 	// The test will validate the size of the etcd cluster and make sure the cluster membership
 	// changes with the new member added and the old one removed.
-	g.It("is able to vertically scale up and down with a single node [Timeout:60m][apigroup:machine.openshift.io]", func() {
+	g.It("is able to vertically scale up and down with a single node [Timeout:60m][apigroup:machine.openshift.io]", g.Label("apigroup:machine.openshift.io"), func() {
 		if cpmsActive {
 			// TODO: Add cleanup step to recover back to 3 running machines and members if the test fails
 
@@ -223,7 +223,7 @@ var _ = g.Describe("[sig-etcd][Feature:EtcdVerticalScaling][Suite:openshift/etcd
 	// 	  to verify that scale-down hasn't occurred before scale up when cluster membership is healthy
 	// 4) Create a new master machine and ensure it is running (scale-up)
 	// 5) Scale-down is validated by confirming the member removal and changes in the cluster membership
-	g.It("is able to vertically scale up and down when CPMS is disabled [apigroup:machine.openshift.io]", func() {
+	g.It("is able to vertically scale up and down when CPMS is disabled [apigroup:machine.openshift.io]", g.Label("apigroup:machine.openshift.io"), func() {
 		if cpmsActive {
 			// step 0: disable the CPMS
 			framework.Logf("Disable the CPMS")
@@ -319,7 +319,7 @@ var _ = g.Describe("[sig-etcd][Feature:EtcdVerticalScaling][Suite:openshift/etcd
 	// 3) Validates CPMS creates three new replacement machines
 	// 4) Verifies all old etcd members are removed from both the cluster and etcd-endpoints ConfigMap
 	// 5) Waits for API server rollout to stabilize and verifies the cluster returns to 3 running machines
-	g.It("is able to delete all masters with OnDelete strategy and wait for CPMSO to replace them [Timeout:120m][apigroup:machine.openshift.io]", func() {
+	g.It("is able to delete all masters with OnDelete strategy and wait for CPMSO to replace them [Timeout:120m][apigroup:machine.openshift.io]", g.Label("apigroup:machine.openshift.io"), func() {
 		if !cpmsActive {
 			e2eskipper.Skipf("CPMS is not active on this platform, this test requires an active CPMS to validate OnDelete strategy")
 		}

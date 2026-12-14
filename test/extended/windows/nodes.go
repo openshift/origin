@@ -19,7 +19,7 @@ const (
 	VersionAnnotation = "windowsmachineconfig.openshift.io/version"
 )
 
-var _ = g.Describe("[sig-windows] Nodes", func() {
+var _ = g.Describe("[sig-windows] Nodes", g.Label("sig-windows"), func() {
 	defer g.GinkgoRecover()
 
 	var windowsNodes []corev1.Node

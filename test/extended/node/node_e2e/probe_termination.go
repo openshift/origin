@@ -24,7 +24,7 @@ import (
 )
 
 var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] Probe configuration",
-	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=probe_termination"),
+	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=probe_termination", "sig-node"),
 	func() {
 		var (
 			oc       = exutil.NewCLIWithoutNamespace("probe-termination")

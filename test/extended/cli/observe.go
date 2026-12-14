@@ -11,7 +11,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-cli] oc observe", func() {
+var _ = g.Describe("[sig-cli] oc observe", g.Label("sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("oc-observe").AsAdmin()
@@ -104,7 +104,7 @@ var _ = g.Describe("[sig-cli] oc observe", func() {
 		o.Expect(os.Unsetenv("MYENV")).NotTo(o.HaveOccurred())
 	})
 
-	g.It("works as expected with cluster operators [apigroup:config.openshift.io]", func() {
+	g.It("works as expected with cluster operators [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 		out, err := oc.Run("observe").Args("clusteroperators", "--once", "--listen-addr=:11252").Output()
 		o.Expect(err).NotTo(o.HaveOccurred())
 		o.Expect(out).To(o.ContainSubstring("kube-apiserver"))

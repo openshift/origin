@@ -47,7 +47,7 @@ const (
 	rootCertIssuerCN       = "RouteExternalCertificate Root CA"
 )
 
-var _ = g.Describe("[sig-network][OCPFeatureGate:RouteExternalCertificate][Feature:Router][apigroup:route.openshift.io]", func() {
+var _ = g.Describe("[sig-network][OCPFeatureGate:RouteExternalCertificate][Feature:Router][apigroup:route.openshift.io]", g.Label("Feature:Router", "OCPFeatureGate:RouteExternalCertificate", "apigroup:route.openshift.io", "sig-network"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc            = exutil.NewCLIWithPodSecurityLevel("router-external-certificate", admissionapi.LevelBaseline)

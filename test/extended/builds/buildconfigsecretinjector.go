@@ -7,7 +7,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-builds][Feature:Builds] buildconfig secret injector", func() {
+var _ = g.Describe("[sig-builds][Feature:Builds] buildconfig secret injector", g.Label("Feature:Builds", "sig-builds"), func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -33,7 +33,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds] buildconfig secret injector", f
 			}
 		})
 
-		g.It("should inject secrets to the appropriate buildconfigs [apigroup:build.openshift.io]", func() {
+		g.It("should inject secrets to the appropriate buildconfigs [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 			out, err := oc.Run("get").Args("bc/test1", "-o", "template", "--template", "{{.spec.source.sourceSecret.name}}").Output()
 			o.Expect(err).NotTo(o.HaveOccurred())
 			o.Expect(out).To(o.Equal("secret1"))
