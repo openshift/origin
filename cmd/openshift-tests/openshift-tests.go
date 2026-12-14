@@ -12,6 +12,7 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdinfo"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdrun"
+	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdverify"
 	extensionginkgo "github.com/openshift-eng/openshift-tests-extension/pkg/ginkgo"
 	"github.com/openshift/library-go/pkg/serviceability"
 	"github.com/sirupsen/logrus"
@@ -134,6 +135,7 @@ func main() {
 	)
 
 	root.AddCommand(cmdrun.NewNativeCommands(extensionRegistry)...)
+	root.AddCommand(cmdverify.NewVerifyCommand(extensionRegistry))
 
 	f := flag.CommandLine.Lookup("v")
 	root.PersistentFlags().AddGoFlag(f)

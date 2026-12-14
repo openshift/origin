@@ -16,6 +16,7 @@ import (
 	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdinfo"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdlist"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdrun"
+	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdverify"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension"
 	otegingko "github.com/openshift-eng/openshift-tests-extension/pkg/ginkgo"
 )
@@ -36,7 +37,7 @@ func event(format string, args ...any) {
 	}
 }
 
-var _ = g.Describe("[sig-proof] expensive shared setup", g.Ordered, func() {
+var _ = g.Describe("[sig-proof] expensive shared setup", g.Label("sig-proof"), g.Ordered, func() {
 	var cluster string
 
 	g.BeforeAll(func() {
@@ -57,7 +58,7 @@ var _ = g.Describe("[sig-proof] expensive shared setup", g.Ordered, func() {
 	}
 })
 
-var _ = g.Describe("[sig-proof] parallel work", func() {
+var _ = g.Describe("[sig-proof] parallel work", g.Label("sig-proof"), func() {
 	for i := 1; i <= 8; i++ {
 		g.It(fmt.Sprintf("independent test %d", i), func() {
 			event("parallel %d start", i)
@@ -67,7 +68,7 @@ var _ = g.Describe("[sig-proof] parallel work", func() {
 	}
 })
 
-var _ = g.Describe("[sig-proof] exclusive [Serial]", g.Serial, func() {
+var _ = g.Describe("[sig-proof] exclusive [Serial]", g.Label("Serial", "sig-proof"), g.Serial, func() {
 	g.It("runs alone", func() {
 		event("serial start")
 		time.Sleep(500 * time.Millisecond)
@@ -75,7 +76,7 @@ var _ = g.Describe("[sig-proof] exclusive [Serial]", g.Serial, func() {
 	})
 })
 
-var _ = g.Describe("[sig-proof] outcomes", func() {
+var _ = g.Describe("[sig-proof] outcomes", g.Label("sig-proof"), func() {
 	g.It("fails", func() {
 		o.Expect(1).To(o.Equal(2))
 	})
@@ -120,6 +121,7 @@ func main() {
 		cmdrun.NewRunTestCommand(registry),
 	)
 	root.AddCommand(cmdrun.NewNativeCommands(registry)...)
+	root.AddCommand(cmdverify.NewVerifyCommand(registry))
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
