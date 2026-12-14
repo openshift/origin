@@ -62,10 +62,43 @@ func (b *TestBinary) SupportsNative(ctx context.Context) bool {
 // called as each test completes. Every requested test gets exactly one result.
 func (b *TestBinary) RunNative(ctx context.Context, env []string, opts NativeRunOptions, names []string,
 	onResult func(*ExtensionTestResult)) error {
+	reported := sets.New[string]()
+	err := b.runNative(ctx, env, opts, names, func(result *ExtensionTestResult) {
+		reported.Insert(result.Name)
+		onResult(result)
+	})
+	if err != nil && !errors.Is(err, ErrNativeUnsupported) {
+		// e.g. the binary could not be started: never leave a requested test without a result
+		now := time.Now()
+		var source Source
+		if b.info != nil {
+			source = b.info.Source
+		}
+		for _, name := range names {
+			if reported.Has(name) {
+				continue
+			}
+			onResult(&ExtensionTestResult{
+				ExtensionTestResult: &extensiontests.ExtensionTestResult{
+					Name:      name,
+					Result:    extensiontests.ResultFailed,
+					Error:     fmt.Sprintf("native execution failed: %v", err),
+					StartTime: dbtime.Ptr(now),
+					EndTime:   dbtime.Ptr(now),
+				},
+				Source: source,
+			})
+		}
+	}
+	return err
+}
+
+func (b *TestBinary) runNative(ctx context.Context, env []string, opts NativeRunOptions, names []string,
+	onResult func(*ExtensionTestResult)) error {
 	binName := filepath.Base(b.binaryPath)
 	info, err := b.Info(ctx)
 	if err != nil {
-		logrus.Warningf("Failed to fetch info for %s: %v", binName, err)
+		return fmt.Errorf("fetching info for %s: %w", binName, err)
 	}
 	env = append(env, fmt.Sprintf("EXTENSION_ARTIFACT_DIR=%s", info.ExtensionArtifactDir))
 
