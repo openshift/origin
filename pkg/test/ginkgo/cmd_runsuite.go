@@ -403,6 +403,9 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 
 	duplicateTestCases := detectDuplicateTests(specs)
 	unpermittedTestCases := createUnpermittedExtensionTests(unpermitted)
+	// Runs alongside the suite so it adds no wall time.
+	conventionTestCases := make(chan []*junitapi.JUnitTestCase, 1)
+	go func() { conventionTestCases <- verifyNativeConventions(ctx, specs) }()
 
 	k8sTestNames := map[string]bool{}
 	for _, t := range specs {
@@ -890,6 +893,7 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	syntheticTestResults = append(syntheticTestResults, stableClusterTestResults...)
 	syntheticTestResults = append(syntheticTestResults, duplicateTestCases...)
 	syntheticTestResults = append(syntheticTestResults, unpermittedTestCases...)
+	syntheticTestResults = append(syntheticTestResults, <-conventionTestCases...)
 	if nativeSuiteFailures := q.NativeSuiteFailures(); len(nativeSuiteFailures) > 0 {
 		syntheticTestResults = append(syntheticTestResults, nativeSuiteFailures...)
 		syntheticFailure = true
