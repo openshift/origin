@@ -74,9 +74,9 @@ func (b *TestBinary) RunNative(ctx context.Context, env []string, opts NativeRun
 		return err
 	}
 	defer os.Remove(namesFile.Name())
-	fmt.Fprint(namesFile, strings.Join(names, "\n")+"\n")
-	if err := namesFile.Close(); err != nil {
-		return err
+	_, writeErr := fmt.Fprint(namesFile, strings.Join(names, "\n")+"\n")
+	if err := errors.Join(writeErr, namesFile.Close()); err != nil {
+		return fmt.Errorf("writing test names for %s: %w", binName, err)
 	}
 
 	args := []string{"run-native", "-o", "jsonl",
