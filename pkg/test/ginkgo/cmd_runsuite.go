@@ -709,12 +709,17 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	for i := 0; (i < 1 || count == -1) && testCtx.Err() == nil; i++ {
 		if o.NativeGinkgo {
 			// No buckets: Ginkgo schedules everything, [Serial] tests run alone at the end.
-			nativeTestsCopy := copyTests(primaryTests)
-			nativeIntervalID, nativeStartTime := recordTestBucketInterval(monitorEventRecorder, "Native")
-			q.ExecuteNative(testCtx, nativeTestsCopy, parallelism, testOutputConfig, abortFn, o.JUnitDir)
-			monitorEventRecorder.EndInterval(nativeIntervalID, time.Now())
-			logrus.Infof("Completed native test run in %v", time.Since(nativeStartTime))
-			tests = append(tests, nativeTestsCopy...)
+			// --count repeats whole native runs so each repetition keeps Ordered semantics.
+			// nodeResourceTests were already expanded for --count above.
+			repetitions := max(1, count)
+			for rep := 0; rep < repetitions && testCtx.Err() == nil; rep++ {
+				nativeTestsCopy := copyTests(primaryTests)
+				nativeIntervalID, nativeStartTime := recordTestBucketInterval(monitorEventRecorder, "Native")
+				q.ExecuteNative(testCtx, nativeTestsCopy, parallelism, testOutputConfig, abortFn, o.JUnitDir)
+				monitorEventRecorder.EndInterval(nativeIntervalID, time.Now())
+				logrus.Infof("Completed native test run %d/%d in %v", rep+1, repetitions, time.Since(nativeStartTime))
+				tests = append(tests, nativeTestsCopy...)
+			}
 			if len(nodeResourceTests) > 0 {
 				nodeResourceTestsCopy := copyTests(nodeResourceTests)
 				executeNodeResourceTests(testCtx, nodeResourceTestsCopy, testRunnerContext, testOutputConfig, abortFn, restConfig)
