@@ -35,6 +35,7 @@ func configureGinkgo() {
 type ginkgoSpec struct {
 	text   string
 	labels []string
+	serial bool
 }
 
 var discovered = struct {
@@ -90,7 +91,7 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 			CodeLocations: codeLocations,
 			Lifecycle:     GetLifecycle(labels),
 		}
-		discovered.specs[testCase] = ginkgoSpec{text: name, labels: labels}
+		discovered.specs[testCase] = ginkgoSpec{text: name, labels: labels, serial: spec.IsSerial}
 		testCase.Run = func(ctx context.Context) *ext.ExtensionTestResult {
 			return runOne(ctx, testCase)
 		}
