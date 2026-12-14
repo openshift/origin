@@ -56,8 +56,13 @@ var _ = g.Describe("[sig-network-edge][Feature:Router][apigroup:route.openshift.
 
 	ctx := context.Background()
 	oc := exutil.NewCLIWithPodSecurityLevel("router-dcm-ingress", api.LevelPrivileged).AsAdmin()
-	kubeClient := oc.AdminKubeClient()
-	routeClient := oc.AdminRouteClient()
+	// Clients need a cluster, so they are created when specs run rather than while the spec tree is built.
+	var kubeClient kubernetes.Interface
+	var routeClient routev1client.Interface
+	g.BeforeEach(func() {
+		kubeClient = oc.AdminKubeClient()
+		routeClient = oc.AdminRouteClient()
+	})
 
 	// execPod is the pod used to run requests against the router.
 	var execPod execPodRef
