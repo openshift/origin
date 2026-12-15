@@ -35,6 +35,7 @@ func TestNativeRuns(t *testing.T) {
 		env       []string
 		args      []string
 		specs     []string
+		namesFile string // passed with --names-file, for timeouts set by an orchestrator
 		want      map[string]string
 		wantError []string // substrings of the named results' errors
 		wantExit  bool     // run-native exits non-zero
@@ -101,11 +102,30 @@ func TestNativeRuns(t *testing.T) {
 			wantExit:  true,
 			events:    map[string]int{"cleanup after timeout": 1},
 		},
+		{
+			name: "timeouts in the names file override the tests' own",
+			args: []string{"--procs=2"},
+			namesFile: "[sig-proof] timeouts ignores its context past its deadline [Timeout:300ms]\t5s\n" +
+				"[sig-proof] timeouts finishes within its deadline [Timeout:5s]\t10ms\n",
+			want: map[string]string{
+				"[sig-proof] timeouts ignores its context past its deadline [Timeout:300ms]": "passed",
+				"[sig-proof] timeouts finishes within its deadline [Timeout:5s]":             "failed",
+			},
+			wantError: []string{"timed out after 10ms"},
+			wantExit:  true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			events := filepath.Join(t.TempDir(), "events")
 			args := append([]string{"run-native", "-o", "jsonl"}, tt.args...)
+			if tt.namesFile != "" {
+				namesFile := filepath.Join(t.TempDir(), "names")
+				if err := os.WriteFile(namesFile, []byte(tt.namesFile), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, "--names-file", namesFile)
+			}
 			for _, spec := range tt.specs {
 				args = append(args, "-n", spec)
 			}

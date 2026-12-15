@@ -22,6 +22,7 @@ import (
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/dbtime"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
+	otegingko "github.com/openshift-eng/openshift-tests-extension/pkg/ginkgo"
 )
 
 // ErrNativeUnsupported is returned when an extension binary predates the run-native command.
@@ -32,6 +33,8 @@ type NativeRunOptions struct {
 	Procs       int
 	Seed        int64
 	SpecTimeout time.Duration
+	// Timeouts, keyed by test name, override SpecTimeout and the timeouts the binary would give tests itself.
+	Timeouts map[string]time.Duration
 	// LogDir, if set, receives the binary's stderr (ginkgo progress and worker output).
 	LogDir string
 }
@@ -120,7 +123,7 @@ func (b *TestBinary) runNative(ctx context.Context, env []string, opts NativeRun
 			logrus.WithError(err).Warningf("Unable to remove %s", namesFile.Name())
 		}
 	}()
-	_, writeErr := fmt.Fprint(namesFile, strings.Join(names, "\n")+"\n")
+	writeErr := otegingko.WriteTestNames(namesFile, names, opts.Timeouts)
 	if err := errors.Join(writeErr, namesFile.Close()); err != nil {
 		return fmt.Errorf("writing test names for %s: %w", binName, err)
 	}

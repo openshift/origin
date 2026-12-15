@@ -135,3 +135,32 @@ func TestRunNativeDoesNotHangWhenResultsCannotBeRead(t *testing.T) {
 		t.Fatalf("expected the unread test and the run to fail, got %v", got)
 	}
 }
+
+// run-native must get the timeouts origin gives each test, which may differ from what the binary would pick.
+func TestRunNativePassesEachTestsTimeout(t *testing.T) {
+	dir := t.TempDir()
+	copied := filepath.Join(dir, "names")
+	path := filepath.Join(dir, "tests-ext")
+	script := `#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--names-file" ]; then cp "$2" ` + copied + `; fi
+  shift
+done
+echo '` + passed("a") + `'; echo '` + passed("b") + `'
+`
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := &TestBinary{binaryPath: path, info: &Extension{}}
+	opts := NativeRunOptions{Procs: 1, SpecTimeout: 15 * time.Minute, Timeouts: map[string]time.Duration{"a": 30 * time.Minute, "b": 15 * time.Minute}}
+	if err := b.RunNative(context.Background(), nil, opts, []string{"a", "b"}, func(*ExtensionTestResult) {}); err != nil {
+		t.Fatalf("RunNative: %v", err)
+	}
+	got, err := os.ReadFile(copied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "a\t30m0s\nb\t15m0s\n"; string(got) != want {
+		t.Fatalf("names file = %q, want %q", got, want)
+	}
+}

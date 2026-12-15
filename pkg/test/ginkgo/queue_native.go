@@ -197,6 +197,8 @@ func groupByBinary(tests []*testCase) map[*extensions.TestBinary][]*testCase {
 func (q *parallelByFileTestQueue) runNativeBinary(ctx context.Context, runner *testSuiteRunnerImpl, binary *extensions.TestBinary, tests []*testCase, procs int, logDir string) {
 	byName := map[string]*testCase{}
 	var names []string
+	// the same timeouts tests get when run one per process
+	timeouts := map[string]time.Duration{}
 	var duplicates []*testCase
 	for _, t := range tests {
 		if _, ok := byName[t.name]; ok {
@@ -205,6 +207,10 @@ func (q *parallelByFileTestQueue) runNativeBinary(ctx context.Context, runner *t
 		}
 		byName[t.name] = t
 		names = append(names, t.name)
+		timeouts[t.name] = q.commandContext.timeout
+		if t.testTimeout > 0 {
+			timeouts[t.name] = t.testTimeout
+		}
 	}
 	sort.Strings(names)
 
@@ -212,6 +218,7 @@ func (q *parallelByFileTestQueue) runNativeBinary(ctx context.Context, runner *t
 		Procs:       procs,
 		Seed:        time.Now().UnixNano(),
 		SpecTimeout: q.commandContext.timeout,
+		Timeouts:    timeouts,
 		LogDir:      logDir,
 	}
 	logrus.Infof("Running %d tests natively with %d ginkgo processes (seed %d)", len(names), procs, opts.Seed)
