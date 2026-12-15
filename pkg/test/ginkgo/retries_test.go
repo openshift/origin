@@ -650,11 +650,12 @@ func TestReplacedFailingFiltersByPointerNotName(t *testing.T) {
 	tests := []*testCase{dup1, dup2, other}
 	failing := []*testCase{dup1, dup2, other}
 
+	original := dup1
 	rollup := &testCase{name: "duplicate failure", failed: true}
 	replacedFailing := map[*testCase]bool{}
 
 	for i, t := range tests {
-		if t.name == "duplicate failure" {
+		if t == original {
 			replacedFailing[t] = true
 			tests[i] = rollup
 			break
@@ -687,5 +688,51 @@ func TestReplacedFailingFiltersByPointerNotName(t *testing.T) {
 	}
 	if failNames["other failure"] != 1 {
 		t.Errorf("expected 1 'other failure' entry in failing, got %d", failNames["other failure"])
+	}
+}
+
+func TestReplacedFailingSkipsPassingEntryWithSameName(t *testing.T) {
+	passing := &testCase{name: "shared name", failed: false}
+	failingTC := &testCase{name: "shared name", failed: true}
+	other := &testCase{name: "other failure", failed: true}
+
+	tests := []*testCase{passing, failingTC, other}
+	failing := []*testCase{failingTC, other}
+
+	original := failingTC
+	rollup := &testCase{name: "shared name", failed: true}
+	replacedFailing := map[*testCase]bool{}
+
+	for i, t := range tests {
+		if t == original {
+			replacedFailing[t] = true
+			tests[i] = rollup
+			break
+		}
+	}
+
+	var filteredFailing []*testCase
+	for _, t := range failing {
+		if replacedFailing[t] {
+			continue
+		}
+		filteredFailing = append(filteredFailing, t)
+	}
+	failing = filteredFailing
+	failing = append(failing, rollup)
+
+	if len(tests) != 3 {
+		t.Errorf("expected tests=3, got %d", len(tests))
+	}
+	if tests[0] != passing {
+		t.Error("expected passing entry to remain untouched in tests")
+	}
+	if len(failing) != 2 {
+		t.Errorf("expected failing=2 (other + rollup), got %d", len(failing))
+	}
+	for _, f := range failing {
+		if f == failingTC {
+			t.Error("original failing entry should have been removed from failing")
+		}
 	}
 }

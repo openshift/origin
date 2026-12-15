@@ -1145,7 +1145,7 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 
 			// Replace original failed test with rollup test
 			for i, t := range tests {
-				if t.name == testName {
+				if t == attempts[0] {
 					replacedFailing[t] = true
 					tests[i] = rollupTest
 					break
