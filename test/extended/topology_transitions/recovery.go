@@ -58,16 +58,18 @@ func registerRecoveryTest(target transitionTarget) {
 			nodes := oc.AdminKubeClient().CoreV1().Nodes()
 			worker := selectRecoveryWorker(ctx, nodes)
 
-			g.By("cordoning one dedicated worker without evicting workloads")
-			worker.Spec.Unschedulable = true
-			_, err := nodes.Update(ctx, worker, metav1.UpdateOptions{})
-			o.Expect(err).NotTo(o.HaveOccurred(), "failed to cordon the selected worker")
+			// The update may take effect even if the API response is lost.
 			restored := false
 			g.DeferCleanup(func(ctx g.SpecContext) {
 				if !restored {
 					o.Expect(restoreRecoveryWorker(ctx, nodes, worker)).To(o.Succeed(), "failed to restore the worker's schedulability")
 				}
 			}, g.NodeTimeout(time.Minute))
+
+			g.By("cordoning one dedicated worker without evicting workloads")
+			worker.Spec.Unschedulable = true
+			_, err := nodes.Update(ctx, worker, metav1.UpdateOptions{})
+			o.Expect(err).NotTo(o.HaveOccurred(), "failed to cordon the selected worker")
 
 			blocked := *definition
 			blocked.ExpectedPreflightChecks = maps.Clone(definition.ExpectedPreflightChecks)
@@ -139,7 +141,7 @@ func registerRecoveryTest(target transitionTarget) {
 				return checkOperatorsSettled(ctx, oc.AdminConfigClient().ConfigV1())
 			}).WithContext(ctx).WithTimeout(5 * time.Minute).WithPolling(10 * time.Second).Should(o.Succeed())
 			after := captureControlPlane(ctx, oc, factory, definition.TargetNodes.ControlPlaneNodes)
-			o.Expect(after.checkUnchanged(before)).To(o.Succeed())
+			o.Expect(after.checkUnchanged(before)).To(o.Succeed(), "the recovery transition must preserve control-plane node and voting etcd member identities")
 		})
 	})
 }

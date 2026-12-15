@@ -213,7 +213,7 @@ func registerTransitionTest(target transitionTarget) {
 			if preserveControlPlane {
 				g.By("verifying the same control-plane nodes and voting etcd members remain")
 				afterControlPlane := captureControlPlane(ctx, oc, factory, definition.TargetNodes.ControlPlaneNodes)
-				o.Expect(afterControlPlane.checkUnchanged(beforeControlPlane)).To(o.Succeed())
+				o.Expect(afterControlPlane.checkUnchanged(beforeControlPlane)).To(o.Succeed(), "the infrastructure-only transition must preserve control-plane node and voting etcd member identities")
 			}
 
 			g.By("checking the baseline workload after the transition")
