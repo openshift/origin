@@ -3,31 +3,12 @@ package ginkgo
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"sync"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/ginkgo/v2/types"
-
-	ext "github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 )
-
-var timeoutInNameRE = regexp.MustCompile(`\[Timeout:([^\]]+)\]`)
-
-// specTimeout is the timeout OTE applies to each attempt of the spec: ExtensionTestSpec.Timeout, then a
-// [Timeout:X] tag in its name, then def.
-func specTimeout(spec *ext.ExtensionTestSpec, def time.Duration) time.Duration {
-	if spec.Timeout > 0 {
-		return spec.Timeout
-	}
-	if m := timeoutInNameRE.FindStringSubmatch(spec.Name); m != nil {
-		if d, err := time.ParseDuration(m[1]); err == nil {
-			return d
-		}
-	}
-	return def
-}
 
 // abandonGracePeriod is how long a node may keep running past the spec's deadline, so it can clean up after
 // itself, before it is abandoned. The spec fails either way.

@@ -161,7 +161,7 @@ func runOne(ctx context.Context, spec *ext.ExtensionTestSpec) *ext.ExtensionTest
 		reporterConfig.NoColor = true
 		reporterConfig.Verbose = true
 
-		timeouts := map[string]time.Duration{text: specTimeout(spec, 0)}
+		timeouts := map[string]time.Duration{text: spec.EffectiveTimeout(0)}
 		// Ginkgo's reporter and verbose GinkgoWriter stream to stdout, which belongs to our results
 		withStdoutToStderr(func() {
 			ginkgo.RunSpecs(ginkgoTestingT{}, suiteDescription, suiteConfig, reporterConfig, specTimeoutAroundNode(timeouts))

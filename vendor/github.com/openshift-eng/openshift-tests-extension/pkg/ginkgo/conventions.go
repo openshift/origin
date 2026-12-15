@@ -98,6 +98,13 @@ func ValidateNativeConventions(specs ext.ExtensionTestSpecs) []Violation {
 				Problem:  fmt.Sprintf("tags in the name are missing their Ginkgo labels: add Label(%s)", quoteAll(missing)),
 			})
 		}
+		if _, _, err := ext.TimeoutFromName(spec.Name); err != nil {
+			violations = append(violations, Violation{
+				Spec:     gs.text,
+				Location: location,
+				Problem:  err.Error() + ": orchestrators would refuse the test or run it with the default timeout",
+			})
+		}
 		if strings.Contains(gs.text, "[Serial]") && !gs.serial {
 			violations = append(violations, Violation{
 				Spec:     gs.text,

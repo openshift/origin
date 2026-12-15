@@ -2,6 +2,7 @@ package ginkgo
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -64,6 +65,9 @@ type NativeOptions struct {
 	Seed int64
 	// DefaultSpecTimeout applies to specs with no ExtensionTestSpec.Timeout or [Timeout:X] in the name.
 	DefaultSpecTimeout time.Duration
+	// SpecTimeouts, keyed by test name, override the timeouts specs would otherwise get. Orchestrators set
+	// them to give tests the same timeouts as when they run one test per process.
+	SpecTimeouts map[string]time.Duration
 	// FlakeAttempts maps to Ginkgo's --flake-attempts.
 	FlakeAttempts int
 	// LabelFilter maps to Ginkgo's --label-filter and also narrows the requested specs.
@@ -110,14 +114,23 @@ func RunNative(ctx context.Context, specs ext.ExtensionTestSpecs, opts NativeOpt
 
 	byName := map[string]*ext.ExtensionTestSpec{}
 	var names []string
+	timeouts := map[string]time.Duration{}
 	for _, spec := range specs {
 		if _, dup := byName[spec.Name]; !dup {
 			byName[spec.Name] = spec
 			names = append(names, spec.Name)
+			timeouts[spec.Name] = opts.SpecTimeouts[spec.Name]
+			if timeouts[spec.Name] <= 0 {
+				timeouts[spec.Name] = spec.EffectiveTimeout(opts.DefaultSpecTimeout)
+			}
 		}
 	}
+	var namesBuf bytes.Buffer
+	if err := WriteTestNames(&namesBuf, names, timeouts); err != nil {
+		return err
+	}
 	namesFile := filepath.Join(dir, "names")
-	if err := os.WriteFile(namesFile, []byte(strings.Join(names, "\n")+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(namesFile, namesBuf.Bytes(), 0o644); err != nil {
 		return err
 	}
 	resultsDir := filepath.Join(dir, "results")
@@ -371,12 +384,14 @@ func RunNativeSuite(specs ext.ExtensionTestSpecs, args []string) error {
 	byText := map[string]*ext.ExtensionTestSpec{}
 	timeouts := map[string]time.Duration{}
 	requested := sets.New[string](specs.Names()...)
+	var requestedTimeouts map[string]time.Duration
 	if namesFile != "" {
-		names, err := readNames(namesFile)
+		names, nameTimeouts, err := readNames(namesFile)
 		if err != nil {
 			return err
 		}
 		requested = sets.New[string](names...)
+		requestedTimeouts = nameTimeouts
 	}
 	var texts []string
 	for _, spec := range specs {
@@ -385,7 +400,10 @@ func RunNativeSuite(specs ext.ExtensionTestSpecs, args []string) error {
 		}
 		text := ginkgoSpecFor(spec).text
 		byText[text] = spec
-		timeouts[text] = specTimeout(spec, defaultTimeout)
+		timeouts[text] = requestedTimeouts[spec.Name]
+		if timeouts[text] <= 0 {
+			timeouts[text] = spec.EffectiveTimeout(defaultTimeout)
+		}
 		texts = append(texts, text)
 	}
 	if len(texts) == 0 {
@@ -524,21 +542,13 @@ func parseGinkgoFlags(args []string, suiteConfig *types.SuiteConfig, reporterCon
 	return nil
 }
 
-func readNames(path string) ([]string, error) {
+func readNames(path string) ([]string, map[string]time.Duration, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
-	var names []string
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
-	for scanner.Scan() {
-		if line := scanner.Text(); line != "" {
-			names = append(names, line)
-		}
-	}
-	return names, scanner.Err()
+	return ReadTestNames(f)
 }
 
 func stampTimes(res *ext.ExtensionTestResult, report types.SpecReport) {

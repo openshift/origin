@@ -1,7 +1,6 @@
 package cmdrun
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -64,15 +63,24 @@ func NewRunNativeCommand(registry *extension.Registry) *cobra.Command {
 			opts.native.Component = opts.componentFlags.Component
 
 			names := append(opts.nameFlags.Names, args...)
+			var input *os.File
 			if opts.namesFile != "" {
 				f, err := os.Open(opts.namesFile)
 				if err != nil {
 					return err
 				}
-				names = append(names, readLines(f)...)
-				f.Close()
+				defer f.Close()
+				input = f
 			} else if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice == 0 {
-				names = append(names, readLines(os.Stdin)...)
+				input = os.Stdin
+			}
+			if input != nil {
+				fileNames, timeouts, err := otegingko.ReadTestNames(input)
+				if err != nil {
+					return fmt.Errorf("reading test names: %w", err)
+				}
+				names = append(names, fileNames...)
+				opts.native.SpecTimeouts = timeouts
 			}
 
 			specs := ext.GetSpecs()
@@ -107,7 +115,7 @@ func NewRunNativeCommand(registry *extension.Registry) *cobra.Command {
 	opts.componentFlags.BindFlags(cmd.Flags())
 	opts.nameFlags.BindFlags(cmd.Flags())
 	opts.outputFlags.BindFlags(cmd.Flags())
-	cmd.Flags().StringVar(&opts.namesFile, "names-file", "", "file containing test names, one per line")
+	cmd.Flags().StringVar(&opts.namesFile, "names-file", "", "file containing test names, one per line, each optionally followed by a tab and a timeout overriding the test's own")
 	cmd.Flags().StringVar(&opts.native.LabelFilter, "label-filter", "", "Ginkgo label filter selecting the tests to run")
 	cmd.Flags().IntVar(&opts.native.Procs, "procs", opts.native.Procs, "number of parallel ginkgo worker processes")
 	cmd.Flags().Int64Var(&opts.native.Seed, "seed", 0, "randomization seed (0 picks one)")
@@ -160,16 +168,4 @@ func newGinkgoSuiteCommand(registry *extension.Registry) *cobra.Command {
 			return otegingko.RunNativeSuite(ext.GetSpecs(), rest)
 		},
 	}
-}
-
-func readLines(f *os.File) []string {
-	var lines []string
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
-	for scanner.Scan() {
-		if line := scanner.Text(); line != "" {
-			lines = append(lines, line)
-		}
-	}
-	return lines
 }
