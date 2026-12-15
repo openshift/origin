@@ -137,3 +137,17 @@ Availability must be false if any expected check fails, and true otherwise.
 Checks absent from the map must pass. The main suite requires all checks to pass
 before it makes the request. Target node counts come from the lane variables above
 and must match a supported definition before either suite can run.
+
+## Standalone infrastructure recovery workflow
+
+The recovery case is only registered for the standalone settings. Use a
+separate fresh standalone fixture. Run
+`./openshift-tests run openshift/topology-transitions/recovery` in place of
+`openshift/topology-transitions`. The recovery suite cordons one worker without
+evicting workloads, waits for the worker readiness preflight check to fail,
+and records one infrastructure-only request through the API. It uses the API
+because the CLI refuses to submit a request while preflight is blocked.
+The suite verifies the request is blocked before changing the worker back,
+then checks completion for the same request generation and unchanged
+control-plane and voting etcd member identities. Cleanup restores only the
+test's cordon. The completed topology is retained.
