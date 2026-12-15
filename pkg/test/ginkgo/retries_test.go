@@ -736,3 +736,64 @@ func TestReplacedFailingSkipsPassingEntryWithSameName(t *testing.T) {
 		}
 	}
 }
+
+func TestFindDurationPolicyViolation_EmptyAndShortSlices(t *testing.T) {
+	tests := []struct {
+		name     string
+		attempts []*testCase
+	}{
+		{name: "nil_slice", attempts: nil},
+		{name: "empty_slice", attempts: []*testCase{}},
+		{name: "single_attempt", attempts: []*testCase{{name: "t", duration: 10 * time.Minute, failed: true}}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			attemptNum, dur := findDurationPolicyViolation(tt.attempts)
+			if attemptNum != 0 || dur != 0 {
+				t.Errorf("expected (0, 0), got (%d, %s)", attemptNum, dur)
+			}
+		})
+	}
+}
+
+func TestAggressiveRetryStrategy_EmptyAttempts(t *testing.T) {
+	strategy := NewAggressiveRetryStrategy(10, 3)
+	original := &testCase{name: "test", failed: true, duration: time.Minute}
+
+	shouldContinue := strategy.ShouldContinue(original, []*testCase{}, 1)
+	if shouldContinue != true {
+		t.Error("ShouldContinue with empty attempts should return true (no violation found)")
+	}
+
+	outcome := strategy.DecideOutcome([]*testCase{})
+	if outcome != RetryOutcomeFlaky {
+		t.Errorf("DecideOutcome with empty attempts should return RetryOutcomeFlaky (0 failures < threshold), got %d", outcome)
+	}
+}
+
+func TestAggressiveRetryStrategy_DurationPolicy_ZeroDurationRetry(t *testing.T) {
+	strategy := NewAggressiveRetryStrategy(10, 3)
+
+	original := &testCase{
+		name:     "test-zero-duration",
+		duration: time.Minute,
+		failed:   true,
+	}
+	zeroDurationRetry := &testCase{
+		name:     "test-zero-duration",
+		duration: 0,
+		failed:   true,
+	}
+
+	attempts := []*testCase{original, zeroDurationRetry}
+
+	if !strategy.ShouldContinue(original, attempts, 3) {
+		t.Error("zero-duration retry should not trigger duration policy violation")
+	}
+
+	outcome := strategy.DecideOutcome(attempts)
+	if outcome == RetryOutcomeDurationPolicyFail {
+		t.Error("zero-duration retry should not produce a duration-policy failure")
+	}
+}

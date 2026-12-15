@@ -151,6 +151,9 @@ func (s *RetryOnceStrategy) shouldRetryTest(test *testCase) bool {
 // of the first additional attempt (index > 0) that equals or exceeds the
 // aggressive duration-policy cutoff. Returns 0 if no violation is found.
 func findDurationPolicyViolation(attempts []*testCase) (attemptNum int, dur time.Duration) {
+	if len(attempts) < 2 {
+		return 0, 0
+	}
 	for i, attempt := range attempts[1:] {
 		if attempt.duration >= aggressiveAdditionalAttemptDurationCutoff {
 			return i + 2, attempt.duration

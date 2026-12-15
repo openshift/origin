@@ -338,6 +338,7 @@ func (c *commandContext) RunTestInNewProcess(ctx context.Context, test *testCase
 	}
 
 	results := test.binary.RunTests(ctx, timeout, testEnv, test.name)
+	ret.end = time.Now()
 	if len(results) != 1 {
 		fmt.Fprintf(os.Stderr, "warning: expected 1 result from external binary; received %d", len(results))
 	}
@@ -357,8 +358,16 @@ func (c *commandContext) RunTestInNewProcess(ctx context.Context, test *testCase
 		ret.testState = TestSkipped
 		ret.testOutputBytes = []byte(results[0].Output)
 	}
-	ret.start = extensions.Time(results[0].StartTime)
-	ret.end = extensions.Time(results[0].EndTime)
+	// Use extension-reported timestamps only when they form a complete,
+	// valid, forward-running interval. Otherwise keep the orchestrator
+	// wall-clock times so that test.duration always reflects real elapsed
+	// time and the retry duration policy cannot be bypassed.
+	extStart := extensions.Time(results[0].StartTime)
+	extEnd := extensions.Time(results[0].EndTime)
+	if !extStart.IsZero() && !extEnd.IsZero() && !extEnd.Before(extStart) {
+		ret.start = extStart
+		ret.end = extEnd
+	}
 	ret.extensionTestResult = results[0]
 	return ret
 }
