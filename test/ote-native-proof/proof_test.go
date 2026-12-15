@@ -176,3 +176,63 @@ func TestNativeRuns(t *testing.T) {
 		})
 	}
 }
+
+// TestOrderedGroups checks the groups list reports: the same for every spec in one Ordered container,
+// different for different containers, and none for specs outside them.
+func TestOrderedGroups(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and lists the proof extension")
+	}
+	binary := filepath.Join(t.TempDir(), "proof")
+	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("building the proof extension: %v\n%s", err, out)
+	}
+	out, err := exec.Command(binary, "list", "-o", "jsonl").Output()
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	groups := map[string]string{}
+	scanner := bufio.NewScanner(bytes.NewReader(out))
+	scanner.Buffer(make([]byte, 1024*1024), 64*1024*1024)
+	for scanner.Scan() {
+		var spec struct{ Name, OrderedGroup string }
+		if json.Unmarshal(scanner.Bytes(), &spec) == nil && spec.Name != "" {
+			groups[spec.Name] = spec.OrderedGroup
+		}
+	}
+
+	const p = "[sig-proof] grouping "
+	same := [][]string{
+		{step1, step2, step3},
+		{p + "first a", p + "first b"},
+		{p + "helper one built by a helper a", p + "helper one built by a helper b"},
+		{p + "helper two built by a helper a", p + "helper two built by a helper b"},
+		// the wrapper holds nothing but Ordered containers, so they share one group: never split, at worst merged
+		{p + "wrapper inner one a", p + "wrapper inner two a"},
+	}
+	seen := map[string]string{}
+	for _, names := range same {
+		group := groups[names[0]]
+		if group == "" {
+			t.Errorf("%s: no ordered group", names[0])
+			continue
+		}
+		for _, name := range names[1:] {
+			if groups[name] != group {
+				t.Errorf("%s: group %q, want %q like %s", name, groups[name], group, names[0])
+			}
+		}
+		if other, dup := seen[group]; dup {
+			t.Errorf("%s and %s share group %q", names[0], other, group)
+		}
+		seen[group] = names[0]
+	}
+	if second := groups[p+"second a"]; second == "" || seen[second] != "" {
+		t.Errorf("%s: group %q, want its own", p+"second a", second)
+	}
+	for _, name := range []string{p + "unordered", parallel} {
+		if groups[name] != "" {
+			t.Errorf("%s: group %q, want none", name, groups[name])
+		}
+	}
+}

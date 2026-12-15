@@ -61,6 +61,32 @@ var _ = g.Describe("[sig-proof] expensive shared setup", g.Label("sig-proof"), g
 	}
 })
 
+// Ordered containers in the shapes orchestrators must group correctly: nested beside other specs, built by a
+// helper used in two places, and wrapped by a container holding nothing else.
+var _ = g.Describe("[sig-proof] grouping", g.Label("sig-proof"), func() {
+	g.Context("first", g.Ordered, func() {
+		g.It("a", func() {})
+		g.It("b", func() {})
+	})
+	g.Context("second", g.Ordered, func() {
+		g.It("a", func() {})
+	})
+	g.It("unordered", func() {})
+	g.Context("helper one", func() { orderedHelper() })
+	g.Context("helper two", func() { orderedHelper() })
+	g.Context("wrapper", func() {
+		g.Context("inner one", g.Ordered, func() { g.It("a", func() {}) })
+		g.Context("inner two", g.Ordered, func() { g.It("a", func() {}) })
+	})
+})
+
+func orderedHelper() {
+	g.Context("built by a helper", g.Ordered, func() {
+		g.It("a", func() {})
+		g.It("b", func() {})
+	})
+}
+
 var _ = g.Describe("[sig-proof] parallel work", g.Label("sig-proof"), func() {
 	for i := 1; i <= 8; i++ {
 		g.It(fmt.Sprintf("independent test %d", i), func() {
