@@ -69,9 +69,11 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 		report = ginkgo.PreviewSpecs(suiteDescription)
 	})
 
+	groups := orderedGroups(report.SpecReports)
+
 	discovered.Lock()
 	defer discovered.Unlock()
-	for _, spec := range report.SpecReports {
+	for i, spec := range report.SpecReports {
 		if !spec.LeafNodeType.Is(types.NodeTypeIt) {
 			discovered.suiteNodes = append(discovered.suiteNodes, spec)
 			continue
@@ -89,6 +91,7 @@ func BuildExtensionTestSpecsFromOpenShiftGinkgoSuite(selectFns ...ext.SelectFunc
 			Name:          name,
 			Labels:        sets.New[string](labels...),
 			CodeLocations: codeLocations,
+			OrderedGroup:  groups[i],
 			Lifecycle:     GetLifecycle(labels),
 		}
 		discovered.specs[testCase] = ginkgoSpec{text: name, labels: labels, serial: spec.IsSerial}
