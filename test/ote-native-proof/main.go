@@ -53,6 +53,9 @@ var _ = g.Describe("[sig-proof] expensive shared setup", g.Label("sig-proof"), g
 	for i := 1; i <= 3; i++ {
 		g.It(fmt.Sprintf("step %d uses the fixture", i), func() {
 			event("ordered step %d", i)
+			if os.Getenv("PROOF_FAIL_STEP") == fmt.Sprint(i) {
+				g.Fail("step failed")
+			}
 			o.Expect(cluster).To(o.Equal("ready"))
 		})
 	}
@@ -102,6 +105,36 @@ var _ = g.Describe("[sig-proof] outcomes", g.Label("sig-proof"), func() {
 	})
 })
 
+// Timeouts are per attempt of a spec, cover its setup as well as its body, and fail the spec even if it
+// returns once its context ends; cleanup still runs afterwards.
+var _ = g.Describe("[sig-proof] timeouts", g.Label("sig-proof"), func() {
+	g.It("ignores its context past its deadline [Timeout:300ms]", func() {
+		time.Sleep(time.Second)
+	})
+	g.It("returns as soon as its context ends [Timeout:300ms]", func(ctx g.SpecContext) {
+		<-ctx.Done()
+	})
+	g.It("finishes within its deadline [Timeout:5s]", func() {
+		time.Sleep(100 * time.Millisecond)
+	})
+	g.Context("with slow setup", func() {
+		g.BeforeEach(func() {
+			time.Sleep(600 * time.Millisecond)
+		})
+		g.It("exceeds its deadline only with setup included [Timeout:1s]", func() {
+			time.Sleep(600 * time.Millisecond)
+		})
+	})
+	g.Context("with cleanup", func() {
+		g.AfterEach(func() {
+			event("cleanup after timeout")
+		})
+		g.It("still cleans up after its deadline [Timeout:300ms]", func() {
+			time.Sleep(time.Second)
+		})
+	})
+})
+
 func main() {
 	registry := extension.NewRegistry()
 	ext := extension.NewExtension("openshift", "payload", "native-proof")
@@ -111,6 +144,15 @@ func main() {
 		panic(err)
 	}
 	specs.AddBeforeAll(func() { event("OTE BeforeAll hook (per-process framework init)") })
+	specs.AddAfterAll(func() {
+		switch {
+		case os.Getenv("PROOF_TEARDOWN_PANIC") != "":
+			panic("cleanup failed")
+		case os.Getenv("PROOF_TEARDOWN_EXIT") != "":
+			// e.g. a library calling os.Exit, after this worker's specs already reported
+			os.Exit(0)
+		}
+	})
 	ext.AddSpecs(specs)
 	registry.Register(ext)
 
