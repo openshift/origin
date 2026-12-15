@@ -35,9 +35,13 @@ func init() {
 	if err != nil {
 		registerTargetError("openshift/topology-transitions/preflight", "45m", "", err)
 		registerTargetError("openshift/topology-transitions", "195m", "[Disruptive]", err)
+		registerTargetError(recoverySuite, "60m", "[Disruptive]", err)
 		return
 	}
 
+	if supportsRecoveryTarget(target) {
+		registerRecoveryTest(target)
+	}
 	registerPreflightTest(target)
 	registerTransitionTest(target)
 }
