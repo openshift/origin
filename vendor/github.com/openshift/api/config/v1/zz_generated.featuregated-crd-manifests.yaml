@@ -600,8 +600,7 @@ schedulers.config.openshift.io:
   CRDName: schedulers.config.openshift.io
   Capability: ""
   Category: ""
-  FeatureGates:
-  - HyperShiftOnlyDynamicResourceAllocation
+  FeatureGates: []
   FilenameOperatorName: config-operator
   FilenameOperatorOrdering: "01"
   FilenameRunLevel: "0000_10"
