@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,6 +46,13 @@ const (
 	nativeNamesFileArg   = "--ote-names-file="
 	nativeSpecTimeoutArg = "--ote-spec-timeout="
 	nativeComponentArg   = "--component="
+)
+
+// Workers create these files in the results directory, so run-native can tell a worker that finished,
+// including its OTE teardown, from one that died after reporting its last spec.
+const (
+	workerStartedPrefix  = "started-"
+	workerFinishedPrefix = "finished-"
 )
 
 type NativeOptions struct {
@@ -185,7 +193,9 @@ func RunNative(ctx context.Context, specs ext.ExtensionTestSpecs, opts NativeOpt
 	if waitErr != nil {
 		fmt.Fprintf(progress, "ginkgo CLI exited: %v\n", waitErr)
 	}
-	return collector.finish(names)
+	collector.failMissing(names)
+	collector.explainExit(waitErr, ctx.Err())
+	return collector.err()
 }
 
 // resultCollector forwards the results worker processes append to their result files.
@@ -196,6 +206,8 @@ type resultCollector struct {
 	offsets map[string]int64
 
 	reported         sets.Set[string]
+	missing          []string
+	failures         int
 	terminalFailures int
 }
 
@@ -241,25 +253,43 @@ func (c *resultCollector) collectFile(path string) {
 		} else if !strings.HasPrefix(res.Name, NativeSuiteFailurePrefix) {
 			continue
 		}
-		if res.Result == ext.ResultFailed && res.Lifecycle.IsTerminal() {
-			c.terminalFailures++
-		}
-		c.w.Write(res)
+		c.write(res)
 	}
 }
 
-// finish fails every spec that never reported, e.g. because its worker process died, and returns an
-// error if any blocking test failed.
-func (c *resultCollector) finish(names []string) error {
+func (c *resultCollector) write(res *ext.ExtensionTestResult) {
+	if res.Result == ext.ResultFailed {
+		c.failures++
+		if res.Lifecycle.IsTerminal() {
+			c.terminalFailures++
+		}
+	}
+	c.w.Write(res)
+}
+
+// suiteFailure reports a failure that belongs to no requested spec, e.g. a worker that died in teardown.
+func (c *resultCollector) suiteFailure(what, message string) {
 	now := dbtime.Ptr(time.Now().UTC())
-	var missing []string
+	c.write(&ext.ExtensionTestResult{
+		Name:      NativeSuiteFailurePrefix + " " + what,
+		Lifecycle: ext.LifecycleBlocking,
+		Result:    ext.ResultFailed,
+		Error:     message,
+		StartTime: now,
+		EndTime:   now,
+	})
+}
+
+// failMissing fails every spec that never reported, e.g. because its worker process died.
+func (c *resultCollector) failMissing(names []string) {
+	now := dbtime.Ptr(time.Now().UTC())
 	for _, name := range names {
 		if c.reported.Has(name) {
 			continue
 		}
 		spec := c.byName[name]
-		missing = append(missing, name)
-		c.w.Write(&ext.ExtensionTestResult{
+		c.missing = append(c.missing, name)
+		c.write(&ext.ExtensionTestResult{
 			Name:      name,
 			Lifecycle: spec.Lifecycle,
 			Result:    ext.ResultFailed,
@@ -267,12 +297,36 @@ func (c *resultCollector) finish(names []string) error {
 			StartTime: now,
 			EndTime:   now,
 		})
-		if spec.Lifecycle.IsTerminal() {
-			c.terminalFailures++
+	}
+}
+
+// explainExit makes sure a run that went wrong after its specs reported cannot pass: a worker that never
+// finished its teardown, or a ginkgo CLI that failed although nothing else did, becomes a suite failure.
+// Missing specs and failures already reported explain an unsuccessful exit by themselves.
+func (c *resultCollector) explainExit(waitErr, ctxErr error) {
+	if ctxErr != nil || len(c.missing) > 0 {
+		return
+	}
+	started, _ := filepath.Glob(filepath.Join(c.dir, workerStartedPrefix+"*"))
+	unfinished := 0
+	for _, path := range started {
+		proc := strings.TrimPrefix(filepath.Base(path), workerStartedPrefix)
+		if _, err := os.Stat(filepath.Join(c.dir, workerFinishedPrefix+proc)); err != nil {
+			unfinished++
+			c.suiteFailure("worker process "+proc,
+				fmt.Sprintf("ginkgo worker process %s exited after its last spec without finishing its teardown (ginkgo CLI: %v); see its output above", proc, waitErr))
 		}
 	}
-	if len(missing) > 0 {
-		return fmt.Errorf("%d specs produced no result: %s", len(missing), strings.Join(missing, ", "))
+	if waitErr != nil && unfinished == 0 && c.failures == 0 {
+		c.suiteFailure("ginkgo CLI",
+			fmt.Sprintf("the ginkgo CLI failed (%v) although every spec reported without failing; see its output above", waitErr))
+	}
+}
+
+// err summarizes the run for the run-native exit code.
+func (c *resultCollector) err() error {
+	if len(c.missing) > 0 {
+		return fmt.Errorf("%d specs produced no result: %s", len(c.missing), strings.Join(c.missing, ", "))
 	}
 	if c.terminalFailures > 0 {
 		return fmt.Errorf("%d tests failed", c.terminalFailures)
@@ -360,9 +414,32 @@ func RunNativeSuite(specs ext.ExtensionTestSpecs, args []string) error {
 		}
 	}
 
+	proc := strconv.Itoa(suiteConfig.ParallelProcess)
+	if err := os.WriteFile(filepath.Join(resultsDir, workerStartedPrefix+proc), nil, 0o644); err != nil {
+		return err
+	}
+	suiteFailure := func(what string, err error) {
+		now := dbtime.Ptr(time.Now().UTC())
+		writeResult(&ext.ExtensionTestResult{
+			Name:      fmt.Sprintf("%s %s on worker process %s", NativeSuiteFailurePrefix, what, proc),
+			Lifecycle: ext.LifecycleBlocking,
+			Result:    ext.ResultFailed,
+			Error:     err.Error(),
+			StartTime: now,
+			EndTime:   now,
+		})
+	}
+
 	configureGinkgo()
+	beforeAllErr := recoverHook("OTE BeforeAll hook", specs.RunBeforeAllHooks)
+	if beforeAllErr != nil {
+		suiteFailure("OTE BeforeAll hook", beforeAllErr)
+	}
 	// OTE hooks become ordinary top level Ginkgo nodes
 	ginkgo.BeforeEach(func() {
+		if beforeAllErr != nil {
+			ginkgo.Fail(fmt.Sprintf("not run: this worker's OTE BeforeAll hook failed: %v", beforeAllErr))
+		}
 		if spec := byText[ginkgo.CurrentSpecReport().FullText()]; spec != nil {
 			spec.RunBeforeEachHooks()
 		}
@@ -394,11 +471,33 @@ func RunNativeSuite(specs ext.ExtensionTestSpecs, args []string) error {
 		}
 	})
 
-	specs.RunBeforeAllHooks()
-	defer specs.RunAfterAllHooks()
-	if !ginkgo.RunSpecs(ginkgoTestingT{}, suiteDescription, suiteConfig, reporterConfig, specTimeoutAroundNode(timeouts)) {
+	passed := ginkgo.RunSpecs(ginkgoTestingT{}, suiteDescription, suiteConfig, reporterConfig, specTimeoutAroundNode(timeouts))
+	// OTE teardown runs after Ginkgo has reported its last spec, so its failures need reporting here
+	afterAllErr := recoverHook("OTE AfterAll hook", specs.RunAfterAllHooks)
+	if afterAllErr != nil {
+		suiteFailure("OTE AfterAll hook", afterAllErr)
+	}
+	if err := os.WriteFile(filepath.Join(resultsDir, workerFinishedPrefix+proc), nil, 0o644); err != nil {
+		return err
+	}
+	if err := errors.Join(beforeAllErr, afterAllErr); err != nil {
+		return err
+	}
+	if !passed {
 		return errors.New("ginkgo reported failures")
 	}
+	return nil
+}
+
+// recoverHook runs OTE hooks, turning a panic, including a Ginkgo or Gomega failure outside any spec, into
+// an error.
+func recoverHook(what string, run func()) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("%s panicked: %v\n%s", what, r, debug.Stack())
+		}
+	}()
+	run()
 	return nil
 }
 
