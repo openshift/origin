@@ -115,7 +115,11 @@ func (b *TestBinary) runNative(ctx context.Context, env []string, opts NativeRun
 	if err != nil {
 		return err
 	}
-	defer os.Remove(namesFile.Name())
+	defer func() {
+		if err := os.Remove(namesFile.Name()); err != nil {
+			logrus.WithError(err).Warningf("Unable to remove %s", namesFile.Name())
+		}
+	}()
 	_, writeErr := fmt.Fprint(namesFile, strings.Join(names, "\n")+"\n")
 	if err := errors.Join(writeErr, namesFile.Close()); err != nil {
 		return fmt.Errorf("writing test names for %s: %w", binName, err)
@@ -136,9 +140,17 @@ func (b *TestBinary) runNative(ctx context.Context, env []string, opts NativeRun
 	stderrTail := &tailBuffer{max: 64 * 1024}
 	var stderr io.Writer = stderrTail
 	if opts.LogDir != "" {
-		logFile, err := os.Create(filepath.Join(opts.LogDir, fmt.Sprintf("native-%s-%d.log", binName, time.Now().UnixNano())))
-		if err == nil {
-			defer logFile.Close()
+		logPath := filepath.Join(opts.LogDir, fmt.Sprintf("native-%s-%d.log", binName, time.Now().UnixNano()))
+		logFile, err := os.Create(logPath)
+		if err != nil {
+			// the log is an artifact; the run can go on without it
+			logrus.WithError(err).Warningf("Unable to create %s, %s output will only be summarized", logPath, binName)
+		} else {
+			defer func() {
+				if err := logFile.Close(); err != nil {
+					logrus.WithError(err).Warningf("Unable to write %s", logPath)
+				}
+			}()
 			stderr = io.MultiWriter(stderrTail, logFile)
 		}
 	}
@@ -152,38 +164,44 @@ func (b *TestBinary) runNative(ctx context.Context, env []string, opts NativeRun
 	}
 
 	expected := sets.New[string](names...)
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 1024*1024), 256*1024*1024)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 || line[0] != '{' {
-			continue
-		}
-		result := &ExtensionTestResult{}
-		if err := json.Unmarshal(line, result); err != nil || result.ExtensionTestResult == nil ||
-			result.Name == "" || result.Result == "" {
-			continue
-		}
+	failed := false
+	scanErr := readNativeResults(stdout, maxNativeResultLine, func(result *ExtensionTestResult) {
 		if !expected.Has(result.Name) {
 			if strings.HasPrefix(result.Name, NativeSuiteFailurePrefix) {
-				// suite level nodes (BeforeSuite, ReportAfterSuite, ...) have no test of their own;
+				// suite level failures (BeforeSuite, OTE teardown, ...) have no test of their own;
 				// forward them so the caller can fail the run
 				logrus.Warningf("%s: suite level failure: %s: %s", binName, result.Name, result.Error)
+				failed = true
 				result.Source = b.info.Source
 				onResult(result)
 			} else {
 				logrus.Warningf("%s returned an unexpected or duplicate result: %s", binName, result.Name)
 			}
-			continue
+			return
 		}
 		expected.Delete(result.Name)
+		if result.Result == extensiontests.ResultFailed {
+			failed = true
+		}
 		result.Source = b.info.Source
 		onResult(result)
+	})
+	if scanErr != nil {
+		// Nothing reads the child's stdout any more, so it could block writing to it forever: stop it,
+		// and keep draining so it can exit.
+		logrus.WithError(scanErr).Errorf("%s: unable to read run-native results, stopping it", binName)
+		if err := cmd.Cancel(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			logrus.WithError(err).Warningf("%s: unable to interrupt run-native", binName)
+		}
+		go func() {
+			if _, err := io.Copy(io.Discard, stdout); err != nil && !errors.Is(err, os.ErrClosed) {
+				logrus.WithError(err).Debugf("%s: draining run-native output", binName)
+			}
+		}()
 	}
-	scanErr := scanner.Err()
 	waitErr := cmd.Wait()
 
-	if expected.Len() == len(names) && strings.Contains(stderrTail.String(), `unknown command "run-native"`) {
+	if expected.Len() == len(names) && scanErr == nil && strings.Contains(stderrTail.String(), `unknown command "run-native"`) {
 		return ErrNativeUnsupported
 	}
 	now := time.Now()
@@ -200,7 +218,44 @@ func (b *TestBinary) runNative(ctx context.Context, env []string, opts NativeRun
 			Source: b.info.Source,
 		})
 	}
+	// An unsuccessful exit that no failed test or suite failure explains, or results that could not be read,
+	// must still fail the run: otherwise it passes whenever every requested test passed.
+	if ctx.Err() == nil && (scanErr != nil || (waitErr != nil && !failed && expected.Len() == 0)) {
+		onResult(&ExtensionTestResult{
+			ExtensionTestResult: &extensiontests.ExtensionTestResult{
+				Name:      fmt.Sprintf("%s run-native", NativeSuiteFailurePrefix),
+				Result:    extensiontests.ResultFailed,
+				Error:     fmt.Sprintf("%s run-native failed without a failing test to explain it (exit: %v, scan: %v)", binName, waitErr, scanErr),
+				Output:    stderrTail.String(),
+				StartTime: dbtime.Ptr(now),
+				EndTime:   dbtime.Ptr(now),
+			},
+			Source: b.info.Source,
+		})
+	}
 	return nil
+}
+
+// maxNativeResultLine bounds a single JSONL result from run-native. A variable so tests can lower it.
+var maxNativeResultLine = 256 * 1024 * 1024
+
+// readNativeResults passes each JSONL result in r to onResult, until r ends or a line cannot be read.
+func readNativeResults(r io.Reader, maxLine int, onResult func(*ExtensionTestResult)) error {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, min(1024*1024, maxLine)), maxLine)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if len(line) == 0 || line[0] != '{' {
+			continue
+		}
+		result := &ExtensionTestResult{}
+		if err := json.Unmarshal(line, result); err != nil || result.ExtensionTestResult == nil ||
+			result.Name == "" || result.Result == "" {
+			continue
+		}
+		onResult(result)
+	}
+	return scanner.Err()
 }
 
 type tailBuffer struct {
