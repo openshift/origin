@@ -170,8 +170,23 @@ type TestBinary struct {
 	// The architectures where the binary is available. An empty list means all architectures.
 	architectures []string
 
+	// sourceBinaryPath is the binary's path inside the image; binaryPath is where it was extracted to.
+	sourceBinaryPath string
+	// imagePullSpec is the pull spec of the image the binary was extracted from, when known.
+	imagePullSpec string
+	// releaseImage is the payload pull spec the binary was resolved from, when known.
+	releaseImage string
+
 	// Cache the info after gathering it
 	info *Extension
+}
+
+// SourceBinaryPath returns the path of the binary inside its image, falling back to the local path.
+func (b *TestBinary) SourceBinaryPath() string {
+	if b.sourceBinaryPath != "" {
+		return b.sourceBinaryPath
+	}
+	return b.binaryPath
 }
 
 // UnpermittedExtension describes a discovered non-payload extension that is not permitted by any TestExtensionAdmission.
@@ -747,8 +762,9 @@ func ExtractAllTestBinaries(ctx context.Context, parallelism int, localBinaryPat
 
 			// Create TestBinary for temp path
 			tb := &TestBinary{
-				imageTag:   "local",
-				binaryPath: tempPath,
+				imageTag:         "local",
+				binaryPath:       tempPath,
+				sourceBinaryPath: path,
 			}
 
 			localBinaries = append(localBinaries, tb)
@@ -850,6 +866,7 @@ func ExtractAllTestBinaries(ctx context.Context, parallelism int, localBinaryPat
 
 					// Self reference, no need to extract
 					if b.binaryPath == os.Args[0] {
+						b.imagePullSpec = externalBinaryProvider.imageForTag(b.imageTag)
 						mu.Lock()
 						binaries = append(binaries, &b)
 						mu.Unlock()
@@ -892,6 +909,10 @@ func ExtractAllTestBinaries(ctx context.Context, parallelism int, localBinaryPat
 			continue
 		}
 		binaries = append(binaries, tb)
+	}
+
+	for _, b := range binaries {
+		b.releaseImage = releaseImage
 	}
 
 	// Append local binaries to payload binaries (additive mode)
