@@ -7,7 +7,6 @@ import (
 	g "github.com/onsi/ginkgo/v2"
 	o "github.com/onsi/gomega"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	e2e "k8s.io/kubernetes/test/e2e/framework"
@@ -17,7 +16,7 @@ import (
 
 const (
 	// signerRotationTimeout bounds how long the signer half of the chain may take.
-	// Deleting a signer secret makes library-go regenerate it, and the observation
+	// Expiring the signer secret makes library-go regenerate it, and the observation
 	// controller must then publish a new SigningCertificate.
 	signerRotationTimeout = 10 * time.Minute
 
@@ -27,36 +26,35 @@ const (
 
 	// leafRotationTimeout bounds the leaf half of the chain.
 	leafRotationTimeout = 10 * time.Minute
+
+	// nextOrdinalTimeout bounds how long the definition's status may lag behind the
+	// creation of a new SigningCertificate instance.
+	nextOrdinalTimeout = 2 * time.Minute
 )
 
-var _ = g.Describe("[sig-kube-apiserver][OCPFeatureGate:ClusterWideCertRotation][Serial][Disruptive][Suite:openshift/pkiconfig] PKI rotation observation", g.Ordered, func() {
+// rotationTarget is the single signer -> CA bundle -> leaf chain this test rotates. It is
+// identified by its backing Secrets and ConfigMap because Definition names are a producer
+// convention. A later whole-cluster rotation test would replace this with every Definition.
+//
+// Rotating this chain does not roll out a new kube-apiserver revision: kubelet-client is
+// hot-reloaded and the CA bundle is consumed by kubelets.
+var rotationTarget = rotationTargetRefs{
+	SignerSecret:      objectRef{Namespace: kubeAPIServerOperatorNamespace, Name: "kube-apiserver-to-kubelet-signer"},
+	CABundleConfigMap: objectRef{Namespace: kubeAPIServerOperatorNamespace, Name: "kube-apiserver-to-kubelet-client-ca"},
+	LeafSecret:        objectRef{Namespace: kubeAPIServerNamespace, Name: "kubelet-client"},
+}
+
+var _ = g.Describe("[sig-kube-apiserver][OCPFeatureGate:ClusterWideCertRotation][Serial][Disruptive][Suite:openshift/pkiconfig] PKI rotation observation", func() {
 	oc := exutil.NewCLIWithoutNamespace("pki-rotation-observation")
 
-	var (
-		kubeClient    kubernetes.Interface
-		dynamicClient dynamic.Interface
-	)
-
-	g.BeforeAll(func(ctx context.Context) {
-		kubeClient = oc.AdminKubeClient()
-		dynamicClient = oc.AdminDynamicClient()
-
-		available, err := pkiObservationAPIAvailable(kubeClient.Discovery())
-		o.Expect(err).NotTo(o.HaveOccurred(), "error discovering %s", pkiGroupVersion)
-		if !available {
-			g.Skip("the pki.openshift.io/v1 observation APIs are not served by this cluster; " +
-				"they require the ClusterWideCertRotation feature gate (TechPreviewNoUpgrade or DevPreviewNoUpgrade)")
-		}
-	})
-
 	g.It("should observe a signer rotation, its propagation into the CA bundle, and a dependent leaf rotation [apigroup:pki.openshift.io][Skipped:MicroShift]", func(ctx context.Context) {
-		testRotationIsObservable(ctx, kubeClient, dynamicClient)
+		testRotationIsObservable(ctx, oc.AdminKubeClient(), oc.AdminDynamicClient())
 	})
 })
 
 // testRotationIsObservable drives the rotation-observation scenario end to end:
 //
-//  1. pick a set of *Definition resources forming a signer -> CA bundle -> leaf chain
+//  1. resolve the *Definition resources for the rotationTarget chain
 //  2. record the current state from the instances of those definitions
 //  3. trigger a signer rotation
 //  4. observe a new SigningCertificate instance with a different thumbprint
@@ -65,32 +63,11 @@ var _ = g.Describe("[sig-kube-apiserver][OCPFeatureGate:ClusterWideCertRotation]
 //  7. observe a new LeafCertificate instance whose thumbprint changed and whose issuer
 //     references the new signer thumbprint
 func testRotationIsObservable(ctx context.Context, kubeClient kubernetes.Interface, dynamicClient dynamic.Interface) {
-	// ---- Step 1: pick a set of *Definition resources -------------------------------
-	g.By("selecting a signer -> CA bundle -> leaf chain from the Definition resources")
+	// ---- Step 1: resolve the Definition resources for the target chain -------------
+	g.By("resolving the Definition resources for the signer -> CA bundle -> leaf chain")
 
-	signerDefinitions, err := listSigningCertificateDefinitions(ctx, dynamicClient)
-	o.Expect(err).NotTo(o.HaveOccurred(), "error listing SigningCertificateDefinitions")
-
-	caBundleDefinitions, err := listCABundleDefinitions(ctx, dynamicClient)
-	o.Expect(err).NotTo(o.HaveOccurred(), "error listing CABundleDefinitions")
-
-	leafDefinitions, err := listLeafCertificateDefinitions(ctx, dynamicClient)
-	o.Expect(err).NotTo(o.HaveOccurred(), "error listing LeafCertificateDefinitions")
-
-	e2e.Logf("discovered %d SigningCertificateDefinitions, %d CABundleDefinitions, %d LeafCertificateDefinitions",
-		len(signerDefinitions), len(caBundleDefinitions), len(leafDefinitions))
-
-	if len(signerDefinitions) == 0 {
-		g.Skip("no SigningCertificateDefinitions exist in this cluster: the pki.openshift.io CRDs are " +
-			"served but no controller is populating them yet, so there is no rotation state to observe")
-	}
-
-	chains := selectRotationChains(signerDefinitions, caBundleDefinitions, leafDefinitions)
-	o.Expect(chains).NotTo(o.BeEmpty(),
-		"no SigningCertificateDefinition is both coalesced into a CABundleDefinition and named as the issuer "+
-			"of a LeafCertificateDefinition, so no rotation chain can be observed end to end")
-
-	chain := chains[0]
+	chain, err := resolveRotationChain(ctx, dynamicClient, rotationTarget)
+	o.Expect(err).NotTo(o.HaveOccurred(), "the rotation chain cannot be observed end to end")
 	logChain(chain)
 
 	// ---- Step 2: get current state from the instances of those definitions ---------
@@ -125,24 +102,10 @@ func testRotationIsObservable(ctx context.Context, kubeClient kubernetes.Interfa
 	// ---- Step 3: trigger a signer rotation -----------------------------------------
 	g.By("triggering a rotation of the signing certificate")
 
-	signerSecret, err := kubeClient.CoreV1().Secrets(chain.Signer.SecretNamespace).
-		Get(ctx, chain.Signer.SecretName, metav1.GetOptions{})
-	o.Expect(err).NotTo(o.HaveOccurred(), "signer secret %s/%s must exist before rotation",
+	err = expireCertificateSecret(ctx, kubeClient, chain.Signer.SecretNamespace, chain.Signer.SecretName)
+	o.Expect(err).NotTo(o.HaveOccurred(), "failed to expire signer secret %s/%s",
 		chain.Signer.SecretNamespace, chain.Signer.SecretName)
-
-	err = deleteCertificateSecret(ctx, kubeClient, chain.Signer.SecretNamespace, chain.Signer.SecretName)
-	o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete signer secret %s/%s",
-		chain.Signer.SecretNamespace, chain.Signer.SecretName)
-	e2e.Logf("  deleted signer secret %s/%s (uid %s)",
-		chain.Signer.SecretNamespace, chain.Signer.SecretName, signerSecret.UID)
-
-	regenCtx, cancel := context.WithTimeout(ctx, signerRotationTimeout)
-	err = waitForSecretRegeneration(regenCtx, kubeClient,
-		chain.Signer.SecretNamespace, chain.Signer.SecretName, "tls.crt", string(signerSecret.UID))
-	cancel()
-	o.Expect(err).NotTo(o.HaveOccurred(), "signer secret %s/%s was not regenerated",
-		chain.Signer.SecretNamespace, chain.Signer.SecretName)
-	e2e.Logf("  signer secret regenerated")
+	e2e.Logf("  marked signer secret %s/%s as expired", chain.Signer.SecretNamespace, chain.Signer.SecretName)
 
 	// ---- Step 4: a new instance with a different thumbprint ------------------------
 	g.By("observing a new SigningCertificate instance with a different thumbprint")
@@ -158,17 +121,14 @@ func testRotationIsObservable(ctx context.Context, kubeClient kubernetes.Interfa
 		"the rotated SigningCertificate %q must have a higher ordinal than %q", signerAfter.Name, signerBefore.Name)
 
 	// The definition's status must advance past the instance that was just created so
-	// the next rotation does not collide on the same name.
-	signerDefinitionsAfter, err := listSigningCertificateDefinitions(ctx, dynamicClient)
-	o.Expect(err).NotTo(o.HaveOccurred(), "error re-listing SigningCertificateDefinitions")
-	for _, definition := range signerDefinitionsAfter {
-		if definition.Name != chain.Signer.Name {
-			continue
-		}
-		o.Expect(definition.NextOrdinal).To(o.BeNumerically(">", signerAfter.Ordinal),
+	// the next rotation does not collide on the same name. The status update can land
+	// after the new instance appears, so poll for it.
+	o.Eventually(func() (int64, error) {
+		return signingCertificateDefinitionNextOrdinal(ctx, dynamicClient, chain.Signer.Name)
+	}).WithContext(ctx).WithTimeout(nextOrdinalTimeout).WithPolling(5*time.Second).
+		Should(o.BeNumerically(">", signerAfter.Ordinal),
 			"SigningCertificateDefinition %q status.nextSigningCertificateOrdinal must advance past the "+
-				"ordinal of the instance it just created", definition.Name)
-	}
+				"ordinal of the instance it just created", chain.Signer.Name)
 
 	e2e.Logf("  observed new SigningCertificate %q thumbprint %s (was %q / %s)",
 		signerAfter.Name, signerAfter.Thumbprint, signerBefore.Name, signerBefore.Thumbprint)
@@ -191,24 +151,10 @@ func testRotationIsObservable(ctx context.Context, kubeClient kubernetes.Interfa
 	// ---- Step 6: trigger a leaf rotation -------------------------------------------
 	g.By("triggering a rotation of the dependent leaf certificate")
 
-	leafSecret, err := kubeClient.CoreV1().Secrets(chain.Leaf.SecretNamespace).
-		Get(ctx, chain.Leaf.SecretName, metav1.GetOptions{})
-	o.Expect(err).NotTo(o.HaveOccurred(), "leaf secret %s/%s must exist before rotation",
+	err = expireCertificateSecret(ctx, kubeClient, chain.Leaf.SecretNamespace, chain.Leaf.SecretName)
+	o.Expect(err).NotTo(o.HaveOccurred(), "failed to expire leaf secret %s/%s",
 		chain.Leaf.SecretNamespace, chain.Leaf.SecretName)
-
-	err = deleteCertificateSecret(ctx, kubeClient, chain.Leaf.SecretNamespace, chain.Leaf.SecretName)
-	o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete leaf secret %s/%s",
-		chain.Leaf.SecretNamespace, chain.Leaf.SecretName)
-	e2e.Logf("  deleted leaf secret %s/%s (uid %s)",
-		chain.Leaf.SecretNamespace, chain.Leaf.SecretName, leafSecret.UID)
-
-	regenCtx, cancel = context.WithTimeout(ctx, leafRotationTimeout)
-	err = waitForSecretRegeneration(regenCtx, kubeClient,
-		chain.Leaf.SecretNamespace, chain.Leaf.SecretName, "tls.crt", string(leafSecret.UID))
-	cancel()
-	o.Expect(err).NotTo(o.HaveOccurred(), "leaf secret %s/%s was not regenerated",
-		chain.Leaf.SecretNamespace, chain.Leaf.SecretName)
-	e2e.Logf("  leaf secret regenerated")
+	e2e.Logf("  marked leaf secret %s/%s as expired", chain.Leaf.SecretNamespace, chain.Leaf.SecretName)
 
 	// ---- Step 7: new leaf thumbprint referencing the new signer --------------------
 	g.By("observing a new LeafCertificate instance that references the rotated signer")

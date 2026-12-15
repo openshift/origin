@@ -2,27 +2,30 @@ package pki
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
-	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	e2e "k8s.io/kubernetes/test/e2e/framework"
+
+	"github.com/openshift/library-go/pkg/operator/certrotation"
 )
 
 // The pki.openshift.io/v1 observation APIs (openshift/api#3233) are reached through the
 // dynamic client rather than a generated clientset: openshift/client-go does not yet
 // publish a pki clientset, and origin's vendored openshift/api predates the pki package.
 // Switching to a typed client later is a mechanical change confined to this file.
-const pkiGroupVersion = "pki.openshift.io/v1"
-
 var (
 	signingCertificateDefinitionGVR = schema.GroupVersionResource{Group: "pki.openshift.io", Version: "v1", Resource: "signingcertificatedefinitions"}
 	signingCertificateGVR           = schema.GroupVersionResource{Group: "pki.openshift.io", Version: "v1", Resource: "signingcertificates"}
@@ -88,9 +91,23 @@ type leafCertificateInfo struct {
 	Ordinal                      int64
 }
 
-// rotationChain is a complete signer -> CA bundle -> leaf graph selected from the
-// Definition resources present in the cluster. The tests drive a rotation at the
-// signer and leaf ends of this chain and observe the result through the instances.
+// objectRef names a namespaced Secret or ConfigMap.
+type objectRef struct {
+	Namespace string
+	Name      string
+}
+
+// rotationTargetRefs identifies a signer -> CA bundle -> leaf chain by the Secrets and
+// ConfigMap that back it.
+type rotationTargetRefs struct {
+	SignerSecret      objectRef
+	CABundleConfigMap objectRef
+	LeafSecret        objectRef
+}
+
+// rotationChain is the resolved signer -> CA bundle -> leaf graph of Definition resources.
+// The tests drive a rotation at the signer and leaf ends of this chain and observe the
+// result through the instances.
 type rotationChain struct {
 	Signer   signingCertificateDefinitionInfo
 	CABundle caBundleDefinitionInfo
@@ -126,20 +143,6 @@ func ordinalFromName(name string) int64 {
 		return -1
 	}
 	return ordinal
-}
-
-// pkiObservationAPIAvailable reports whether the cluster serves pki.openshift.io/v1.
-// The group is gated behind the ClusterWideCertRotation feature gate, so it is absent
-// on clusters that do not enable TechPreviewNoUpgrade or DevPreviewNoUpgrade.
-func pkiObservationAPIAvailable(discoveryClient discovery.DiscoveryInterface) (bool, error) {
-	resources, err := discoveryClient.ServerResourcesForGroupVersion(pkiGroupVersion)
-	if err != nil {
-		if apierrors.IsNotFound(err) || discovery.IsGroupDiscoveryFailedError(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	return resources != nil && len(resources.APIResources) > 0, nil
 }
 
 func listSigningCertificateDefinitions(ctx context.Context, dynamicClient dynamic.Interface) ([]signingCertificateDefinitionInfo, error) {
@@ -314,48 +317,96 @@ func currentLeafCertificate(ctx context.Context, dynamicClient dynamic.Interface
 	return newest, found, nil
 }
 
-// selectRotationChains builds the signer -> CA bundle -> leaf graphs that can be
-// exercised end to end: a SigningCertificateDefinition that is both coalesced into some
-// CABundleDefinition and named as the issuer of some LeafCertificateDefinition.
-func selectRotationChains(
-	signers []signingCertificateDefinitionInfo,
-	caBundles []caBundleDefinitionInfo,
-	leaves []leafCertificateDefinitionInfo,
-) []rotationChain {
-	caBundlesBySigner := map[string]caBundleDefinitionInfo{}
-	for _, caBundle := range caBundles {
-		for _, signerName := range caBundle.SigningCertificateDefinitionNames {
-			// First writer wins: any bundle that coalesces the signer is a valid
-			// observation point, and picking one keeps the test deterministic.
-			if _, ok := caBundlesBySigner[signerName]; !ok {
-				caBundlesBySigner[signerName] = caBundle
-			}
-		}
+// resolveRotationChain finds the Definition resources backing target and checks that they
+// form a chain: the CABundleDefinition sources the signer and the LeafCertificateDefinition
+// names it as its issuer. Every missing or mismatched piece is reported in one error.
+func resolveRotationChain(ctx context.Context, dynamicClient dynamic.Interface, target rotationTargetRefs) (rotationChain, error) {
+	signers, err := listSigningCertificateDefinitions(ctx, dynamicClient)
+	if err != nil {
+		return rotationChain{}, err
+	}
+	caBundles, err := listCABundleDefinitions(ctx, dynamicClient)
+	if err != nil {
+		return rotationChain{}, err
+	}
+	leaves, err := listLeafCertificateDefinitions(ctx, dynamicClient)
+	if err != nil {
+		return rotationChain{}, err
 	}
 
-	leavesBySigner := map[string]leafCertificateDefinitionInfo{}
-	for _, leaf := range leaves {
-		if leaf.SecretName == "" || leaf.SecretNamespace == "" {
-			continue
-		}
-		if _, ok := leavesBySigner[leaf.SigningCertificateDefinitionName]; !ok {
-			leavesBySigner[leaf.SigningCertificateDefinitionName] = leaf
-		}
+	var chain rotationChain
+	var problems []string
+
+	signerIdx := slices.IndexFunc(signers, func(s signingCertificateDefinitionInfo) bool {
+		return s.SecretNamespace == target.SignerSecret.Namespace && s.SecretName == target.SignerSecret.Name
+	})
+	if signerIdx < 0 {
+		problems = append(problems, fmt.Sprintf("no SigningCertificateDefinition for Secret %s/%s",
+			target.SignerSecret.Namespace, target.SignerSecret.Name))
+	} else {
+		chain.Signer = signers[signerIdx]
 	}
 
-	chains := []rotationChain{}
-	for _, signer := range signers {
-		if signer.SecretName == "" || signer.SecretNamespace == "" {
-			continue
-		}
-		caBundle, hasCABundle := caBundlesBySigner[signer.Name]
-		leaf, hasLeaf := leavesBySigner[signer.Name]
-		if !hasCABundle || !hasLeaf {
-			continue
-		}
-		chains = append(chains, rotationChain{Signer: signer, CABundle: caBundle, Leaf: leaf})
+	caBundleIdx := slices.IndexFunc(caBundles, func(c caBundleDefinitionInfo) bool {
+		return c.ConfigMapNamespace == target.CABundleConfigMap.Namespace && c.ConfigMapName == target.CABundleConfigMap.Name
+	})
+	switch {
+	case caBundleIdx < 0:
+		problems = append(problems, fmt.Sprintf("no CABundleDefinition for ConfigMap %s/%s",
+			target.CABundleConfigMap.Namespace, target.CABundleConfigMap.Name))
+	case signerIdx >= 0 && !slices.Contains(caBundles[caBundleIdx].SigningCertificateDefinitionNames, chain.Signer.Name):
+		problems = append(problems, fmt.Sprintf("CABundleDefinition %q does not source SigningCertificateDefinition %q",
+			caBundles[caBundleIdx].Name, chain.Signer.Name))
+	default:
+		chain.CABundle = caBundles[caBundleIdx]
 	}
-	return chains
+
+	leafIdx := slices.IndexFunc(leaves, func(l leafCertificateDefinitionInfo) bool {
+		return l.SecretNamespace == target.LeafSecret.Namespace && l.SecretName == target.LeafSecret.Name
+	})
+	switch {
+	case leafIdx < 0:
+		problems = append(problems, fmt.Sprintf("no LeafCertificateDefinition for Secret %s/%s",
+			target.LeafSecret.Namespace, target.LeafSecret.Name))
+	case signerIdx >= 0 && leaves[leafIdx].SigningCertificateDefinitionName != chain.Signer.Name:
+		problems = append(problems, fmt.Sprintf("LeafCertificateDefinition %q names signer %q, expected %q",
+			leaves[leafIdx].Name, leaves[leafIdx].SigningCertificateDefinitionName, chain.Signer.Name))
+	default:
+		chain.Leaf = leaves[leafIdx]
+	}
+
+	if len(problems) > 0 {
+		return rotationChain{}, errors.New(strings.Join(problems, "; "))
+	}
+	return chain, nil
+}
+
+// signingCertificateDefinitionNextOrdinal returns status.nextSigningCertificateOrdinal of the
+// named SigningCertificateDefinition.
+func signingCertificateDefinitionNextOrdinal(ctx context.Context, dynamicClient dynamic.Interface, name string) (int64, error) {
+	item, err := dynamicClient.Resource(signingCertificateDefinitionGVR).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return 0, fmt.Errorf("failed to get SigningCertificateDefinition %q: %w", name, err)
+	}
+	return nestedInt64(item.Object, "status", "nextSigningCertificateOrdinal"), nil
+}
+
+// expireCertificateSecret triggers rotation of a library-go managed certificate by setting
+// its not-after annotation to a time in the past. library-go then treats the certificate as
+// expired and regenerates it in place, so the Secret never goes missing.
+func expireCertificateSecret(ctx context.Context, kubeClient kubernetes.Interface, namespace, name string) error {
+	patch, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{
+			"annotations": map[string]string{
+				certrotation.CertificateNotAfterAnnotation: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339),
+			},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	_, err = kubeClient.CoreV1().Secrets(namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	return err
 }
 
 // waitForNewSigningCertificate blocks until a SigningCertificate instance for the
