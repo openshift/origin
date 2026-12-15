@@ -41,7 +41,12 @@ func (h *HashSharder) Shard(allTests []*testCase, shardCount, shardID int) ([]*t
 	}
 
 	for _, test := range allTests {
-		sum := sha256.Sum256([]byte(test.name))
+		// an Ordered group shares setup and state, so its tests must land in the same shard
+		key := test.name
+		if group := test.orderedGroup(); group != "" {
+			key = group
+		}
+		sum := sha256.Sum256([]byte(key))
 		val := binary.BigEndian.Uint32(sum[:4])
 		shard := (int(val) % shardCount) + 1
 		if shard == shardID {

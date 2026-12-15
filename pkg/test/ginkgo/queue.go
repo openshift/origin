@@ -323,6 +323,46 @@ func copyTests(tests []*testCase) []*testCase {
 	return copied
 }
 
+// orderedGroup identifies the Ginkgo Ordered container a test is in, or is empty. Tests in one group share
+// setup and state, so they must be sharded, bucketed and run together.
+func (t *testCase) orderedGroup() string {
+	if t.spec == nil || t.spec.ExtensionTestSpec == nil || t.spec.OrderedGroup == "" {
+		return ""
+	}
+	return t.spec.Source + "\n" + t.spec.OrderedGroup
+}
+
+// splitTestsByGroup is splitTests for whole Ordered groups: every test in a group goes to a when fn
+// matches any of them.
+func splitTestsByGroup(tests []*testCase, fn func(*testCase) bool) (a, b []*testCase) {
+	matched := map[string]bool{}
+	for _, t := range tests {
+		if group := t.orderedGroup(); group != "" && fn(t) {
+			matched[group] = true
+		}
+	}
+	return splitTests(tests, func(t *testCase) bool {
+		if group := t.orderedGroup(); group != "" {
+			return matched[group]
+		}
+		return fn(t)
+	})
+}
+
+// byOrderedGroup returns the tests in Ordered groups, keyed by group, and the tests in none.
+func byOrderedGroup(tests []*testCase) (map[string][]*testCase, []*testCase) {
+	groups := map[string][]*testCase{}
+	var ungrouped []*testCase
+	for _, t := range tests {
+		if group := t.orderedGroup(); group != "" {
+			groups[group] = append(groups[group], t)
+		} else {
+			ungrouped = append(ungrouped, t)
+		}
+	}
+	return groups, ungrouped
+}
+
 func splitTests(tests []*testCase, fn func(*testCase) bool) (a, b []*testCase) {
 	for _, t := range tests {
 		if fn(t) {

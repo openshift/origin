@@ -586,12 +586,12 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	testOutputLock := &sync.Mutex{}
 	testOutputConfig := newTestOutputConfig(testOutputLock, o.Out, monitorEventRecorder, includeSuccess)
 
-	early, notEarly := splitTests(tests, func(t *testCase) bool {
+	early, notEarly := splitTestsByGroup(tests, func(t *testCase) bool {
 		return strings.Contains(t.name, "[Early]")
 	})
 	logrus.Infof("Found %d early tests", len(early))
 
-	late, primaryTests := splitTests(notEarly, func(t *testCase) bool {
+	late, primaryTests := splitTestsByGroup(notEarly, func(t *testCase) bool {
 		return strings.Contains(t.name, "[Late]")
 	})
 	logrus.Infof("Found %d late tests", len(late))

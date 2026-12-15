@@ -12,6 +12,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 	"golang.org/x/sync/semaphore"
+	"k8s.io/apimachinery/pkg/util/sets"
 
 	"github.com/openshift/origin/pkg/monitor/monitorapi"
 	"github.com/openshift/origin/pkg/test/extensions"
@@ -22,7 +23,8 @@ import (
 // invocation (`run-native`), instead of one process per test. Ginkgo schedules the specs across its own
 // long-lived worker processes, which gives Ordered containers with BeforeAll/AfterAll their real
 // semantics. Tests marked [Serial] run afterwards, one binary at a time, with a single worker. Tests
-// declaring isolation conflicts or taints keep the legacy scheduler, which is what enforces them.
+// declaring isolation conflicts or taints keep the legacy scheduler, which is what enforces them. Tests in
+// one Ordered group always stay in the same run, and a group declaring isolation runs alone.
 //
 // Results are recorded exactly as RunOneTest records them (log, monitor intervals, testCase state) so
 // junit and everything downstream is unchanged. Binaries that predate run-native fall back to Execute.
@@ -56,14 +58,8 @@ func (q *parallelByFileTestQueue) ExecuteNative(ctx context.Context, tests []*te
 		}()
 	}
 	probes.Wait()
-	isNative := func(t *testCase) bool { return supportsNative(ctx, t.binary) }
-	serial, parallel := splitTests(toRun, isSerialTest)
-	// Ginkgo workers know nothing about isolation. Tests declaring conflicts go through the shared
-	// legacy scheduler, which enforces them, and tainted tests get a phase of their own so nothing
-	// that doesn't tolerate them runs alongside.
-	tainted, parallel := splitTests(parallel, hasIsolationTaint)
-	parallel, legacy := splitTests(parallel, func(t *testCase) bool { return isNative(t) && !hasIsolationConflict(t) })
-	serial, legacySerial := splitTests(serial, isNative)
+	plan := planNative(toRun, func(t *testCase) bool { return supportsNative(ctx, t.binary) })
+	parallel, legacy, serial := plan.parallel, plan.legacy, plan.serial
 
 	// Every native binary is one group with its own long-lived workers. Tests from binaries without
 	// run-native share a single process-per-test pool, exactly like the legacy path.
@@ -81,9 +77,17 @@ func (q *parallelByFileTestQueue) ExecuteNative(ctx context.Context, tests []*te
 	}
 	runGroups(groups, parallelism)
 
-	if len(tainted) > 0 {
-		logrus.Infof("Running %d tests that declare isolation taints after the parallel phase", len(tainted))
-		execute(ctx, runner, tainted, parallelism)
+	if len(plan.tainted) > 0 {
+		logrus.Infof("Running %d tests that declare isolation taints after the parallel phase", len(plan.tainted))
+		execute(ctx, runner, plan.tainted, parallelism)
+	}
+
+	for _, group := range plan.isolatedGroups {
+		if ctx.Err() != nil {
+			return
+		}
+		logrus.Infof("Running Ordered group %q alone because it declares isolation", group[0].orderedGroup())
+		q.runNativeBinary(ctx, runner, group[0].binary, group, 1, logDir)
 	}
 
 	for binary, binTests := range groupByBinary(serial) {
@@ -92,7 +96,40 @@ func (q *parallelByFileTestQueue) ExecuteNative(ctx context.Context, tests []*te
 		}
 		q.runNativeBinary(ctx, runner, binary, binTests, 1, logDir)
 	}
-	execute(ctx, runner, legacySerial, 1)
+	execute(ctx, runner, plan.legacySerial, 1)
+}
+
+// nativePlan is how ExecuteNative runs each test, in the order of its fields.
+type nativePlan struct {
+	// parallel run natively, one run per binary; legacy run one process per test alongside them.
+	parallel, legacy []*testCase
+	// tainted run one process per test after the parallel phase.
+	tainted []*testCase
+	// isolatedGroups are Ordered groups that declare isolation, each run natively on its own.
+	isolatedGroups [][]*testCase
+	// serial run natively with one worker, one binary at a time; legacySerial one process per test.
+	serial, legacySerial []*testCase
+}
+
+func planNative(tests []*testCase, isNative func(*testCase) bool) nativePlan {
+	var plan nativePlan
+	// Splits move whole Ordered groups: their tests share setup and state, so they must run together.
+	serial, parallel := splitTestsByGroup(tests, isSerialTest)
+	// Ginkgo workers know nothing about isolation. Tests declaring conflicts go through the shared
+	// legacy scheduler, which enforces them, and tainted tests get a phase of their own so nothing
+	// that doesn't tolerate them runs alongside. Neither can run an Ordered group, which needs a single
+	// native run, so a group declaring either runs alone afterwards, which satisfies both.
+	isolated, parallel := splitTestsByGroup(parallel, func(t *testCase) bool {
+		return t.orderedGroup() != "" && isNative(t) && (hasIsolationTaint(t) || hasIsolationConflict(t))
+	})
+	groups, _ := byOrderedGroup(isolated)
+	for _, name := range sets.List(sets.KeySet(groups)) {
+		plan.isolatedGroups = append(plan.isolatedGroups, groups[name])
+	}
+	plan.tainted, parallel = splitTests(parallel, hasIsolationTaint)
+	plan.parallel, plan.legacy = splitTests(parallel, func(t *testCase) bool { return isNative(t) && !hasIsolationConflict(t) })
+	plan.serial, plan.legacySerial = splitTests(serial, isNative)
+	return plan
 }
 
 func hasIsolationConflict(t *testCase) bool {
