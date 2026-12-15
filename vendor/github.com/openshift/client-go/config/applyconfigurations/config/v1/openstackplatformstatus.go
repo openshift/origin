@@ -61,6 +61,15 @@ type OpenStackPlatformStatusApplyConfiguration struct {
 	DNSRecordsType *configv1.DNSRecordsType `json:"dnsRecordsType,omitempty"`
 	// machineNetworks are IP networks used to connect all the OpenShift cluster nodes.
 	MachineNetworks []configv1.CIDR `json:"machineNetworks,omitempty"`
+	// maxAllowedAddressPairs is the maximum number of allowed address pairs per
+	// Neutron port that the cluster currently uses, for example when calculating
+	// Egress IP capacity for nodes.
+	// It reflects the value of spec.platformSpec.openstack.maxAllowedAddressPairs
+	// once the platform has observed it.
+	// When set, the value is between 1 and 2,147,483,647 inclusive.
+	// When omitted, no value has been configured and the platform default is used.
+	// The default is subject to change over time and currently matches Neutron's default of 10.
+	MaxAllowedAddressPairs *int32 `json:"maxAllowedAddressPairs,omitempty"`
 }
 
 // OpenStackPlatformStatusApplyConfiguration constructs a declarative configuration of the OpenStackPlatformStatus type for use with
@@ -144,5 +153,13 @@ func (b *OpenStackPlatformStatusApplyConfiguration) WithMachineNetworks(values .
 	for i := range values {
 		b.MachineNetworks = append(b.MachineNetworks, values[i])
 	}
+	return b
+}
+
+// WithMaxAllowedAddressPairs sets the MaxAllowedAddressPairs field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the MaxAllowedAddressPairs field is set to the value of the last call.
+func (b *OpenStackPlatformStatusApplyConfiguration) WithMaxAllowedAddressPairs(value int32) *OpenStackPlatformStatusApplyConfiguration {
+	b.MaxAllowedAddressPairs = &value
 	return b
 }

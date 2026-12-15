@@ -67,6 +67,7 @@ import (
 	"github.com/openshift/api/operator"
 	"github.com/openshift/api/operatorcontrolplane"
 	"github.com/openshift/api/osin"
+	"github.com/openshift/api/pki"
 	"github.com/openshift/api/project"
 	"github.com/openshift/api/quota"
 	"github.com/openshift/api/route"
@@ -112,6 +113,7 @@ var (
 		servicecertsigner.Install,
 		sharedresource.Install,
 		template.Install,
+		pki.Install,
 		user.Install,
 		machine.Install,
 		monitoring.Install,

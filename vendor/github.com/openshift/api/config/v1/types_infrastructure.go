@@ -892,7 +892,6 @@ type GCPPlatformStatus struct {
 	// +kubebuilder:validation:MaxItems=11
 	// +kubebuilder:validation:XValidation:rule="self.all(x, self.exists_one(y, x.name == y.name))",message="only 1 endpoint override is permitted per GCP service name"
 	// +optional
-	// +openshift:enable:FeatureGate=GCPCustomAPIEndpointsInstall
 	// ServiceEndpoints []GCPServiceEndpoint `json:"serviceEndpoints,omitempty"`
 }
 
@@ -1343,6 +1342,20 @@ type OpenStackPlatformStatus struct {
 	// +kubebuilder:validation:XValidation:rule="self.all(x, self.exists_one(y, x == y))"
 	// +optional
 	MachineNetworks []CIDR `json:"machineNetworks"`
+
+	// maxAllowedAddressPairs is the maximum number of allowed address pairs per
+	// Neutron port that the cluster currently uses, for example when calculating
+	// Egress IP capacity for nodes.
+	// It reflects the value of spec.platformSpec.openstack.maxAllowedAddressPairs
+	// once the platform has observed it.
+	// When set, the value is between 1 and 2,147,483,647 inclusive.
+	// When omitted, no value has been configured and the platform default is used.
+	// The default is subject to change over time and currently matches Neutron's default of 10.
+	// +openshift:enable:FeatureGate=OpenStackMaxAllowedAddressPairs
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=2147483647
+	// +optional
+	MaxAllowedAddressPairs int32 `json:"maxAllowedAddressPairs,omitempty"`
 }
 
 // OvirtPlatformLoadBalancer defines the load balancer used by the cluster on Ovirt platform.

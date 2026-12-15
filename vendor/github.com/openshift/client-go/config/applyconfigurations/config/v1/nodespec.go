@@ -11,8 +11,8 @@ import (
 type NodeSpecApplyConfiguration struct {
 	// cgroupMode determines the cgroups version on the node
 	CgroupMode *configv1.CgroupMode `json:"cgroupMode,omitempty"`
-	// workerLatencyProfile determins the how fast the kubelet is updating
-	// the status and corresponding reaction of the cluster
+	// workerLatencyProfile determines how frequently the kubelet updates
+	// the status and how quickly the cluster reacts accordingly.
 	WorkerLatencyProfile *configv1.WorkerLatencyProfileType `json:"workerLatencyProfile,omitempty"`
 	// minimumKubeletVersion is the lowest version of a kubelet that can join the cluster.
 	// Specifically, the apiserver will deny most authorization requests of kubelets that are older
