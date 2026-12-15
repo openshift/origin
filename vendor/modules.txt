@@ -1849,6 +1849,11 @@ github.com/openshift/client-go/operatoringress/applyconfigurations/operatoringre
 github.com/openshift/client-go/operatoringress/clientset/versioned
 github.com/openshift/client-go/operatoringress/clientset/versioned/scheme
 github.com/openshift/client-go/operatoringress/clientset/versioned/typed/operatoringress/v1
+github.com/openshift/client-go/pki/applyconfigurations/internal
+github.com/openshift/client-go/pki/applyconfigurations/pki/v1
+github.com/openshift/client-go/pki/clientset/versioned
+github.com/openshift/client-go/pki/clientset/versioned/scheme
+github.com/openshift/client-go/pki/clientset/versioned/typed/pki/v1
 github.com/openshift/client-go/project/applyconfigurations/internal
 github.com/openshift/client-go/project/applyconfigurations/project/v1
 github.com/openshift/client-go/project/clientset/versioned

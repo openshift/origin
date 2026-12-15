@@ -69,6 +69,7 @@ import (
 	oauthv1client "github.com/openshift/client-go/oauth/clientset/versioned"
 	operatorv1client "github.com/openshift/client-go/operator/clientset/versioned"
 	ingressv1client "github.com/openshift/client-go/operatoringress/clientset/versioned"
+	pkiv1client "github.com/openshift/client-go/pki/clientset/versioned"
 	projectv1client "github.com/openshift/client-go/project/clientset/versioned"
 	quotav1client "github.com/openshift/client-go/quota/clientset/versioned"
 	routev1client "github.com/openshift/client-go/route/clientset/versioned"
@@ -843,6 +844,13 @@ func (c *CLI) AdminOAuthClient() oauthv1client.Interface {
 
 func (c *CLI) AdminOperatorClient() operatorv1client.Interface {
 	return operatorv1client.NewForConfigOrDie(c.AdminConfig())
+}
+
+// AdminPKIClient provides a pki.openshift.io client for the cluster admin user. The
+// pki.openshift.io/v1 observation APIs are served only when the ClusterWideCertRotation
+// feature gate is enabled, so callers must be gated on it.
+func (c *CLI) AdminPKIClient() pkiv1client.Interface {
+	return pkiv1client.NewForConfigOrDie(c.AdminConfig())
 }
 
 func (c *CLI) AdminProjectClient() projectv1client.Interface {

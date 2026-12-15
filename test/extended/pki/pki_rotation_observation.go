@@ -7,10 +7,10 @@ import (
 	g "github.com/onsi/ginkgo/v2"
 	o "github.com/onsi/gomega"
 
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	e2e "k8s.io/kubernetes/test/e2e/framework"
 
+	pkiv1client "github.com/openshift/client-go/pki/clientset/versioned/typed/pki/v1"
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
@@ -48,7 +48,7 @@ var _ = g.Describe("[sig-kube-apiserver][OCPFeatureGate:ClusterWideCertRotation]
 	oc := exutil.NewCLIWithoutNamespace("pki-rotation-observation")
 
 	g.It("should observe a signer rotation, its propagation into the CA bundle, and a dependent leaf rotation [apigroup:pki.openshift.io][Skipped:MicroShift]", func(ctx context.Context) {
-		testRotationIsObservable(ctx, oc.AdminKubeClient(), oc.AdminDynamicClient())
+		testRotationIsObservable(ctx, oc.AdminKubeClient(), oc.AdminPKIClient().PkiV1())
 	})
 })
 
@@ -62,124 +62,124 @@ var _ = g.Describe("[sig-kube-apiserver][OCPFeatureGate:ClusterWideCertRotation]
 //  6. trigger a leaf rotation
 //  7. observe a new LeafCertificate instance whose thumbprint changed and whose issuer
 //     references the new signer thumbprint
-func testRotationIsObservable(ctx context.Context, kubeClient kubernetes.Interface, dynamicClient dynamic.Interface) {
+func testRotationIsObservable(ctx context.Context, kubeClient kubernetes.Interface, pkiClient pkiv1client.PkiV1Interface) {
 	// ---- Step 1: resolve the Definition resources for the target chain -------------
 	g.By("resolving the Definition resources for the signer -> CA bundle -> leaf chain")
 
-	chain, err := resolveRotationChain(ctx, dynamicClient, rotationTarget)
+	chain, err := resolveRotationChain(ctx, pkiClient, rotationTarget)
 	o.Expect(err).NotTo(o.HaveOccurred(), "the rotation chain cannot be observed end to end")
 	logChain(chain)
 
 	// ---- Step 2: get current state from the instances of those definitions ---------
 	g.By("recording the current state of the instances")
 
-	signerBefore, found, err := currentSigningCertificate(ctx, dynamicClient, chain.Signer.Name)
+	signerBefore, err := currentSigningCertificate(ctx, pkiClient, chain.Signer.Name)
 	o.Expect(err).NotTo(o.HaveOccurred(), "error reading current SigningCertificate for %q", chain.Signer.Name)
-	o.Expect(found).To(o.BeTrue(), "SigningCertificateDefinition %q has no SigningCertificate instance", chain.Signer.Name)
-	o.Expect(signerBefore.Thumbprint).NotTo(o.BeEmpty(),
+	o.Expect(signerBefore).NotTo(o.BeNil(), "SigningCertificateDefinition %q has no SigningCertificate instance", chain.Signer.Name)
+	o.Expect(signerBefore.Spec.Thumbprint).NotTo(o.BeEmpty(),
 		"SigningCertificate %q has no thumbprint, so a rotation cannot be distinguished", signerBefore.Name)
 
-	caBundleBefore, found, err := currentCABundle(ctx, dynamicClient, chain.CABundle.Name)
+	caBundleBefore, err := currentCABundle(ctx, pkiClient, chain.CABundle.Name)
 	o.Expect(err).NotTo(o.HaveOccurred(), "error reading current CABundle for %q", chain.CABundle.Name)
-	o.Expect(found).To(o.BeTrue(), "CABundleDefinition %q has no CABundle instance", chain.CABundle.Name)
-	o.Expect(caBundleBefore.CertificateThumbprints).To(o.ContainElement(signerBefore.Thumbprint),
+	o.Expect(caBundleBefore).NotTo(o.BeNil(), "CABundleDefinition %q has no CABundle instance", chain.CABundle.Name)
+	o.Expect(caBundleThumbprints(caBundleBefore)).To(o.ContainElement(signerBefore.Spec.Thumbprint),
 		"CABundle %q should already contain the current signer thumbprint %s before rotation",
-		caBundleBefore.Name, signerBefore.Thumbprint)
+		caBundleBefore.Name, signerBefore.Spec.Thumbprint)
 
-	leafBefore, found, err := currentLeafCertificate(ctx, dynamicClient, chain.Leaf.Name)
+	leafBefore, err := currentLeafCertificate(ctx, pkiClient, chain.Leaf.Name)
 	o.Expect(err).NotTo(o.HaveOccurred(), "error reading current LeafCertificate for %q", chain.Leaf.Name)
-	o.Expect(found).To(o.BeTrue(), "LeafCertificateDefinition %q has no LeafCertificate instance", chain.Leaf.Name)
-	o.Expect(leafBefore.Thumbprint).NotTo(o.BeEmpty(),
+	o.Expect(leafBefore).NotTo(o.BeNil(), "LeafCertificateDefinition %q has no LeafCertificate instance", chain.Leaf.Name)
+	o.Expect(leafBefore.Spec.Thumbprint).NotTo(o.BeEmpty(),
 		"LeafCertificate %q has no thumbprint, so a rotation cannot be distinguished", leafBefore.Name)
 
 	e2e.Logf("  before rotation:")
-	e2e.Logf("    SigningCertificate %q thumbprint %s", signerBefore.Name, signerBefore.Thumbprint)
+	e2e.Logf("    SigningCertificate %q thumbprint %s", signerBefore.Name, signerBefore.Spec.Thumbprint)
 	e2e.Logf("    CABundle           %q thumbprint %s (%d certificates)",
-		caBundleBefore.Name, caBundleBefore.Thumbprint, len(caBundleBefore.CertificateThumbprints))
+		caBundleBefore.Name, caBundleBefore.Spec.Thumbprint, len(caBundleBefore.Spec.CertificateThumbprints))
 	e2e.Logf("    LeafCertificate    %q thumbprint %s issued by %s",
-		leafBefore.Name, leafBefore.Thumbprint, leafBefore.IssuerThumbprint)
+		leafBefore.Name, leafBefore.Spec.Thumbprint, leafBefore.Spec.Issuer.Thumbprint)
 
 	// ---- Step 3: trigger a signer rotation -----------------------------------------
 	g.By("triggering a rotation of the signing certificate")
 
-	err = expireCertificateSecret(ctx, kubeClient, chain.Signer.SecretNamespace, chain.Signer.SecretName)
+	err = expireCertificateSecret(ctx, kubeClient, chain.Signer.Spec.Secret.Namespace, chain.Signer.Spec.Secret.Name)
 	o.Expect(err).NotTo(o.HaveOccurred(), "failed to expire signer secret %s/%s",
-		chain.Signer.SecretNamespace, chain.Signer.SecretName)
-	e2e.Logf("  marked signer secret %s/%s as expired", chain.Signer.SecretNamespace, chain.Signer.SecretName)
+		chain.Signer.Spec.Secret.Namespace, chain.Signer.Spec.Secret.Name)
+	e2e.Logf("  marked signer secret %s/%s as expired", chain.Signer.Spec.Secret.Namespace, chain.Signer.Spec.Secret.Name)
 
 	// ---- Step 4: a new instance with a different thumbprint ------------------------
 	g.By("observing a new SigningCertificate instance with a different thumbprint")
 
-	signerAfter, err := waitForNewSigningCertificate(ctx, dynamicClient, chain.Signer.Name, signerBefore, signerRotationTimeout)
+	signerAfter, err := waitForNewSigningCertificate(ctx, pkiClient, chain.Signer.Name, signerBefore, signerRotationTimeout)
 	o.Expect(err).NotTo(o.HaveOccurred(), "the signer rotation was not observable through pki.openshift.io")
 
 	o.Expect(signerAfter.Name).NotTo(o.Equal(signerBefore.Name),
 		"rotation must produce a new SigningCertificate instance, not mutate the existing one")
-	o.Expect(signerAfter.Thumbprint).NotTo(o.Equal(signerBefore.Thumbprint),
+	o.Expect(signerAfter.Spec.Thumbprint).NotTo(o.Equal(signerBefore.Spec.Thumbprint),
 		"the rotated SigningCertificate must carry a different thumbprint")
-	o.Expect(signerAfter.Ordinal).To(o.BeNumerically(">", signerBefore.Ordinal),
+	o.Expect(ordinalFromName(signerAfter.Name)).To(o.BeNumerically(">", ordinalFromName(signerBefore.Name)),
 		"the rotated SigningCertificate %q must have a higher ordinal than %q", signerAfter.Name, signerBefore.Name)
 
 	// The definition's status must advance past the instance that was just created so
 	// the next rotation does not collide on the same name. The status update can land
 	// after the new instance appears, so poll for it.
 	o.Eventually(func() (int64, error) {
-		return signingCertificateDefinitionNextOrdinal(ctx, dynamicClient, chain.Signer.Name)
+		return signingCertificateDefinitionNextOrdinal(ctx, pkiClient, chain.Signer.Name)
 	}).WithContext(ctx).WithTimeout(nextOrdinalTimeout).WithPolling(5*time.Second).
-		Should(o.BeNumerically(">", signerAfter.Ordinal),
+		Should(o.BeNumerically(">", ordinalFromName(signerAfter.Name)),
 			"SigningCertificateDefinition %q status.nextSigningCertificateOrdinal must advance past the "+
 				"ordinal of the instance it just created", chain.Signer.Name)
 
 	e2e.Logf("  observed new SigningCertificate %q thumbprint %s (was %q / %s)",
-		signerAfter.Name, signerAfter.Thumbprint, signerBefore.Name, signerBefore.Thumbprint)
+		signerAfter.Name, signerAfter.Spec.Thumbprint, signerBefore.Name, signerBefore.Spec.Thumbprint)
 
 	// ---- Step 5: propagation into the CABundle instance ----------------------------
 	g.By("observing the new signer thumbprint propagate into the CABundle instance")
 
 	caBundleAfter, err := waitForCABundleContainingThumbprint(
-		ctx, dynamicClient, chain.CABundle.Name, signerAfter.Thumbprint, caBundlePropagationTimeout)
+		ctx, pkiClient, chain.CABundle.Name, signerAfter.Spec.Thumbprint, caBundlePropagationTimeout)
 	o.Expect(err).NotTo(o.HaveOccurred(), "the rotated signer did not propagate into CABundleDefinition %q", chain.CABundle.Name)
 
-	o.Expect(caBundleAfter.CertificateThumbprints).To(o.ContainElement(signerAfter.Thumbprint),
-		"CABundle %q must list the rotated signer thumbprint %s", caBundleAfter.Name, signerAfter.Thumbprint)
-	o.Expect(caBundleAfter.Thumbprint).NotTo(o.Equal(caBundleBefore.Thumbprint),
+	o.Expect(caBundleThumbprints(caBundleAfter)).To(o.ContainElement(signerAfter.Spec.Thumbprint),
+		"CABundle %q must list the rotated signer thumbprint %s", caBundleAfter.Name, signerAfter.Spec.Thumbprint)
+	o.Expect(caBundleAfter.Spec.Thumbprint).NotTo(o.Equal(caBundleBefore.Spec.Thumbprint),
 		"the CABundle digest must change when its contents change")
 
 	e2e.Logf("  observed CABundle %q thumbprint %s now contains the rotated signer (%d certificates)",
-		caBundleAfter.Name, caBundleAfter.Thumbprint, len(caBundleAfter.CertificateThumbprints))
+		caBundleAfter.Name, caBundleAfter.Spec.Thumbprint, len(caBundleAfter.Spec.CertificateThumbprints))
 
 	// ---- Step 6: trigger a leaf rotation -------------------------------------------
 	g.By("triggering a rotation of the dependent leaf certificate")
 
-	err = expireCertificateSecret(ctx, kubeClient, chain.Leaf.SecretNamespace, chain.Leaf.SecretName)
+	err = expireCertificateSecret(ctx, kubeClient, chain.Leaf.Spec.Secret.Namespace, chain.Leaf.Spec.Secret.Name)
 	o.Expect(err).NotTo(o.HaveOccurred(), "failed to expire leaf secret %s/%s",
-		chain.Leaf.SecretNamespace, chain.Leaf.SecretName)
-	e2e.Logf("  marked leaf secret %s/%s as expired", chain.Leaf.SecretNamespace, chain.Leaf.SecretName)
+		chain.Leaf.Spec.Secret.Namespace, chain.Leaf.Spec.Secret.Name)
+	e2e.Logf("  marked leaf secret %s/%s as expired", chain.Leaf.Spec.Secret.Namespace, chain.Leaf.Spec.Secret.Name)
 
 	// ---- Step 7: new leaf thumbprint referencing the new signer --------------------
 	g.By("observing a new LeafCertificate instance that references the rotated signer")
 
-	leafAfter, err := waitForNewLeafCertificate(ctx, dynamicClient, chain.Leaf.Name, leafBefore, leafRotationTimeout)
+	leafAfter, err := waitForNewLeafCertificate(ctx, pkiClient, chain.Leaf.Name, leafBefore, leafRotationTimeout)
 	o.Expect(err).NotTo(o.HaveOccurred(), "the leaf rotation was not observable through pki.openshift.io")
 
-	o.Expect(leafAfter.Thumbprint).NotTo(o.Equal(leafBefore.Thumbprint),
+	o.Expect(leafAfter.Spec.Thumbprint).NotTo(o.Equal(leafBefore.Spec.Thumbprint),
 		"the rotated LeafCertificate must carry a different thumbprint")
-	o.Expect(leafAfter.IssuerThumbprint).To(o.Equal(signerAfter.Thumbprint),
+	o.Expect(leafAfter.Spec.Issuer.Thumbprint).To(o.Equal(signerAfter.Spec.Thumbprint),
 		"the rotated LeafCertificate %q must be issued by the rotated signer: issuer thumbprint %s should be %s",
-		leafAfter.Name, leafAfter.IssuerThumbprint, signerAfter.Thumbprint)
-	o.Expect(leafAfter.IssuerThumbprint).NotTo(o.Equal(leafBefore.IssuerThumbprint),
+		leafAfter.Name, leafAfter.Spec.Issuer.Thumbprint, signerAfter.Spec.Thumbprint)
+	o.Expect(leafAfter.Spec.Issuer.Thumbprint).NotTo(o.Equal(leafBefore.Spec.Issuer.Thumbprint),
 		"the rotated LeafCertificate must no longer reference the pre-rotation signer thumbprint")
 
 	// issuer.signingCertificate is optional: it is set only when the controller can
 	// attribute the issuing certificate to an observed SigningCertificate instance.
 	// When it is set it must point at the instance created by this rotation.
-	if leafAfter.IssuerSigningCertificateName != "" {
-		o.Expect(leafAfter.IssuerSigningCertificateName).To(o.Equal(signerAfter.Name),
+	if leafAfter.Spec.Issuer.SigningCertificate.Name != "" {
+		o.Expect(leafAfter.Spec.Issuer.SigningCertificate.Name).To(o.Equal(signerAfter.Name),
 			"LeafCertificate %q issuer.signingCertificate should reference the rotated SigningCertificate %q",
 			leafAfter.Name, signerAfter.Name)
 	}
 
 	e2e.Logf("  observed new LeafCertificate %q thumbprint %s issued by %s (signingCertificate %q)",
-		leafAfter.Name, leafAfter.Thumbprint, leafAfter.IssuerThumbprint, leafAfter.IssuerSigningCertificateName)
+		leafAfter.Name, leafAfter.Spec.Thumbprint, leafAfter.Spec.Issuer.Thumbprint, leafAfter.Spec.Issuer.SigningCertificate.Name)
 	e2e.Logf("rotation observation completed successfully")
 }

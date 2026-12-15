@@ -11,85 +11,15 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	e2e "k8s.io/kubernetes/test/e2e/framework"
 
+	pkiv1 "github.com/openshift/api/pki/v1"
+	pkiv1client "github.com/openshift/client-go/pki/clientset/versioned/typed/pki/v1"
 	"github.com/openshift/library-go/pkg/operator/certrotation"
 )
-
-// The pki.openshift.io/v1 observation APIs (openshift/api#3233) are reached through the
-// dynamic client rather than a generated clientset: openshift/client-go does not yet
-// publish a pki clientset, and origin's vendored openshift/api predates the pki package.
-// Switching to a typed client later is a mechanical change confined to this file.
-var (
-	signingCertificateDefinitionGVR = schema.GroupVersionResource{Group: "pki.openshift.io", Version: "v1", Resource: "signingcertificatedefinitions"}
-	signingCertificateGVR           = schema.GroupVersionResource{Group: "pki.openshift.io", Version: "v1", Resource: "signingcertificates"}
-	caBundleDefinitionGVR           = schema.GroupVersionResource{Group: "pki.openshift.io", Version: "v1", Resource: "cabundledefinitions"}
-	caBundleGVR                     = schema.GroupVersionResource{Group: "pki.openshift.io", Version: "v1", Resource: "cabundles"}
-	leafCertificateDefinitionGVR    = schema.GroupVersionResource{Group: "pki.openshift.io", Version: "v1", Resource: "leafcertificatedefinitions"}
-	leafCertificateGVR              = schema.GroupVersionResource{Group: "pki.openshift.io", Version: "v1", Resource: "leafcertificates"}
-)
-
-// signingCertificateDefinitionInfo projects the fields of a SigningCertificateDefinition
-// that the rotation-observation tests depend on.
-type signingCertificateDefinitionInfo struct {
-	Name            string
-	SecretNamespace string
-	SecretName      string
-	NextOrdinal     int64
-}
-
-// signingCertificateInfo projects an observed SigningCertificate instance.
-type signingCertificateInfo struct {
-	Name           string
-	DefinitionName string
-	Thumbprint     string
-	Algorithm      string
-	Ordinal        int64
-}
-
-// caBundleDefinitionInfo projects a CABundleDefinition, including which
-// SigningCertificateDefinitions it directly coalesces.
-type caBundleDefinitionInfo struct {
-	Name                              string
-	ConfigMapNamespace                string
-	ConfigMapName                     string
-	SigningCertificateDefinitionNames []string
-	NextOrdinal                       int64
-}
-
-// caBundleInfo projects an observed CABundle instance.
-type caBundleInfo struct {
-	Name                   string
-	DefinitionName         string
-	Thumbprint             string
-	CertificateThumbprints []string
-	Ordinal                int64
-}
-
-// leafCertificateDefinitionInfo projects a LeafCertificateDefinition.
-type leafCertificateDefinitionInfo struct {
-	Name                             string
-	SigningCertificateDefinitionName string
-	SecretNamespace                  string
-	SecretName                       string
-	NextOrdinal                      int64
-}
-
-// leafCertificateInfo projects an observed LeafCertificate instance.
-type leafCertificateInfo struct {
-	Name                         string
-	DefinitionName               string
-	Thumbprint                   string
-	IssuerThumbprint             string
-	IssuerSigningCertificateName string
-	Ordinal                      int64
-}
 
 // objectRef names a namespaced Secret or ConfigMap.
 type objectRef struct {
@@ -109,25 +39,9 @@ type rotationTargetRefs struct {
 // The tests drive a rotation at the signer and leaf ends of this chain and observe the
 // result through the instances.
 type rotationChain struct {
-	Signer   signingCertificateDefinitionInfo
-	CABundle caBundleDefinitionInfo
-	Leaf     leafCertificateDefinitionInfo
-}
-
-func nestedString(obj map[string]interface{}, fields ...string) string {
-	v, found, err := unstructured.NestedString(obj, fields...)
-	if err != nil || !found {
-		return ""
-	}
-	return v
-}
-
-func nestedInt64(obj map[string]interface{}, fields ...string) int64 {
-	v, found, err := unstructured.NestedInt64(obj, fields...)
-	if err != nil || !found {
-		return 0
-	}
-	return v
+	Signer   *pkiv1.SigningCertificateDefinition
+	CABundle *pkiv1.CABundleDefinition
+	Leaf     *pkiv1.LeafCertificateDefinition
 }
 
 // ordinalFromName extracts the trailing ordinal from an instance name. Instance names
@@ -145,234 +59,123 @@ func ordinalFromName(name string) int64 {
 	return ordinal
 }
 
-func listSigningCertificateDefinitions(ctx context.Context, dynamicClient dynamic.Interface) ([]signingCertificateDefinitionInfo, error) {
-	list, err := dynamicClient.Resource(signingCertificateDefinitionGVR).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("failed to list SigningCertificateDefinitions: %w", err)
-	}
-
-	definitions := make([]signingCertificateDefinitionInfo, 0, len(list.Items))
-	for _, item := range list.Items {
-		definitions = append(definitions, signingCertificateDefinitionInfo{
-			Name:            item.GetName(),
-			SecretNamespace: nestedString(item.Object, "spec", "secret", "namespace"),
-			SecretName:      nestedString(item.Object, "spec", "secret", "name"),
-			NextOrdinal:     nestedInt64(item.Object, "status", "nextSigningCertificateOrdinal"),
-		})
-	}
-	return definitions, nil
-}
-
-func listCABundleDefinitions(ctx context.Context, dynamicClient dynamic.Interface) ([]caBundleDefinitionInfo, error) {
-	list, err := dynamicClient.Resource(caBundleDefinitionGVR).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("failed to list CABundleDefinitions: %w", err)
-	}
-
-	definitions := make([]caBundleDefinitionInfo, 0, len(list.Items))
-	for _, item := range list.Items {
-		definition := caBundleDefinitionInfo{
-			Name:               item.GetName(),
-			ConfigMapNamespace: nestedString(item.Object, "spec", "configMap", "namespace"),
-			ConfigMapName:      nestedString(item.Object, "spec", "configMap", "name"),
-			NextOrdinal:        nestedInt64(item.Object, "status", "nextCABundleOrdinal"),
+// newestByOrdinal returns the element of items with the highest instance ordinal, or nil
+// when items is empty. Instances are immutable, so the highest ordinal is the current one.
+func newestByOrdinal[T any](items []T, name func(*T) string) *T {
+	var newest *T
+	for i := range items {
+		if newest == nil || ordinalFromName(name(&items[i])) > ordinalFromName(name(newest)) {
+			newest = &items[i]
 		}
-
-		sources, _, _ := unstructured.NestedSlice(item.Object, "spec", "sources")
-		for _, raw := range sources {
-			source, ok := raw.(map[string]interface{})
-			if !ok {
-				continue
-			}
-			// Only direct SigningCertificateDefinition sources are followed. Nested
-			// CABundleDefinition sources form aggregator chains that the tests do not
-			// need to resolve transitively to observe a rotation.
-			if nestedString(source, "type") != "SigningCertificateDefinition" {
-				continue
-			}
-			if name := nestedString(source, "signingCertificateDefinition", "name"); name != "" {
-				definition.SigningCertificateDefinitionNames = append(definition.SigningCertificateDefinitionNames, name)
-			}
-		}
-		definitions = append(definitions, definition)
 	}
-	return definitions, nil
-}
-
-func listLeafCertificateDefinitions(ctx context.Context, dynamicClient dynamic.Interface) ([]leafCertificateDefinitionInfo, error) {
-	list, err := dynamicClient.Resource(leafCertificateDefinitionGVR).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("failed to list LeafCertificateDefinitions: %w", err)
-	}
-
-	definitions := make([]leafCertificateDefinitionInfo, 0, len(list.Items))
-	for _, item := range list.Items {
-		definitions = append(definitions, leafCertificateDefinitionInfo{
-			Name:                             item.GetName(),
-			SigningCertificateDefinitionName: nestedString(item.Object, "spec", "signingCertificateDefinition", "name"),
-			SecretNamespace:                  nestedString(item.Object, "spec", "secret", "namespace"),
-			SecretName:                       nestedString(item.Object, "spec", "secret", "name"),
-			NextOrdinal:                      nestedInt64(item.Object, "status", "nextLeafCertificateOrdinal"),
-		})
-	}
-	return definitions, nil
+	return newest
 }
 
 // currentSigningCertificate returns the highest-ordinal SigningCertificate instance
-// belonging to the named definition. found is false when the definition has no
-// instances yet.
-func currentSigningCertificate(ctx context.Context, dynamicClient dynamic.Interface, definitionName string) (signingCertificateInfo, bool, error) {
-	list, err := dynamicClient.Resource(signingCertificateGVR).List(ctx, metav1.ListOptions{})
+// belonging to the named definition, or nil when the definition has no instances yet.
+func currentSigningCertificate(ctx context.Context, client pkiv1client.PkiV1Interface, definitionName string) (*pkiv1.SigningCertificate, error) {
+	list, err := client.SigningCertificates().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return signingCertificateInfo{}, false, fmt.Errorf("failed to list SigningCertificates: %w", err)
+		return nil, fmt.Errorf("failed to list SigningCertificates: %w", err)
 	}
-
-	var newest signingCertificateInfo
-	found := false
-	for _, item := range list.Items {
-		if nestedString(item.Object, "spec", "signingCertificateDefinition", "name") != definitionName {
-			continue
-		}
-		candidate := signingCertificateInfo{
-			Name:           item.GetName(),
-			DefinitionName: definitionName,
-			Thumbprint:     nestedString(item.Object, "spec", "thumbprint"),
-			Algorithm:      nestedString(item.Object, "spec", "algorithm"),
-			Ordinal:        ordinalFromName(item.GetName()),
-		}
-		if !found || candidate.Ordinal > newest.Ordinal {
-			newest = candidate
-			found = true
-		}
-	}
-	return newest, found, nil
+	owned := slices.DeleteFunc(list.Items, func(sc pkiv1.SigningCertificate) bool {
+		return sc.Spec.SigningCertificateDefinition.Name != definitionName
+	})
+	return newestByOrdinal(owned, func(sc *pkiv1.SigningCertificate) string { return sc.Name }), nil
 }
 
-// currentCABundle returns the highest-ordinal CABundle instance for the named definition.
-func currentCABundle(ctx context.Context, dynamicClient dynamic.Interface, definitionName string) (caBundleInfo, bool, error) {
-	list, err := dynamicClient.Resource(caBundleGVR).List(ctx, metav1.ListOptions{})
+// currentCABundle returns the highest-ordinal CABundle instance for the named definition,
+// or nil when the definition has no instances yet.
+func currentCABundle(ctx context.Context, client pkiv1client.PkiV1Interface, definitionName string) (*pkiv1.CABundle, error) {
+	list, err := client.CABundles().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return caBundleInfo{}, false, fmt.Errorf("failed to list CABundles: %w", err)
+		return nil, fmt.Errorf("failed to list CABundles: %w", err)
 	}
-
-	var newest caBundleInfo
-	found := false
-	for _, item := range list.Items {
-		if nestedString(item.Object, "spec", "caBundleDefinition", "name") != definitionName {
-			continue
-		}
-		candidate := caBundleInfo{
-			Name:           item.GetName(),
-			DefinitionName: definitionName,
-			Thumbprint:     nestedString(item.Object, "spec", "thumbprint"),
-			Ordinal:        ordinalFromName(item.GetName()),
-		}
-
-		thumbprints, _, _ := unstructured.NestedSlice(item.Object, "spec", "certificateThumbprints")
-		for _, raw := range thumbprints {
-			entry, ok := raw.(map[string]interface{})
-			if !ok {
-				continue
-			}
-			if thumbprint := nestedString(entry, "thumbprint"); thumbprint != "" {
-				candidate.CertificateThumbprints = append(candidate.CertificateThumbprints, thumbprint)
-			}
-		}
-
-		if !found || candidate.Ordinal > newest.Ordinal {
-			newest = candidate
-			found = true
-		}
-	}
-	return newest, found, nil
+	owned := slices.DeleteFunc(list.Items, func(cb pkiv1.CABundle) bool {
+		return cb.Spec.CABundleDefinition.Name != definitionName
+	})
+	return newestByOrdinal(owned, func(cb *pkiv1.CABundle) string { return cb.Name }), nil
 }
 
 // currentLeafCertificate returns the highest-ordinal LeafCertificate instance for the
-// named definition.
-func currentLeafCertificate(ctx context.Context, dynamicClient dynamic.Interface, definitionName string) (leafCertificateInfo, bool, error) {
-	list, err := dynamicClient.Resource(leafCertificateGVR).List(ctx, metav1.ListOptions{})
+// named definition, or nil when the definition has no instances yet.
+func currentLeafCertificate(ctx context.Context, client pkiv1client.PkiV1Interface, definitionName string) (*pkiv1.LeafCertificate, error) {
+	list, err := client.LeafCertificates().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return leafCertificateInfo{}, false, fmt.Errorf("failed to list LeafCertificates: %w", err)
+		return nil, fmt.Errorf("failed to list LeafCertificates: %w", err)
 	}
+	owned := slices.DeleteFunc(list.Items, func(lc pkiv1.LeafCertificate) bool {
+		return lc.Spec.LeafCertificateDefinition.Name != definitionName
+	})
+	return newestByOrdinal(owned, func(lc *pkiv1.LeafCertificate) string { return lc.Name }), nil
+}
 
-	var newest leafCertificateInfo
-	found := false
-	for _, item := range list.Items {
-		if nestedString(item.Object, "spec", "leafCertificateDefinition", "name") != definitionName {
-			continue
-		}
-		candidate := leafCertificateInfo{
-			Name:                         item.GetName(),
-			DefinitionName:               definitionName,
-			Thumbprint:                   nestedString(item.Object, "spec", "thumbprint"),
-			IssuerThumbprint:             nestedString(item.Object, "spec", "issuer", "thumbprint"),
-			IssuerSigningCertificateName: nestedString(item.Object, "spec", "issuer", "signingCertificate", "name"),
-			Ordinal:                      ordinalFromName(item.GetName()),
-		}
-		if !found || candidate.Ordinal > newest.Ordinal {
-			newest = candidate
-			found = true
-		}
+// caBundleThumbprints flattens the certificate thumbprints of a CABundle so assertions and
+// failure messages can treat the bundle as the set of certificates it carries.
+func caBundleThumbprints(caBundle *pkiv1.CABundle) []string {
+	thumbprints := make([]string, 0, len(caBundle.Spec.CertificateThumbprints))
+	for _, certificate := range caBundle.Spec.CertificateThumbprints {
+		thumbprints = append(thumbprints, certificate.Thumbprint)
 	}
-	return newest, found, nil
+	return thumbprints
 }
 
 // resolveRotationChain finds the Definition resources backing target and checks that they
 // form a chain: the CABundleDefinition sources the signer and the LeafCertificateDefinition
 // names it as its issuer. Every missing or mismatched piece is reported in one error.
-func resolveRotationChain(ctx context.Context, dynamicClient dynamic.Interface, target rotationTargetRefs) (rotationChain, error) {
-	signers, err := listSigningCertificateDefinitions(ctx, dynamicClient)
+func resolveRotationChain(ctx context.Context, client pkiv1client.PkiV1Interface, target rotationTargetRefs) (rotationChain, error) {
+	signers, err := client.SigningCertificateDefinitions().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return rotationChain{}, err
+		return rotationChain{}, fmt.Errorf("failed to list SigningCertificateDefinitions: %w", err)
 	}
-	caBundles, err := listCABundleDefinitions(ctx, dynamicClient)
+	caBundles, err := client.CABundleDefinitions().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return rotationChain{}, err
+		return rotationChain{}, fmt.Errorf("failed to list CABundleDefinitions: %w", err)
 	}
-	leaves, err := listLeafCertificateDefinitions(ctx, dynamicClient)
+	leaves, err := client.LeafCertificateDefinitions().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return rotationChain{}, err
+		return rotationChain{}, fmt.Errorf("failed to list LeafCertificateDefinitions: %w", err)
 	}
 
 	var chain rotationChain
 	var problems []string
 
-	signerIdx := slices.IndexFunc(signers, func(s signingCertificateDefinitionInfo) bool {
-		return s.SecretNamespace == target.SignerSecret.Namespace && s.SecretName == target.SignerSecret.Name
+	signerIdx := slices.IndexFunc(signers.Items, func(s pkiv1.SigningCertificateDefinition) bool {
+		return s.Spec.Secret.Namespace == target.SignerSecret.Namespace && s.Spec.Secret.Name == target.SignerSecret.Name
 	})
 	if signerIdx < 0 {
 		problems = append(problems, fmt.Sprintf("no SigningCertificateDefinition for Secret %s/%s",
 			target.SignerSecret.Namespace, target.SignerSecret.Name))
 	} else {
-		chain.Signer = signers[signerIdx]
+		chain.Signer = &signers.Items[signerIdx]
 	}
 
-	caBundleIdx := slices.IndexFunc(caBundles, func(c caBundleDefinitionInfo) bool {
-		return c.ConfigMapNamespace == target.CABundleConfigMap.Namespace && c.ConfigMapName == target.CABundleConfigMap.Name
+	caBundleIdx := slices.IndexFunc(caBundles.Items, func(c pkiv1.CABundleDefinition) bool {
+		return c.Spec.ConfigMap.Namespace == target.CABundleConfigMap.Namespace && c.Spec.ConfigMap.Name == target.CABundleConfigMap.Name
 	})
 	switch {
 	case caBundleIdx < 0:
 		problems = append(problems, fmt.Sprintf("no CABundleDefinition for ConfigMap %s/%s",
 			target.CABundleConfigMap.Namespace, target.CABundleConfigMap.Name))
-	case signerIdx >= 0 && !slices.Contains(caBundles[caBundleIdx].SigningCertificateDefinitionNames, chain.Signer.Name):
+	case signerIdx >= 0 && !sourcesSigner(&caBundles.Items[caBundleIdx], chain.Signer.Name):
 		problems = append(problems, fmt.Sprintf("CABundleDefinition %q does not source SigningCertificateDefinition %q",
-			caBundles[caBundleIdx].Name, chain.Signer.Name))
+			caBundles.Items[caBundleIdx].Name, chain.Signer.Name))
 	default:
-		chain.CABundle = caBundles[caBundleIdx]
+		chain.CABundle = &caBundles.Items[caBundleIdx]
 	}
 
-	leafIdx := slices.IndexFunc(leaves, func(l leafCertificateDefinitionInfo) bool {
-		return l.SecretNamespace == target.LeafSecret.Namespace && l.SecretName == target.LeafSecret.Name
+	leafIdx := slices.IndexFunc(leaves.Items, func(l pkiv1.LeafCertificateDefinition) bool {
+		return l.Spec.Secret.Namespace == target.LeafSecret.Namespace && l.Spec.Secret.Name == target.LeafSecret.Name
 	})
 	switch {
 	case leafIdx < 0:
 		problems = append(problems, fmt.Sprintf("no LeafCertificateDefinition for Secret %s/%s",
 			target.LeafSecret.Namespace, target.LeafSecret.Name))
-	case signerIdx >= 0 && leaves[leafIdx].SigningCertificateDefinitionName != chain.Signer.Name:
+	case signerIdx >= 0 && leaves.Items[leafIdx].Spec.SigningCertificateDefinition.Name != chain.Signer.Name:
 		problems = append(problems, fmt.Sprintf("LeafCertificateDefinition %q names signer %q, expected %q",
-			leaves[leafIdx].Name, leaves[leafIdx].SigningCertificateDefinitionName, chain.Signer.Name))
+			leaves.Items[leafIdx].Name, leaves.Items[leafIdx].Spec.SigningCertificateDefinition.Name, chain.Signer.Name))
 	default:
-		chain.Leaf = leaves[leafIdx]
+		chain.Leaf = &leaves.Items[leafIdx]
 	}
 
 	if len(problems) > 0 {
@@ -381,14 +184,28 @@ func resolveRotationChain(ctx context.Context, dynamicClient dynamic.Interface, 
 	return chain, nil
 }
 
+// sourcesSigner reports whether definition directly coalesces the named
+// SigningCertificateDefinition. Nested CABundleDefinition sources form aggregator chains
+// that the tests do not need to resolve transitively to observe a rotation.
+func sourcesSigner(definition *pkiv1.CABundleDefinition, signerName string) bool {
+	return slices.ContainsFunc(definition.Spec.Sources, func(source pkiv1.CABundleDefinitionSource) bool {
+		return source.Type == pkiv1.CABundleDefinitionSourceTypeSigningCertificateDefinition &&
+			source.SigningCertificateDefinition.Name == signerName
+	})
+}
+
 // signingCertificateDefinitionNextOrdinal returns status.nextSigningCertificateOrdinal of the
-// named SigningCertificateDefinition.
-func signingCertificateDefinitionNextOrdinal(ctx context.Context, dynamicClient dynamic.Interface, name string) (int64, error) {
-	item, err := dynamicClient.Resource(signingCertificateDefinitionGVR).Get(ctx, name, metav1.GetOptions{})
+// named SigningCertificateDefinition. A definition whose status has not been written yet
+// reports 0, which callers poll past rather than treat as an error.
+func signingCertificateDefinitionNextOrdinal(ctx context.Context, client pkiv1client.PkiV1Interface, name string) (int64, error) {
+	definition, err := client.SigningCertificateDefinitions().Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return 0, fmt.Errorf("failed to get SigningCertificateDefinition %q: %w", name, err)
 	}
-	return nestedInt64(item.Object, "status", "nextSigningCertificateOrdinal"), nil
+	if definition.Status == nil {
+		return 0, nil
+	}
+	return definition.Status.NextSigningCertificateOrdinal, nil
 }
 
 // expireCertificateSecret triggers rotation of a library-go managed certificate by setting
@@ -413,15 +230,15 @@ func expireCertificateSecret(ctx context.Context, kubeClient kubernetes.Interfac
 // definition appears that is distinct from previous and carries a different thumbprint.
 func waitForNewSigningCertificate(
 	ctx context.Context,
-	dynamicClient dynamic.Interface,
+	client pkiv1client.PkiV1Interface,
 	definitionName string,
-	previous signingCertificateInfo,
+	previous *pkiv1.SigningCertificate,
 	timeout time.Duration,
-) (signingCertificateInfo, error) {
-	var observed signingCertificateInfo
+) (*pkiv1.SigningCertificate, error) {
+	var observed *pkiv1.SigningCertificate
 	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, timeout, true, func(ctx context.Context) (bool, error) {
-		current, found, err := currentSigningCertificate(ctx, dynamicClient, definitionName)
-		if err != nil || !found {
+		current, err := currentSigningCertificate(ctx, client, definitionName)
+		if err != nil || current == nil {
 			return false, nil
 		}
 		if current.Name == previous.Name {
@@ -429,15 +246,15 @@ func waitForNewSigningCertificate(
 		}
 		// A new instance with an unset thumbprint means the controller has created the
 		// object but not yet observed the certificate; keep waiting for the digest.
-		if current.Thumbprint == "" || current.Thumbprint == previous.Thumbprint {
+		if current.Spec.Thumbprint == "" || current.Spec.Thumbprint == previous.Spec.Thumbprint {
 			return false, nil
 		}
 		observed = current
 		return true, nil
 	})
 	if err != nil {
-		return signingCertificateInfo{}, fmt.Errorf("timed out waiting for a new SigningCertificate for definition %q (previous instance %q/%s): %w",
-			definitionName, previous.Name, previous.Thumbprint, err)
+		return nil, fmt.Errorf("timed out waiting for a new SigningCertificate for definition %q (previous instance %q/%s): %w",
+			definitionName, previous.Name, previous.Spec.Thumbprint, err)
 	}
 	return observed, nil
 }
@@ -446,27 +263,25 @@ func waitForNewSigningCertificate(
 // lists the given certificate thumbprint.
 func waitForCABundleContainingThumbprint(
 	ctx context.Context,
-	dynamicClient dynamic.Interface,
+	client pkiv1client.PkiV1Interface,
 	definitionName string,
 	thumbprint string,
 	timeout time.Duration,
-) (caBundleInfo, error) {
-	var observed caBundleInfo
+) (*pkiv1.CABundle, error) {
+	var observed *pkiv1.CABundle
 	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, timeout, true, func(ctx context.Context) (bool, error) {
-		current, found, err := currentCABundle(ctx, dynamicClient, definitionName)
-		if err != nil || !found {
+		current, err := currentCABundle(ctx, client, definitionName)
+		if err != nil || current == nil {
 			return false, nil
 		}
-		for _, candidate := range current.CertificateThumbprints {
-			if candidate == thumbprint {
-				observed = current
-				return true, nil
-			}
+		if !slices.Contains(caBundleThumbprints(current), thumbprint) {
+			return false, nil
 		}
-		return false, nil
+		observed = current
+		return true, nil
 	})
 	if err != nil {
-		return caBundleInfo{}, fmt.Errorf("timed out waiting for CABundle for definition %q to include thumbprint %s: %w",
+		return nil, fmt.Errorf("timed out waiting for CABundle for definition %q to include thumbprint %s: %w",
 			definitionName, thumbprint, err)
 	}
 	return observed, nil
@@ -476,29 +291,29 @@ func waitForCABundleContainingThumbprint(
 // appears that is distinct from previous and carries a different thumbprint.
 func waitForNewLeafCertificate(
 	ctx context.Context,
-	dynamicClient dynamic.Interface,
+	client pkiv1client.PkiV1Interface,
 	definitionName string,
-	previous leafCertificateInfo,
+	previous *pkiv1.LeafCertificate,
 	timeout time.Duration,
-) (leafCertificateInfo, error) {
-	var observed leafCertificateInfo
+) (*pkiv1.LeafCertificate, error) {
+	var observed *pkiv1.LeafCertificate
 	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, timeout, true, func(ctx context.Context) (bool, error) {
-		current, found, err := currentLeafCertificate(ctx, dynamicClient, definitionName)
-		if err != nil || !found {
+		current, err := currentLeafCertificate(ctx, client, definitionName)
+		if err != nil || current == nil {
 			return false, nil
 		}
 		if current.Name == previous.Name {
 			return false, nil
 		}
-		if current.Thumbprint == "" || current.Thumbprint == previous.Thumbprint {
+		if current.Spec.Thumbprint == "" || current.Spec.Thumbprint == previous.Spec.Thumbprint {
 			return false, nil
 		}
 		observed = current
 		return true, nil
 	})
 	if err != nil {
-		return leafCertificateInfo{}, fmt.Errorf("timed out waiting for a new LeafCertificate for definition %q (previous instance %q/%s): %w",
-			definitionName, previous.Name, previous.Thumbprint, err)
+		return nil, fmt.Errorf("timed out waiting for a new LeafCertificate for definition %q (previous instance %q/%s): %w",
+			definitionName, previous.Name, previous.Spec.Thumbprint, err)
 	}
 	return observed, nil
 }
@@ -508,9 +323,9 @@ func waitForNewLeafCertificate(
 func logChain(chain rotationChain) {
 	e2e.Logf("  rotation chain:")
 	e2e.Logf("    SigningCertificateDefinition %q -> secret %s/%s",
-		chain.Signer.Name, chain.Signer.SecretNamespace, chain.Signer.SecretName)
+		chain.Signer.Name, chain.Signer.Spec.Secret.Namespace, chain.Signer.Spec.Secret.Name)
 	e2e.Logf("    CABundleDefinition           %q -> configmap %s/%s",
-		chain.CABundle.Name, chain.CABundle.ConfigMapNamespace, chain.CABundle.ConfigMapName)
+		chain.CABundle.Name, chain.CABundle.Spec.ConfigMap.Namespace, chain.CABundle.Spec.ConfigMap.Name)
 	e2e.Logf("    LeafCertificateDefinition    %q -> secret %s/%s",
-		chain.Leaf.Name, chain.Leaf.SecretNamespace, chain.Leaf.SecretName)
+		chain.Leaf.Name, chain.Leaf.Spec.Secret.Namespace, chain.Leaf.Spec.Secret.Name)
 }
