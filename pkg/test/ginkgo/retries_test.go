@@ -641,3 +641,51 @@ func TestAggressiveRetryStrategy_DurationPolicy_NoSubsequentAttemptLaunched(t *t
 		t.Errorf("expected RetryOutcomeDurationPolicyFail, got %d", outcome)
 	}
 }
+
+func TestReplacedFailingFiltersByPointerNotName(t *testing.T) {
+	dup1 := &testCase{name: "duplicate failure", failed: true}
+	dup2 := &testCase{name: "duplicate failure", failed: true}
+	other := &testCase{name: "other failure", failed: true}
+
+	tests := []*testCase{dup1, dup2, other}
+	failing := []*testCase{dup1, dup2, other}
+
+	rollup := &testCase{name: "duplicate failure", failed: true}
+	replacedFailing := map[*testCase]bool{}
+
+	for i, t := range tests {
+		if t.name == "duplicate failure" {
+			replacedFailing[t] = true
+			tests[i] = rollup
+			break
+		}
+	}
+
+	var filteredFailing []*testCase
+	for _, t := range failing {
+		if replacedFailing[t] {
+			continue
+		}
+		filteredFailing = append(filteredFailing, t)
+	}
+	failing = filteredFailing
+	failing = append(failing, rollup)
+
+	if len(tests) != 3 {
+		t.Errorf("expected tests=3, got %d", len(tests))
+	}
+	if len(failing) != 3 {
+		t.Errorf("expected failing=3 (dup2 + other + rollup), got %d", len(failing))
+	}
+
+	failNames := map[string]int{}
+	for _, f := range failing {
+		failNames[f.name]++
+	}
+	if failNames["duplicate failure"] != 2 {
+		t.Errorf("expected 2 'duplicate failure' entries in failing (unreplaced dup + rollup), got %d", failNames["duplicate failure"])
+	}
+	if failNames["other failure"] != 1 {
+		t.Errorf("expected 1 'other failure' entry in failing, got %d", failNames["other failure"])
+	}
+}

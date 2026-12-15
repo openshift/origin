@@ -1120,7 +1120,7 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 	var finalFlaky []string
 	var finalSkipped []string
 	var stillFailing []*testCase
-	replacedFailing := sets.NewString()
+	replacedFailing := map[*testCase]bool{}
 
 	for testName, attempts := range testAttempts {
 		// Use the retry strategy to determine the outcome
@@ -1146,21 +1146,21 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 			// Replace original failed test with rollup test
 			for i, t := range tests {
 				if t.name == testName {
+					replacedFailing[t] = true
 					tests[i] = rollupTest
 					break
 				}
 			}
-			replacedFailing.Insert(testName)
 			stillFailing = append(stillFailing, rollupTest)
 		}
 	}
 
 	// Remove flaky and replaced-by-rollup tests from failing list
-	if len(finalFlaky) > 0 || replacedFailing.Len() > 0 {
+	if len(finalFlaky) > 0 || len(replacedFailing) > 0 {
 		var filteredFailing []*testCase
 	filterLoop:
 		for _, t := range failing {
-			if replacedFailing.Has(t.name) {
+			if replacedFailing[t] {
 				continue filterLoop
 			}
 			for _, f := range finalFlaky {
