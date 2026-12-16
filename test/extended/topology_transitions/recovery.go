@@ -17,13 +17,15 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/uuid"
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/util/retry"
 )
 
 const (
-	recoverySuite = "openshift/topology-transitions/recovery"
-	workersReady  = "WorkerCapableNodesReady"
+	recoverySuite            = "openshift/topology-transitions/recovery"
+	workersReady             = "WorkerCapableNodesReady"
+	recoveryCordonAnnotation = "e2e.openshift.io/topology-recovery-cordon"
 )
 
 func supportsRecoveryTarget(target transitionTarget) bool {
@@ -49,16 +51,22 @@ func registerRecoveryTest(target transitionTarget) {
 			before := captureControlPlane(ctx, oc, factory, definition.SourceNodes.ControlPlaneNodes)
 			nodes := oc.AdminKubeClient().CoreV1().Nodes()
 			worker := selectRecoveryWorker(ctx, nodes)
+			cordonOwner := string(uuid.NewUUID())
 
 			// The update may take effect even if the API response is lost.
 			restored := false
 			g.DeferCleanup(func(ctx g.SpecContext) {
 				if !restored {
-					o.Expect(restoreRecoveryWorker(ctx, nodes, worker)).To(o.Succeed(), "failed to restore the worker's schedulability")
+					o.Expect(restoreRecoveryWorker(ctx, nodes, worker, cordonOwner)).To(o.Succeed(), "failed to restore the worker's schedulability")
 				}
 			}, g.NodeTimeout(time.Minute))
 
 			g.By("cordoning one dedicated worker without evicting workloads")
+			// Record ownership and cordon the node in the same resource-versioned update.
+			if worker.Annotations == nil {
+				worker.Annotations = map[string]string{}
+			}
+			worker.Annotations[recoveryCordonAnnotation] = cordonOwner
 			worker.Spec.Unschedulable = true
 			_, err := nodes.Update(ctx, worker, metav1.UpdateOptions{})
 			o.Expect(err).NotTo(o.HaveOccurred(), "failed to cordon the selected worker")
@@ -116,7 +124,7 @@ func registerRecoveryTest(target transitionTarget) {
 			}).WithContext(ctx).WithTimeout(10 * time.Minute).WithPolling(5 * time.Second).Should(o.Succeed())
 
 			g.By("restoring worker schedulability and waiting for the same request to complete")
-			o.Expect(restoreRecoveryWorker(ctx, nodes, worker)).To(o.Succeed())
+			o.Expect(restoreRecoveryWorker(ctx, nodes, worker, cordonOwner)).To(o.Succeed())
 			restored = true
 			o.Eventually(func() error {
 				infra, err := getInfrastructure(ctx, oc)
@@ -145,15 +153,16 @@ func selectRecoveryWorker(ctx context.Context, nodes coreclient.NodeInterface) *
 	for i := range list.Items {
 		node := &list.Items[i]
 		_, arbiter := node.Labels["node-role.kubernetes.io/arbiter"]
-		if !arbiter && !isControlPlaneNode(node.Labels) && !node.Spec.Unschedulable && nodeIsReady(*node) {
+		_, hasCordonOwner := node.Annotations[recoveryCordonAnnotation]
+		if !arbiter && !hasCordonOwner && !isControlPlaneNode(node.Labels) && !node.Spec.Unschedulable && nodeIsReady(*node) {
 			workers = append(workers, node)
 		}
 	}
-	o.Expect(workers).To(o.HaveLen(2), "recovery requires two Ready, schedulable, dedicated workers")
+	o.Expect(workers).To(o.HaveLen(2), "recovery requires two Ready, schedulable, dedicated workers without a recovery cordon marker")
 	return workers[0]
 }
 
-func restoreRecoveryWorker(ctx context.Context, nodes coreclient.NodeInterface, original *corev1.Node) error {
+func restoreRecoveryWorker(ctx context.Context, nodes coreclient.NodeInterface, original *corev1.Node, cordonOwner string) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		current, err := nodes.Get(ctx, original.Name, metav1.GetOptions{})
 		if err != nil {
@@ -162,9 +171,10 @@ func restoreRecoveryWorker(ctx context.Context, nodes coreclient.NodeInterface, 
 		if current.UID != original.UID {
 			return fmt.Errorf("worker %s was replaced; refusing to modify its replacement", original.Name)
 		}
-		if !current.Spec.Unschedulable {
+		if owner, ok := current.Annotations[recoveryCordonAnnotation]; !ok || owner != cordonOwner {
 			return nil
 		}
+		delete(current.Annotations, recoveryCordonAnnotation)
 		current.Spec.Unschedulable = false
 		_, err = nodes.Update(ctx, current, metav1.UpdateOptions{})
 		return err
