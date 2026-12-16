@@ -374,19 +374,18 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 		o.Expect(err).NotTo(o.HaveOccurred())
 		originalPolicy = network.Spec.NetworkObservability.InstallationPolicy
 
+		// DeferCleanup runs LIFO: register policy restore first so it runs last.
 		g.DeferCleanup(func(cleanupCtx context.Context) {
-			g.By("restoring original installationPolicy and waiting for NetObserv to recover")
-			restorePolicy := originalPolicy
-			if restorePolicy == "" {
-				restorePolicy = configv1.NetworkObservabilityInstallAndEnable
-			}
-			netConfigApply := applyconfigv1.Network(clusterConfig).WithSpec(
-				applyconfigv1.NetworkSpec().WithNetworkObservability(
-					applyconfigv1.NetworkObservabilitySpec().WithInstallationPolicy(restorePolicy),
-				),
-			)
-			_, err := oc.AdminConfigClient().ConfigV1().Networks().Apply(cleanupCtx, netConfigApply,
-				metav1.ApplyOptions{FieldManager: netobservFieldManager, Force: true})
+			g.By("restoring original installationPolicy")
+			err := netobservSetPolicy(cleanupCtx, oc, originalPolicy)
+			o.Expect(err).NotTo(o.HaveOccurred())
+		})
+		g.DeferCleanup(func(cleanupCtx context.Context) {
+			g.By("clearing installed condition and re-applying InstallAndEnable to trigger a fresh install")
+			o.Expect(netobservUpdateDeploymentCondition(cleanupCtx, oc, nil)).To(o.Succeed())
+			err := netobservSetPolicy(cleanupCtx, oc, "")
+			o.Expect(err).NotTo(o.HaveOccurred())
+			err = netobservSetPolicy(cleanupCtx, oc, configv1.NetworkObservabilityInstallAndEnable)
 			o.Expect(err).NotTo(o.HaveOccurred())
 
 			verifyNetObservHealthy(cleanupCtx, oc.AdminKubeClient())
