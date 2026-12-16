@@ -20,7 +20,7 @@ import (
 const netobservInstalledCondition = "NetworkObservabilityInstalledByCNO"
 
 // This test requires a preinstalled NetObserv operator and manipulates the default catalog.
-var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Serial][Skipped:Disconnected]", g.Serial, func() {
+var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Serial]", g.Serial, func() {
 	oc := exutil.NewCLIWithoutNamespace("netobserv-timeout-e2e")
 
 	g.BeforeEach(func(ctx context.Context) {
@@ -49,6 +49,16 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 		hub, err := oc.AdminConfigClient().ConfigV1().OperatorHubs().Get(ctx, clusterConfig, metav1.GetOptions{})
 		o.Expect(err).NotTo(o.HaveOccurred())
 		// Independent cleanup callbacks ensure configuration is restored even if a step fails.
+		// DeferCleanup runs LIFO: the first registered callback runs last.
+		// Order of execution: restore hub sources → clear condition → restore policy → wait for settle.
+		g.DeferCleanup(func(cleanupCtx context.Context) {
+			g.By("waiting for NetObserv install to settle after policy restore")
+			o.Eventually(cleanupCtx, func() (string, error) {
+				return netobservDeploymentReason(cleanupCtx, oc)
+			}, 25*time.Minute, 15*time.Second).Should(
+				o.Or(o.Equal("Installed"), o.Equal("OperatorInstallFailed"), o.BeEmpty()),
+				"NetObserv install should settle to Installed, OperatorInstallFailed, or no condition")
+		}, g.NodeTimeout(26*time.Minute))
 		g.DeferCleanup(func(cleanupCtx context.Context) error {
 			return netobservSetPolicy(cleanupCtx, oc, network.Spec.NetworkObservability.InstallationPolicy)
 		}, g.NodeTimeout(time.Minute))
@@ -244,7 +254,7 @@ func netobservSetPolicy(ctx context.Context, oc *exutil.CLI, policy configv1.Net
 }
 
 func netobservSetDefaultSourcesDisabled(ctx context.Context, oc *exutil.CLI, disabled bool) error {
-	patch := []byte(fmt.Sprintf(`{"spec":{"disableAllDefaultSources":%t}}`, disabled))
+	patch := fmt.Appendf(nil, `{"spec":{"disableAllDefaultSources":%t}}`, disabled)
 	_, err := oc.AdminConfigClient().ConfigV1().OperatorHubs().Patch(ctx, clusterConfig, types.MergePatchType, patch, metav1.PatchOptions{})
 	return err
 }
