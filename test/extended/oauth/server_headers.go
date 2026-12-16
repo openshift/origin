@@ -40,7 +40,7 @@ var _ = g.Describe("[sig-auth][Feature:OAuthServer] [Headers][apigroup:route.ope
 	})
 
 	g.DescribeTable("expected headers returned from the",
-		func(path string) {
+		func(path string, expectedExpires string) {
 			checkUrl, err := url.Parse(oauthServerAddr)
 			o.Expect(err).ToNot(o.HaveOccurred())
 			checkUrl.Path = path
@@ -57,7 +57,7 @@ var _ = g.Describe("[sig-auth][Feature:OAuthServer] [Headers][apigroup:route.ope
 				// security related headers that we really care about, should not change
 				"Cache-Control":          "no-cache, no-store, max-age=0, must-revalidate",
 				"Pragma":                 "no-cache",
-				"Expires":                "0",
+				"Expires":                expectedExpires,
 				"Referrer-Policy":        "strict-origin-when-cross-origin",
 				"X-Frame-Options":        "DENY",
 				"X-Content-Type-Options": "nosniff",
@@ -78,10 +78,11 @@ var _ = g.Describe("[sig-auth][Feature:OAuthServer] [Headers][apigroup:route.ope
 				resp.Header.Del(h)
 			}
 
-			// tolerate additional header set by osin library code
-			expires := resp.Header["Expires"]
-			if len(expires) == 2 && expires[1] == "Fri, 01 Jan 1990 00:00:00 GMT" {
-				resp.Header["Expires"] = expires[:1]
+			// TODO: drop once openshift/oauth-server#296 is in every payload under test.
+			// Before it, osin appended its own value on top of the middleware's "0".
+			if expires := resp.Header["Expires"]; len(expires) == 2 &&
+				expires[0] == "0" && expires[1] == "Fri, 01 Jan 1990 00:00:00 GMT" {
+				resp.Header["Expires"] = expires[1:]
 			}
 
 			// deduplicate headers (osin library code adds some duplicates)
@@ -91,14 +92,16 @@ var _ = g.Describe("[sig-auth][Feature:OAuthServer] [Headers][apigroup:route.ope
 
 			o.Expect(resp.Header).To(o.Equal(allHeaders))
 		},
-		g.Entry("root URL", "/"),
-		g.Entry("login URL for when there is only one IDP", "/login"),
-		g.Entry("login URL for the bootstrap IDP", "/login/kube:admin"),
-		g.Entry("login URL for the allow all IDP", "/login/anypassword"),
-		g.Entry("logout URL", "/logout"),
-		g.Entry("token URL", "/oauth/token"),
-		g.Entry("authorize URL", "/oauth/authorize"),
-		g.Entry("grant URL", "/oauth/authorize/approve"),
-		g.Entry("token request URL", "/oauth/token/request"),
+		// the standard headers middleware sets "0" on every response; only the osin-backed
+		// handlers replace it with osin's own value
+		g.Entry("root URL", "/", "0"),
+		g.Entry("login URL for when there is only one IDP", "/login", "0"),
+		g.Entry("login URL for the bootstrap IDP", "/login/kube:admin", "0"),
+		g.Entry("login URL for the allow all IDP", "/login/anypassword", "0"),
+		g.Entry("logout URL", "/logout", "0"),
+		g.Entry("token URL", "/oauth/token", "Fri, 01 Jan 1990 00:00:00 GMT"),
+		g.Entry("authorize URL", "/oauth/authorize", "Fri, 01 Jan 1990 00:00:00 GMT"),
+		g.Entry("grant URL", "/oauth/authorize/approve", "0"),
+		g.Entry("token request URL", "/oauth/token/request", "0"),
 	)
 })
