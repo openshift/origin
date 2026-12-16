@@ -56,6 +56,10 @@ func TestRegisteredTestsDataFile(t *testing.T) {
 	withSuites := newRegistrySpec("[sig-node] a", []string{"Serial", "Conformance"}, "/vendor/framework.go:10", "/test/e2e/node/a.go:42")
 	noSuites := newRegistrySpec("[sig-node] b", nil)
 	binary := newRegisteredBinary(withSuites, noSuites)
+	binary.ListedWith = map[*extensions.ExtensionTestSpec]string{
+		withSuites: extensions.ListedWithBoth,
+		noSuites:   extensions.ListedWithDummyKubeconfig,
+	}
 	failed := &extensions.RegisteredBinary{ImageTag: "broken", Err: errors.New("boom")}
 
 	membership := map[*extensions.ExtensionTestSpec][]string{
@@ -80,6 +84,7 @@ func TestRegisteredTestsDataFile(t *testing.T) {
 		"EnvironmentSelectorExclude": `topology=="External"`,
 		"CodeLocation":               "/test/e2e/node/a.go:42",
 		"Suites":                     `["kubernetes/conformance","openshift/conformance"]`,
+		"ListedWith":                 "both",
 		"ImageTag":                   "hyperkube",
 		"BinaryPath":                 "/usr/bin/k8s-tests-ext.gz",
 		"ImageDigest":                "sha256:abc",
@@ -93,6 +98,7 @@ func TestRegisteredTestsDataFile(t *testing.T) {
 	assert.Equal(t, "[]", dataFile.Rows[1]["Labels"])
 	assert.Equal(t, "[]", dataFile.Rows[1]["Suites"])
 	assert.Equal(t, "", dataFile.Rows[1]["CodeLocation"])
+	assert.Equal(t, "dummy-kubeconfig", dataFile.Rows[1]["ListedWith"])
 }
 
 func TestRegisteredBinariesDataFile(t *testing.T) {
@@ -100,8 +106,10 @@ func TestRegisteredBinariesDataFile(t *testing.T) {
 	b := newRegistrySpec("b", nil)
 	forward := newRegisteredBinary(a, b)
 	reversed := newRegisteredBinary(b, a)
+	forward.NoKubeconfigTestCount = 1
+	forward.DummyKubeconfigTestCount = 2
 	empty := newRegisteredBinary()
-	empty.UsedDummyKubeconfig = true
+	empty.NoKubeconfigErr = errors.New("panic: KUBECONFIG is empty")
 	failed := &extensions.RegisteredBinary{ImageTag: "broken", BinaryPath: "/usr/bin/broken-tests-ext.gz", Err: errors.New("boom")}
 
 	dataFile := registeredBinariesDataFile([]*extensions.RegisteredBinary{forward, reversed, empty, failed})
@@ -118,8 +126,10 @@ func TestRegisteredBinariesDataFile(t *testing.T) {
 	assert.NotEqual(t, dataFile.Rows[0]["TestNamesHash"], dataFile.Rows[2]["TestNamesHash"])
 	assert.Equal(t, "openshift:payload:hyperkube", dataFile.Rows[0]["Component"])
 	assert.Equal(t, "v1.1", dataFile.Rows[0]["APIVersion"])
-	assert.Equal(t, "false", dataFile.Rows[0]["UsedDummyKubeconfig"])
+	assert.Equal(t, "1", dataFile.Rows[0]["NoKubeconfigTestCount"])
+	assert.Equal(t, "2", dataFile.Rows[0]["DummyKubeconfigTestCount"])
 	assert.Equal(t, "", dataFile.Rows[0]["ListError"])
+	assert.Equal(t, "", dataFile.Rows[0]["NoKubeconfigError"])
 
 	var suites []registeredSuite
 	require.NoError(t, json.Unmarshal([]byte(dataFile.Rows[0]["InfoSuites"]), &suites))
@@ -130,7 +140,8 @@ func TestRegisteredBinariesDataFile(t *testing.T) {
 	}}, suites)
 
 	assert.Equal(t, "0", dataFile.Rows[2]["TestCount"])
-	assert.Equal(t, "true", dataFile.Rows[2]["UsedDummyKubeconfig"])
+	assert.Equal(t, "panic: KUBECONFIG is empty", dataFile.Rows[2]["NoKubeconfigError"])
+	assert.Equal(t, "", dataFile.Rows[2]["ListError"], "one failed listing is not a failure of the binary")
 
 	assert.Equal(t, "0", dataFile.Rows[3]["TestCount"])
 	assert.Equal(t, "boom", dataFile.Rows[3]["ListError"])
@@ -171,6 +182,15 @@ func TestRecordOTERegistry(t *testing.T) {
 			var dataFile dataloader.DataFile
 			require.NoError(t, json.Unmarshal(content, &dataFile))
 			assert.Equal(t, "ote_registered_tests", dataFile.TableName)
+		})
+	}
+}
+
+func TestShouldRecordRegistryTests(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "false": false, "0": false, "true": true, "1": true, "tru": false} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv(recordRegistryEnvVar, value)
+			assert.Equal(t, want, shouldRecordRegistryTests())
 		})
 	}
 }

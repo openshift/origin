@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -18,9 +19,9 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
-// registryDummyKubeconfig is used when a binary refuses to list without a kubeconfig. It carries no
-// credentials and points at a port nothing listens on, so a binary that does try to reach the cluster
-// fails fast instead of tailoring its list to the cluster under test.
+// registryDummyKubeconfig carries no credentials and points at a port nothing listens on. Some
+// binaries refuse to list, or silently register fewer tests, without a kubeconfig; this satisfies
+// them without letting any binary tailor its list to the cluster under test.
 const registryDummyKubeconfig = `apiVersion: v1
 kind: Config
 clusters:
@@ -43,6 +44,17 @@ users:
 // CI build cluster.
 var registryStrippedEnv = []string{"KUBECONFIG", "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT"}
 
+// registryListTimeout bounds each list attempt. The process is killed when it expires, because this
+// runs before any tests and a hung binary must not stall the job.
+var registryListTimeout = 5 * time.Minute
+
+// Values of RegisteredBinary.ListedWith, recording which listing a test appeared in.
+const (
+	ListedWithBoth            = "both"
+	ListedWithNoKubeconfig    = "no-kubeconfig"
+	ListedWithDummyKubeconfig = "dummy-kubeconfig"
+)
+
 // RegisteredBinary is the full list of tests one extension binary registers, independent of the
 // environment openshift-tests is running in.
 type RegisteredBinary struct {
@@ -52,62 +64,79 @@ type RegisteredBinary struct {
 	ImageDigest   string
 	ReleaseImage  string
 	Info          *Extension
-	Specs         ExtensionTestSpecs
-	// UsedDummyKubeconfig is set when listing only succeeded with registryDummyKubeconfig.
-	UsedDummyKubeconfig bool
-	Err                 error
+	// Specs is the union of the listings with no kubeconfig and with registryDummyKubeconfig.
+	Specs ExtensionTestSpecs
+	// ListedWith records, for each spec, which listing it appeared in.
+	ListedWith               map[*ExtensionTestSpec]string
+	NoKubeconfigTestCount    int
+	DummyKubeconfigTestCount int
+	NoKubeconfigErr          error
+	DummyKubeconfigErr       error
+	// Err is set when the binary could not be listed at all.
+	Err error
 }
 
-// ListRegisteredTests lists every test each binary registers, without environment flags or a
-// kubeconfig. Failures are recorded per binary rather than returned, so one broken binary doesn't
-// hide the rest of the registry.
+// ListRegisteredTests lists every test each binary registers. Every binary is listed twice with no
+// environment flags, once with no kubeconfig and once with a credential-free dummy kubeconfig, and
+// the union is kept: some binaries register more without a cluster, others only with a kubeconfig.
+// Failures are recorded per binary rather than returned, so one broken binary doesn't hide the rest
+// of the registry, and every binary gets a result even if the context ends first.
 func (binaries TestBinaries) ListRegisteredTests(ctx context.Context, parallelism int) []*RegisteredBinary {
-	var (
-		results []*RegisteredBinary
-		mu      sync.Mutex
-		wg      sync.WaitGroup
-		jobCh   = make(chan *TestBinary)
-	)
+	results := make([]*RegisteredBinary, len(binaries))
+	for i, binary := range binaries {
+		results[i] = &RegisteredBinary{
+			ImageTag:      binary.imageTag,
+			BinaryPath:    binary.SourceBinaryPath(),
+			ImagePullSpec: binary.imagePullSpec,
+			ImageDigest:   ImageDigest(binary.imagePullSpec),
+			ReleaseImage:  binary.releaseImage,
+		}
+	}
 
+	kubeconfig, cleanup, kubeconfigErr := writeRegistryDummyKubeconfig()
+	defer cleanup()
+	if kubeconfigErr != nil {
+		logrus.WithError(kubeconfigErr).Warn("Unable to write the dummy kubeconfig, listing registered tests without one only")
+	}
+
+	var (
+		wg    sync.WaitGroup
+		jobCh = make(chan int)
+	)
 	go func() {
 		defer close(jobCh)
-		for _, binary := range binaries {
+		for i := range binaries {
 			select {
 			case <-ctx.Done():
 				return
-			case jobCh <- binary:
+			case jobCh <- i:
 			}
 		}
 	}()
-
-	for i := 0; i < parallelism; i++ {
+	for w := 0; w < parallelism; w++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for binary := range jobCh {
-				result := &RegisteredBinary{
-					ImageTag:      binary.imageTag,
-					BinaryPath:    binary.SourceBinaryPath(),
-					ImagePullSpec: binary.imagePullSpec,
-					ImageDigest:   ImageDigest(binary.imagePullSpec),
-					ReleaseImage:  binary.releaseImage,
+			for i := range jobCh {
+				if ctx.Err() != nil {
+					continue
 				}
-				result.Info, result.Err = binary.Info(ctx)
-				if result.Err == nil {
-					result.Specs, result.UsedDummyKubeconfig, result.Err = binary.ListRegisteredTests(ctx)
-				}
-				if result.Err != nil {
-					logrus.WithError(result.Err).WithField("binary", filepath.Base(binary.binaryPath)).Warn("Failed to list registered tests")
-				}
-				mu.Lock()
-				results = append(results, result)
-				mu.Unlock()
+				binaries[i].listRegistered(ctx, results[i], kubeconfig, kubeconfigErr)
 			}
 		}()
 	}
 	wg.Wait()
 
-	sort.Slice(results, func(i, j int) bool {
+	for i, result := range results {
+		if result.Info == nil && result.Err == nil {
+			result.Err = fmt.Errorf("not listed before the registry deadline: %w", ctx.Err())
+		}
+		if result.Err != nil {
+			logrus.WithError(result.Err).WithField("binary", filepath.Base(binaries[i].binaryPath)).Warn("Failed to list registered tests")
+		}
+	}
+
+	sort.SliceStable(results, func(i, j int) bool {
 		if results[i].ImageTag != results[j].ImageTag {
 			return results[i].ImageTag < results[j].ImageTag
 		}
@@ -116,43 +145,95 @@ func (binaries TestBinaries) ListRegisteredTests(ctx context.Context, parallelis
 	return results
 }
 
-// ListRegisteredTests lists every test this binary registers. It passes no environment flags, which
-// makes OTE return every spec, and runs without a kubeconfig. If the binary fails that way, it retries
-// once with a credential-free dummy kubeconfig. The returned bool reports whether the fallback was used.
-func (b *TestBinary) ListRegisteredTests(ctx context.Context) (ExtensionTestSpecs, bool, error) {
-	binName := filepath.Base(b.binaryPath)
-	binLogger := logrus.WithField("binary", binName)
-	start := time.Now()
-
-	output, err := runWithTimeout(ctx, registryListCommand(b.binaryPath, "", os.Environ()), 10*time.Minute)
-	if err == nil {
-		specs := b.parseRegisteredTests(output)
-		binLogger.Infof("Listed %d registered tests in %v", len(specs), time.Since(start))
-		return specs, false, nil
+func writeRegistryDummyKubeconfig() (string, func(), error) {
+	dir, err := os.MkdirTemp("", "ote-registry")
+	if err != nil {
+		return "", func() {}, err
 	}
-	binLogger.WithError(err).Warn("Listing registered tests without a kubeconfig failed, retrying with a dummy kubeconfig")
-
-	dir, mkErr := os.MkdirTemp("", "ote-registry")
-	if mkErr != nil {
-		return nil, false, fmt.Errorf("failed creating dummy kubeconfig dir after '%s list' failed (%v): %w", binName, err, mkErr)
+	cleanup := func() {
+		if err := os.RemoveAll(dir); err != nil {
+			logrus.WithError(err).Warnf("Failed to remove dummy kubeconfig dir %s", dir)
+		}
 	}
-	defer os.RemoveAll(dir)
-	kubeconfig := filepath.Join(dir, "kubeconfig")
-	if writeErr := os.WriteFile(kubeconfig, []byte(registryDummyKubeconfig), 0600); writeErr != nil {
-		return nil, false, fmt.Errorf("failed writing dummy kubeconfig after '%s list' failed (%v): %w", binName, err, writeErr)
+	path := filepath.Join(dir, "kubeconfig")
+	if err := os.WriteFile(path, []byte(registryDummyKubeconfig), 0600); err != nil {
+		cleanup()
+		return "", func() {}, err
 	}
-
-	fallbackOutput, fallbackErr := runWithTimeout(ctx, registryListCommand(b.binaryPath, kubeconfig, os.Environ()), 10*time.Minute)
-	if fallbackErr != nil {
-		return nil, true, fmt.Errorf("'%s list' failed without a kubeconfig (%v) and with a dummy kubeconfig: %w\nOutput: %s",
-			binName, err, fallbackErr, truncateLine(string(fallbackOutput), 2000))
-	}
-	specs := b.parseRegisteredTests(fallbackOutput)
-	binLogger.Infof("Listed %d registered tests with a dummy kubeconfig in %v", len(specs), time.Since(start))
-	return specs, true, nil
+	return path, cleanup, nil
 }
 
-func (b *TestBinary) parseRegisteredTests(output []byte) ExtensionTestSpecs {
+// listRegistered fills result with this binary's info and the union of both listings.
+func (b *TestBinary) listRegistered(ctx context.Context, result *RegisteredBinary, kubeconfig string, kubeconfigErr error) {
+	binLogger := logrus.WithField("binary", filepath.Base(b.binaryPath))
+	start := time.Now()
+
+	result.Info, result.Err = b.Info(ctx)
+	if result.Err != nil {
+		return
+	}
+
+	var noKubeconfigSpecs, dummySpecs ExtensionTestSpecs
+	noKubeconfigSpecs, result.NoKubeconfigErr = b.listRegisteredOnce(ctx, "")
+	switch {
+	case kubeconfigErr != nil:
+		result.DummyKubeconfigErr = fmt.Errorf("dummy kubeconfig unavailable: %w", kubeconfigErr)
+	case ctx.Err() != nil:
+		result.DummyKubeconfigErr = ctx.Err()
+	default:
+		dummySpecs, result.DummyKubeconfigErr = b.listRegisteredOnce(ctx, kubeconfig)
+	}
+	result.NoKubeconfigTestCount = len(noKubeconfigSpecs)
+	result.DummyKubeconfigTestCount = len(dummySpecs)
+
+	if result.NoKubeconfigErr != nil && result.DummyKubeconfigErr != nil {
+		result.Err = errors.Join(
+			fmt.Errorf("without a kubeconfig: %w", result.NoKubeconfigErr),
+			fmt.Errorf("with a dummy kubeconfig: %w", result.DummyKubeconfigErr))
+		return
+	}
+	result.Specs, result.ListedWith = unionRegisteredSpecs(noKubeconfigSpecs, dummySpecs)
+	binLogger.Infof("Listed %d registered tests (%d without a kubeconfig, %d with a dummy kubeconfig) in %v",
+		len(result.Specs), result.NoKubeconfigTestCount, result.DummyKubeconfigTestCount, time.Since(start))
+}
+
+// unionRegisteredSpecs merges two listings by test name. Names are counted, not just matched, so a
+// binary that registers the same name twice keeps both.
+func unionRegisteredSpecs(noKubeconfig, dummy ExtensionTestSpecs) (ExtensionTestSpecs, map[*ExtensionTestSpec]string) {
+	specs := make(ExtensionTestSpecs, 0, max(len(noKubeconfig), len(dummy)))
+	listedWith := make(map[*ExtensionTestSpec]string, cap(specs))
+
+	dummyCounts := map[string]int{}
+	for _, spec := range dummy {
+		dummyCounts[spec.Name]++
+	}
+	noKubeconfigCounts := map[string]int{}
+	for _, spec := range noKubeconfig {
+		specs = append(specs, spec)
+		listedWith[spec] = ListedWithNoKubeconfig
+		if dummyCounts[spec.Name] > noKubeconfigCounts[spec.Name] {
+			listedWith[spec] = ListedWithBoth
+		}
+		noKubeconfigCounts[spec.Name]++
+	}
+	for _, spec := range dummy {
+		if noKubeconfigCounts[spec.Name] > 0 {
+			noKubeconfigCounts[spec.Name]--
+			continue
+		}
+		specs = append(specs, spec)
+		listedWith[spec] = ListedWithDummyKubeconfig
+	}
+	return specs, listedWith
+}
+
+func (b *TestBinary) listRegisteredOnce(ctx context.Context, kubeconfig string) (ExtensionTestSpecs, error) {
+	ctx, cancel := context.WithTimeout(ctx, registryListTimeout)
+	defer cancel()
+	output, err := registryListCommand(ctx, b.binaryPath, kubeconfig, os.Environ()).CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("'%s list' failed: %w\nOutput: %s", filepath.Base(b.binaryPath), err, truncateLine(string(output), 2000))
+	}
 	specs, skipped := parseRegistryListOutput(output)
 	if skipped > 0 {
 		logrus.WithField("binary", filepath.Base(b.binaryPath)).Warnf("Skipped %d unparseable JSON lines while listing registered tests", skipped)
@@ -160,13 +241,16 @@ func (b *TestBinary) parseRegisteredTests(output []byte) ExtensionTestSpecs {
 	for _, spec := range specs {
 		spec.Binary = b
 	}
-	return specs
+	return specs, nil
 }
 
-// registryListCommand builds the list invocation: no environment flags, and no kubeconfig unless one is given.
-func registryListCommand(binaryPath, kubeconfig string, environ []string) *exec.Cmd {
-	command := exec.Command(binaryPath, "list", "-o", "jsonl")
+// registryListCommand builds the list invocation: no environment flags, and no kubeconfig unless one
+// is given. The process is killed when ctx ends, and WaitDelay stops a lingering child that holds the
+// output pipe from blocking the caller.
+func registryListCommand(ctx context.Context, binaryPath, kubeconfig string, environ []string) *exec.Cmd {
+	command := exec.CommandContext(ctx, binaryPath, "list", "-o", "jsonl")
 	command.Env = registryListEnv(environ, kubeconfig)
+	command.WaitDelay = 10 * time.Second
 	return command
 }
 

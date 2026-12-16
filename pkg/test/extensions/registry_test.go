@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
@@ -41,7 +42,7 @@ func TestRegistryListCommand(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd := registryListCommand("/bin/ext", tt.kubeconfig, environ)
+			cmd := registryListCommand(context.Background(), "/bin/ext", tt.kubeconfig, environ)
 			assert.Equal(t, []string{"/bin/ext", "list", "-o", "jsonl"}, cmd.Args, "registry listing must not pass environment flags")
 			assert.Equal(t, tt.wantEnv, cmd.Env)
 		})
@@ -71,86 +72,171 @@ func TestParseRegistryListOutput(t *testing.T) {
 	assert.Zero(t, skipped)
 }
 
-// writeFakeExtension writes a shell script that behaves like an OTE binary's list command.
+// writeFakeExtension writes a shell script that behaves like an OTE binary's list command. The
+// script's body sees HAS_KUBECONFIG=1 when it was given the dummy kubeconfig, after the header has
+// checked that the dummy is credential-free and that no real cluster settings leaked through.
 func writeFakeExtension(t *testing.T, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "fake-tests-ext")
 	script := "#!/bin/sh\n" +
 		`if [ "$*" != "list -o jsonl" ]; then echo "unexpected args: $*" >&2; exit 3; fi` + "\n" +
 		`if [ -n "$KUBERNETES_SERVICE_HOST" ]; then echo "in-cluster env leaked" >&2; exit 4; fi` + "\n" +
+		`HAS_KUBECONFIG=0` + "\n" +
+		`if [ -n "$KUBECONFIG" ]; then` + "\n" +
+		`  grep -q "server: https://127.0.0.1:1" "$KUBECONFIG" || { echo "not the dummy kubeconfig: $KUBECONFIG" >&2; exit 5; }` + "\n" +
+		`  grep -q "token\|password\|client-certificate" "$KUBECONFIG" && exit 6` + "\n" +
+		`  HAS_KUBECONFIG=1` + "\n" +
+		`fi` + "\n" +
 		body
 	require.NoError(t, os.WriteFile(path, []byte(script), 0755))
 	return path
 }
 
-const fakeSpecs = `echo 'some log line'
-echo '{"name":"test one","source":"openshift:payload:fake"}'
-echo '{"name":"test two","source":"openshift:payload:fake"}'
-`
+func fakeSpecLines(names ...string) string {
+	var b strings.Builder
+	b.WriteString("echo 'some log line'\n")
+	for _, name := range names {
+		b.WriteString(`echo '{"name":"` + name + `","source":"openshift:payload:fake"}'` + "\n")
+	}
+	return b.String()
+}
 
-func TestTestBinaryListRegisteredTests(t *testing.T) {
+// withKubeconfig emits withKC when the dummy kubeconfig is set, and withoutKC otherwise.
+func withKubeconfig(withKC, withoutKC string) string {
+	return "if [ \"$HAS_KUBECONFIG\" = 1 ]; then\n" + withKC + "else\n" + withoutKC + "fi\n"
+}
+
+func TestTestBinaryListRegistered(t *testing.T) {
 	t.Setenv("KUBECONFIG", "/real/cluster/kubeconfig")
 	t.Setenv("KUBERNETES_SERVICE_HOST", "10.0.0.1")
 
+	kubeconfig, cleanup, err := writeRegistryDummyKubeconfig()
+	require.NoError(t, err)
+	defer cleanup()
+
 	tests := []struct {
-		name         string
-		body         string
-		wantNames    []string
-		wantFallback bool
-		wantErr      bool
+		name           string
+		body           string
+		wantListedWith map[string]string
+		wantNoKCCount  int
+		wantDummyCount int
+		wantNoKCErr    bool
+		wantDummyErr   bool
+		wantErr        bool
 	}{
 		{
-			name: "lists without a kubeconfig",
-			body: `if [ -n "$KUBECONFIG" ]; then echo "kubeconfig leaked: $KUBECONFIG" >&2; exit 5; fi` + "\n" +
-				fakeSpecs,
-			wantNames: []string{"test one", "test two"},
+			name:           "same tests either way",
+			body:           fakeSpecLines("a", "b"),
+			wantListedWith: map[string]string{"a": ListedWithBoth, "b": ListedWithBoth},
+			wantNoKCCount:  2,
+			wantDummyCount: 2,
 		},
 		{
-			name: "falls back to a dummy kubeconfig",
-			body: `if [ -z "$KUBECONFIG" ]; then echo "panic: KUBECONFIG is empty"; exit 2; fi` + "\n" +
-				`grep -q "server: https://127.0.0.1:1" "$KUBECONFIG" || exit 6` + "\n" +
-				`grep -q "token\|password\|client-certificate" "$KUBECONFIG" && exit 7` + "\n" +
-				fakeSpecs,
-			wantNames:    []string{"test one", "test two"},
-			wantFallback: true,
+			name:           "prints a message and exits 0 without a kubeconfig, like cluster-dns-operator",
+			body:           withKubeconfig(fakeSpecLines("a", "b"), "echo 'Please set KUBECONFIG first!'\n"),
+			wantListedWith: map[string]string{"a": ListedWithDummyKubeconfig, "b": ListedWithDummyKubeconfig},
+			wantDummyCount: 2,
 		},
 		{
-			name:      "accepts zero tests",
-			body:      "echo 'nothing registered'\n",
-			wantNames: nil,
+			name:           "drops some tests without a kubeconfig, like origin",
+			body:           withKubeconfig(fakeSpecLines("a", "router"), fakeSpecLines("a")),
+			wantListedWith: map[string]string{"a": ListedWithBoth, "router": ListedWithDummyKubeconfig},
+			wantNoKCCount:  1,
+			wantDummyCount: 2,
 		},
 		{
-			name:         "fails when both attempts fail",
+			name:           "lists more without a kubeconfig, like ovn-kubernetes",
+			body:           withKubeconfig(fakeSpecLines("a"), fakeSpecLines("a", "evpn")),
+			wantListedWith: map[string]string{"a": ListedWithBoth, "evpn": ListedWithNoKubeconfig},
+			wantNoKCCount:  2,
+			wantDummyCount: 1,
+		},
+		{
+			name:           "panics without a kubeconfig, like ccm-aws",
+			body:           withKubeconfig(fakeSpecLines("a"), "echo 'panic: KUBECONFIG is empty'\nexit 2\n"),
+			wantListedWith: map[string]string{"a": ListedWithDummyKubeconfig},
+			wantDummyCount: 1,
+			wantNoKCErr:    true,
+		},
+		{
+			name:           "accepts zero tests",
+			body:           "echo 'nothing registered'\n",
+			wantListedWith: map[string]string{},
+		},
+		{
+			name:         "fails when both listings fail",
 			body:         "echo 'boom'\nexit 1\n",
-			wantFallback: true,
+			wantNoKCErr:  true,
+			wantDummyErr: true,
 			wantErr:      true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b := &TestBinary{imageTag: "fake", binaryPath: writeFakeExtension(t, tt.body)}
-			specs, usedFallback, err := b.ListRegisteredTests(context.Background())
-			assert.Equal(t, tt.wantFallback, usedFallback)
+			b := &TestBinary{imageTag: "fake", binaryPath: writeFakeExtension(t, tt.body), info: &Extension{Extension: &extension.Extension{}}}
+			result := &RegisteredBinary{}
+			b.listRegistered(context.Background(), result, kubeconfig, nil)
+
+			assert.Equal(t, tt.wantNoKCErr, result.NoKubeconfigErr != nil, "no-kubeconfig error: %v", result.NoKubeconfigErr)
+			assert.Equal(t, tt.wantDummyErr, result.DummyKubeconfigErr != nil, "dummy-kubeconfig error: %v", result.DummyKubeconfigErr)
 			if tt.wantErr {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), "boom")
+				require.Error(t, result.Err)
+				assert.Contains(t, result.Err.Error(), "boom")
+				assert.Empty(t, result.Specs)
 				return
 			}
-			require.NoError(t, err)
-			var names []string
-			for _, s := range specs {
-				names = append(names, s.Name)
+			require.NoError(t, result.Err)
+			assert.Equal(t, tt.wantNoKCCount, result.NoKubeconfigTestCount)
+			assert.Equal(t, tt.wantDummyCount, result.DummyKubeconfigTestCount)
+
+			listedWith := map[string]string{}
+			for _, s := range result.Specs {
+				listedWith[s.Name] = result.ListedWith[s]
 				assert.Same(t, b, s.Binary)
 			}
-			assert.Equal(t, tt.wantNames, names)
+			assert.Equal(t, tt.wantListedWith, listedWith)
 		})
 	}
+}
+
+func TestUnionRegisteredSpecs(t *testing.T) {
+	spec := func(name string) *ExtensionTestSpec {
+		return &ExtensionTestSpec{ExtensionTestSpec: &extensiontests.ExtensionTestSpec{Name: name}}
+	}
+	noKC := ExtensionTestSpecs{spec("dup"), spec("dup"), spec("only-no-kc"), spec("shared")}
+	dummy := ExtensionTestSpecs{spec("shared"), spec("dup"), spec("only-dummy")}
+
+	specs, listedWith := unionRegisteredSpecs(noKC, dummy)
+	var got []string
+	for _, s := range specs {
+		got = append(got, s.Name+"="+listedWith[s])
+	}
+	assert.Equal(t, []string{
+		"dup=" + ListedWithBoth,
+		"dup=" + ListedWithNoKubeconfig,
+		"only-no-kc=" + ListedWithNoKubeconfig,
+		"shared=" + ListedWithBoth,
+		"only-dummy=" + ListedWithDummyKubeconfig,
+	}, got, "a name registered twice keeps both copies")
+}
+
+func TestListRegisteredKillsHungBinary(t *testing.T) {
+	original := registryListTimeout
+	registryListTimeout = 500 * time.Millisecond
+	defer func() { registryListTimeout = original }()
+
+	// Ignores SIGINT, so only a kill stops it.
+	b := &TestBinary{imageTag: "hung", binaryPath: writeFakeExtension(t, "trap '' INT TERM\nexec sleep 60\n")}
+	start := time.Now()
+	_, err := b.listRegisteredOnce(context.Background(), "")
+	require.Error(t, err)
+	assert.Less(t, time.Since(start), 15*time.Second)
 }
 
 func TestTestBinariesListRegisteredTests(t *testing.T) {
 	good := &TestBinary{
 		imageTag:         "good",
-		binaryPath:       writeFakeExtension(t, fakeSpecs),
+		binaryPath:       writeFakeExtension(t, fakeSpecLines("a", "b")),
 		sourceBinaryPath: "/usr/bin/good-tests-ext.gz",
 		imagePullSpec:    "quay.io/openshift/release@sha256:abc",
 		releaseImage:     "registry.ci/ocp/release:latest",
@@ -177,6 +263,22 @@ func TestTestBinariesListRegisteredTests(t *testing.T) {
 	assert.Equal(t, "sha256:abc", results[1].ImageDigest)
 	assert.Equal(t, "registry.ci/ocp/release:latest", results[1].ReleaseImage)
 	assert.Same(t, good.info, results[1].Info)
+}
+
+func TestTestBinariesListRegisteredTestsAfterCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	binaries := TestBinaries{
+		{imageTag: "a", binaryPath: "/nonexistent/a"},
+		{imageTag: "b", binaryPath: "/nonexistent/b"},
+	}
+
+	results := binaries.ListRegisteredTests(ctx, 1)
+	require.Len(t, results, 2, "every binary gets a summary row even if it was never listed")
+	for _, r := range results {
+		require.Error(t, r.Err)
+		assert.ErrorIs(t, r.Err, context.Canceled)
+	}
 }
 
 func TestImageDigest(t *testing.T) {

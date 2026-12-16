@@ -902,6 +902,10 @@ func ExtractAllTestBinaries(ctx context.Context, parallelism int, localBinaryPat
 		return nil, nil, nil, fmt.Errorf("encountered errors while extracting binaries: %s", strings.Join(errs, ";"))
 	}
 
+	for _, b := range binaries {
+		b.releaseImage = releaseImage
+	}
+
 	for _, src := range permittedNonPayload {
 		tb, err := externalBinaryProvider.ExtractBinaryFromImage(src.ImageRef, src.BinaryPath, src.imageTag())
 		if err != nil {
@@ -909,10 +913,6 @@ func ExtractAllTestBinaries(ctx context.Context, parallelism int, localBinaryPat
 			continue
 		}
 		binaries = append(binaries, tb)
-	}
-
-	for _, b := range binaries {
-		b.releaseImage = releaseImage
 	}
 
 	// Append local binaries to payload binaries (additive mode)
