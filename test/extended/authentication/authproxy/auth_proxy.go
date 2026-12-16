@@ -405,6 +405,58 @@ func (aP AuthenticationProxyComponent) WaitForProxyTrafficFromTo(
 	})
 }
 
+// AssertNoProxyTrafficFromTo waits the settle period and then confirms the proxy log
+// holds no CONNECT from any of the given source IPs to destHost since the given time.
+// The settle period is part of the assertion: traffic appearing during it still fails
+// the check, because the read happens only after the whole wait.
+func (aP AuthenticationProxyComponent) AssertNoProxyTrafficFromTo(
+	ctx context.Context,
+	sourceIPs []string,
+	destHost string,
+	since time.Time,
+	settle time.Duration,
+) error {
+	g.GinkgoHelper()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(settle):
+	}
+
+	logs, err := aP.logSince(ctx, since)
+	if err != nil {
+		return fmt.Errorf("reading auth proxy logs: %w", err)
+	}
+	if q := (proxyTrafficQuery{since: since, sourceIPs: sourceIPs, destHost: destHost}); q.seenIn(logs) {
+		return fmt.Errorf("unexpected proxy traffic from %v to %s", sourceIPs, destHost)
+	}
+	return nil
+}
+
+// UnreachableProxyURL returns a URL pointing at the proxy pod's IP on a port nothing
+// listens on. Connecting to it is actively refused rather than timed out, so a consumer
+// probing the proxy fails fast instead of hanging on a dropped-packet address.
+func (aP AuthenticationProxyComponent) UnreachableProxyURL(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	pods, err := aP.oc.AdminKubeClient().CoreV1().
+		Pods(aP.namespace).
+		List(ctx, metav1.ListOptions{
+			LabelSelector: fmt.Sprintf("app=%s", squidServiceName),
+		})
+	if err != nil {
+		return "", fmt.Errorf("error listing auth proxy pods in namespace %q: %w", aP.namespace, err)
+	}
+	if len(pods.Items) != 1 {
+		return "", fmt.Errorf("expected exactly one auth proxy pod in namespace %q, found %d", aP.namespace, len(pods.Items))
+	}
+	return "http://" + net.JoinHostPort(pods.Items[0].Status.PodIP, strconv.Itoa(int(squidHTTPSPort)+10)), nil
+}
+
 // destHost empty accepts any destination; sourceIPs and destHost must match the
 // logged formats, compared literally.
 type proxyTrafficQuery struct {
