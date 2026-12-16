@@ -2,7 +2,10 @@ package pki
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"slices"
@@ -285,6 +288,60 @@ func waitForCABundleContainingThumbprint(
 			definitionName, thumbprint, err)
 	}
 	return observed, nil
+}
+
+// pemThumbprints returns the pki.openshift.io thumbprint of every CERTIFICATE block in a
+// PEM bundle: the lowercase hex SHA-256 of the certificate's DER bytes. Non-certificate
+// blocks are skipped so a bundle carrying other material still yields its certificates.
+func pemThumbprints(bundlePEM []byte) []string {
+	var thumbprints []string
+	for rest := bundlePEM; len(rest) > 0; {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		sum := sha256.Sum256(block.Bytes)
+		thumbprints = append(thumbprints, hex.EncodeToString(sum[:]))
+	}
+	return thumbprints
+}
+
+// waitForRequestHeaderCATrust blocks until the given signer thumbprint appears in the
+// request-header CA that kube-apiserver republishes for the aggregated apiservers.
+//
+// This is deliberately read from the consumers' side rather than from pki.openshift.io. A
+// CABundle instance records that the operator published the rotated signer; this ConfigMap
+// records that kube-apiserver has actually reloaded it and handed it to the aggregated
+// apiservers, which is the condition that makes rotating the aggregator-client leaf safe.
+func waitForRequestHeaderCATrust(
+	ctx context.Context,
+	kubeClient kubernetes.Interface,
+	thumbprint string,
+	timeout time.Duration,
+) error {
+	var lastObserved []string
+	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, timeout, true, func(ctx context.Context) (bool, error) {
+		configMap, err := kubeClient.CoreV1().
+			ConfigMaps(extensionAPIServerAuthenticationNamespace).
+			Get(ctx, extensionAPIServerAuthenticationName, metav1.GetOptions{})
+		if err != nil {
+			// The ConfigMap is rewritten by kube-apiserver; a transient read error during
+			// its own rollout is expected, so keep polling rather than failing the test.
+			return false, nil
+		}
+		lastObserved = pemThumbprints([]byte(configMap.Data[requestHeaderClientCAKey]))
+		return slices.Contains(lastObserved, thumbprint), nil
+	})
+	if err != nil {
+		return fmt.Errorf("timed out waiting for thumbprint %s to appear in %s/%s[%s] (observed %v): %w",
+			thumbprint, extensionAPIServerAuthenticationNamespace, extensionAPIServerAuthenticationName,
+			requestHeaderClientCAKey, lastObserved, err)
+	}
+	return nil
 }
 
 // waitForNewLeafCertificate blocks until a LeafCertificate instance for the definition
