@@ -130,9 +130,7 @@ func registerTransitionTest(target transitionTarget) {
 			standalone := definition.isStandaloneInfrastructureTransition()
 			if standalone {
 				g.By("checking Ingress, Monitoring, and Console replica readiness on the source")
-				o.Eventually(func() error {
-					return checkStandaloneInfrastructureReplicas(ctx, oc.AdminKubeClient().AppsV1(), 1)
-				}).WithContext(ctx).WithTimeout(5*time.Minute).WithPolling(10*time.Second).Should(o.Succeed(), "infrastructure workloads did not reach their expected readiness before the transition")
+				waitForStandaloneInfrastructureReplicas(ctx, oc.AdminKubeClient().AppsV1(), 1, "before")
 			}
 
 			g.By("creating and checking the baseline workload")
@@ -214,9 +212,7 @@ func registerTransitionTest(target transitionTarget) {
 
 			if standalone {
 				g.By("checking Ingress, Monitoring, and Console replica readiness on the target")
-				o.Eventually(func() error {
-					return checkStandaloneInfrastructureReplicas(ctx, oc.AdminKubeClient().AppsV1(), 2)
-				}).WithContext(ctx).WithTimeout(5*time.Minute).WithPolling(10*time.Second).Should(o.Succeed(), "infrastructure workloads did not reach their expected readiness after the transition")
+				waitForStandaloneInfrastructureReplicas(ctx, oc.AdminKubeClient().AppsV1(), 2, "after")
 			}
 
 			g.By("checking etcd voting members and health")
