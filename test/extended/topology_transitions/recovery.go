@@ -10,7 +10,6 @@ import (
 
 	g "github.com/onsi/ginkgo/v2"
 	o "github.com/onsi/gomega"
-	configv1 "github.com/openshift/api/config/v1"
 	operatorv1 "github.com/openshift/api/operator/v1"
 	"github.com/openshift/library-go/pkg/operator/v1helpers"
 	etcdhelpers "github.com/openshift/origin/test/extended/etcd/helpers"
@@ -29,27 +28,20 @@ const (
 
 func supportsRecoveryTarget(target transitionTarget) bool {
 	for _, definition := range transitionDefinitions {
-		if definition.Target == target.Topology && definition.TargetNodes == target.nodeCounts && supportsWorkerRecovery(definition) {
+		if definition.Target == target.Topology && definition.TargetNodes == target.nodeCounts && definition.isStandaloneInfrastructureTransition() {
 			return true
 		}
 	}
 	return false
 }
 
-func supportsWorkerRecovery(definition transitionDefinition) bool {
-	return definition.Source.ControlPlaneTopology == configv1.HighlyAvailableTopologyMode &&
-		definition.Target.ControlPlaneTopology == definition.Source.ControlPlaneTopology &&
-		definition.Source.InfrastructureTopology == configv1.SingleReplicaTopologyMode &&
-		definition.Target.InfrastructureTopology == configv1.HighlyAvailableTopologyMode
-}
-
 func registerRecoveryTest(target transitionTarget) {
 	g.Describe(suiteTags+"[Suite:"+recoverySuite+"][Disruptive] Infrastructure topology recovery", func() {
 		oc := exutil.NewCLIWithoutNamespace("topology-transitions-recovery").AsAdmin()
 
-		g.It("resumes the same infrastructure transition after restoring worker schedulability [Timeout:60m][apigroup:config.openshift.io][apigroup:operator.openshift.io]", func(ctx context.Context) {
+		g.It("checks that the controller resumes the same infrastructure transition after restoring worker schedulability [Timeout:60m][apigroup:config.openshift.io][apigroup:operator.openshift.io]", func(ctx context.Context) {
 			definition, source := selectTransitionForCluster(ctx, oc, target)
-			o.Expect(supportsWorkerRecovery(*definition)).To(o.BeTrue(), "recovery requires the standalone infrastructure fixture")
+			o.Expect(definition.isStandaloneInfrastructureTransition()).To(o.BeTrue(), "recovery requires the standalone infrastructure fixture")
 			o.Expect(checkNodeCounts(ctx, oc, definition.SourceNodes)).To(o.Succeed())
 			waitForEvaluation(ctx, oc, definition, expectAllChecksToPass)
 
