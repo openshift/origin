@@ -96,6 +96,16 @@ func topologyIntent(spec configv1.InfrastructureSpec) configv1.TopologyState {
 	}
 }
 
+// isStandaloneInfrastructureTransition identifies the platform None transition
+// that changes only infrastructure topology.
+func (definition transitionDefinition) isStandaloneInfrastructureTransition() bool {
+	return definition.SourcePlatform == configv1.NonePlatformType &&
+		definition.Source.ControlPlaneTopology == configv1.HighlyAvailableTopologyMode &&
+		definition.Target.ControlPlaneTopology == definition.Source.ControlPlaneTopology &&
+		definition.Source.InfrastructureTopology == configv1.SingleReplicaTopologyMode &&
+		definition.Target.InfrastructureTopology == configv1.HighlyAvailableTopologyMode
+}
+
 func (definition transitionDefinition) matchesSource(infra *configv1.Infrastructure) bool {
 	if infra.Status.ControlPlaneTopology != definition.Source.ControlPlaneTopology ||
 		infra.Status.InfrastructureTopology != definition.Source.InfrastructureTopology {

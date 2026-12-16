@@ -127,6 +127,14 @@ func registerTransitionTest(target transitionTarget) {
 			g.By("waiting for all transition preflight checks to pass for " + definition.Name)
 			waitForEvaluation(ctx, oc, definition, expectAllChecksToPass)
 
+			standalone := definition.isStandaloneInfrastructureTransition()
+			if standalone {
+				g.By("checking Ingress, Monitoring, and Console replica readiness on the source")
+				o.Eventually(func() error {
+					return checkStandaloneInfrastructureReplicas(ctx, oc.AdminKubeClient().AppsV1(), 1)
+				}).WithContext(ctx).WithTimeout(5*time.Minute).WithPolling(10*time.Second).Should(o.Succeed(), "infrastructure workloads did not reach their expected readiness before the transition")
+			}
+
 			g.By("creating and checking the baseline workload")
 			o.Expect(createBaselineWorkload(ctx, oc)).To(o.Succeed(), "failed to create the baseline workload")
 			o.Eventually(func() error {
@@ -203,6 +211,13 @@ func registerTransitionTest(target transitionTarget) {
 			o.Eventually(func() error {
 				return checkNodeCounts(ctx, oc, target.nodeCounts)
 			}).WithContext(ctx).WithTimeout(10*time.Minute).WithPolling(15*time.Second).Should(o.Succeed(), "target node counts did not settle after the transition")
+
+			if standalone {
+				g.By("checking Ingress, Monitoring, and Console replica readiness on the target")
+				o.Eventually(func() error {
+					return checkStandaloneInfrastructureReplicas(ctx, oc.AdminKubeClient().AppsV1(), 2)
+				}).WithContext(ctx).WithTimeout(5*time.Minute).WithPolling(10*time.Second).Should(o.Succeed(), "infrastructure workloads did not reach their expected readiness after the transition")
+			}
 
 			g.By("checking etcd voting members and health")
 			o.Expect(etcdhelpers.EnsureVotingMembersCount(ctx, g.GinkgoT(), factory, oc.AdminKubeClient(), target.ControlPlaneNodes+target.ArbiterNodes)).To(o.Succeed(), "etcd voting member count did not reach the target after the transition")

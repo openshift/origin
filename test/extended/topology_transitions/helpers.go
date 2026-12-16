@@ -305,6 +305,52 @@ func checkNodeWorkloadReady(ctx context.Context, daemonSets appsclient.DaemonSet
 	return nil
 }
 
+func checkStandaloneInfrastructureReplicas(ctx context.Context, apps appsclient.AppsV1Interface, infrastructureReplicas int32) error {
+	for _, deployment := range []struct {
+		namespace, name string
+		replicas        int32
+	}{
+		{"openshift-ingress", "router-default", infrastructureReplicas},
+		// Console follows the already-HA control plane on platform None.
+		{"openshift-console", "console", 2},
+	} {
+		key := "Deployment " + deployment.namespace + "/" + deployment.name
+		d, err := apps.Deployments(deployment.namespace).Get(ctx, deployment.name, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("could not read %s", key)
+		}
+		if err := checkReadyReplicas(key, d.Generation, d.Status.ObservedGeneration, d.Spec.Replicas, d.Status.ReadyReplicas, deployment.replicas); err != nil {
+			return err
+		}
+	}
+
+	const monitoringNamespace = "openshift-monitoring"
+	for _, name := range []string{"prometheus-k8s", "alertmanager-main"} {
+		key := "StatefulSet " + monitoringNamespace + "/" + name
+		s, err := apps.StatefulSets(monitoringNamespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf("could not read %s", key)
+		}
+		if err := checkReadyReplicas(key, s.Generation, s.Status.ObservedGeneration, s.Spec.Replicas, s.Status.ReadyReplicas, infrastructureReplicas); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkReadyReplicas(workload string, generation, observedGeneration int64, desired *int32, ready, want int32) error {
+	if observedGeneration != generation {
+		return fmt.Errorf("%s has not observed generation %d", workload, generation)
+	}
+	if desired == nil {
+		return fmt.Errorf("%s has no desired replica count", workload)
+	}
+	if *desired != want || ready != want {
+		return fmt.Errorf("%s has %d desired and %d Ready replicas; want %d of each", workload, *desired, ready, want)
+	}
+	return nil
+}
+
 func checkOperatorsSettled(ctx context.Context, client configclient.ConfigV1Interface) error {
 	operators, err := client.ClusterOperators().List(ctx, metav1.ListOptions{})
 	if err != nil {

@@ -114,8 +114,11 @@ suite on the same source fixture. It requests only infrastructure HA through
 `oc adm transition topology --infrastructure=HighlyAvailable --confirm`.
 It checks that the control-plane intent and observed topology stay unchanged,
 that the control-plane node UIDs and voting etcd member identities match before
-and after, and that the new request completes. Use a fresh fixture for each
-consuming run.
+and after, and that the new request completes. It also checks that the default
+router, platform Prometheus, and Alertmanager each have one Ready replica before
+the transition and two afterward. Console must have two Ready replicas in both
+states because it follows the already HA control plane on this fixture. Use a
+fresh fixture for each consuming run.
 
 ## Add a transition type
 
@@ -145,8 +148,9 @@ separate fresh standalone fixture. Run
 `./openshift-tests run openshift/topology-transitions/recovery` in place of
 `openshift/topology-transitions`. The recovery suite cordons one worker without
 evicting workloads, waits for the worker readiness preflight check to fail,
-and records one infrastructure-only request through the API. It uses the API
-because the CLI refuses to submit a request while preflight is blocked.
+and records one infrastructure-only request through the API to test controller
+recovery. Blocked preflight rejection is covered separately by oc's
+[`TestValidator_Validate_NotAvailable`](https://github.com/openshift/oc/blob/2f55121aecb29c388ce2f8a6aab1705d911c494a/pkg/cli/admin/transition/transition_test.go#L1502-L1541).
 The suite verifies the request is blocked before changing the worker back,
 then checks completion for the same request generation and unchanged
 control-plane and voting etcd member identities. Cleanup restores only the
