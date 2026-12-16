@@ -62,6 +62,10 @@ const (
 	// ReasonNewConnectionFailed means a probe that had to open a new connection (nothing to reuse) failed.
 	ReasonNewConnectionFailed FailureReason = "NewConnectionFailed"
 
+	// ReasonStallDetected is emitted as a point interval at the moment a Stalled episode begins,
+	// before the episode closes, so consumers can react in real-time (e.g. collect OVS state).
+	ReasonStallDetected FailureReason = "StallDetected"
+
 	// Lifecycle reasons, emitted as Info intervals.
 	ReasonWatchStarted FailureReason = "WatchStarted"
 	ReasonWatchStopped FailureReason = "WatchStopped"
@@ -278,6 +282,11 @@ func (w *Watcher) Step(ctx context.Context) {
 		from = start
 	}
 	w.current = &episode{reason: reason, from: from, failedStart: start, localAddr: res.LocalAddr, err: res.Err.Error()}
+	// Emit a point interval immediately so real-time consumers (e.g. OVS state collector) can react
+	// before the episode closes. The full episode interval is emitted later when the episode ends.
+	if reason == ReasonStalled {
+		w.Emit(BuildInterval(w.NodeName, w.Target, ReasonStallDetected, start, start, start, res.LocalAddr, res.Err.Error()))
+	}
 }
 
 func (w *Watcher) closeEpisode(to time.Time) {

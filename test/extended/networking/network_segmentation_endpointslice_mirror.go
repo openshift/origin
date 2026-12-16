@@ -66,6 +66,8 @@ var _ = Describe("[sig-network][OCPFeatureGate:NetworkSegmentation][Feature:User
 						netConfig networkAttachmentConfigParams,
 						isHostNetwork bool,
 					) {
+						//Skip("OCPBUGS-128289: skipping mirrors EndpointSlices test to isolate host connection black-hole trigger")
+
 						By("creating the network")
 						// correctCIDRFamily makes use of the ginkgo framework so it needs to be in the testcase
 						netConfig.cidr = correctCIDRFamily(oc, userDefinedNetworkIPv4Subnet, userDefinedNetworkIPv6Subnet)

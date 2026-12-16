@@ -97,14 +97,16 @@ type hostConnectionIntegrity struct {
 	notSupportedReason   error
 
 	kubeClient    kubernetes.Interface
+	restConfig    *rest.Config
 	namespaceName string
 	pollerImage   string
 	peers         []string
 	controlPlane  []string
 	apiIntURL     string
 
-	findings  []Finding
-	readiness *junitapi.JUnitTestCase
+	ovsCollector *ovsCollector
+	findings     []Finding
+	readiness    *junitapi.JUnitTestCase
 }
 
 // NewMonitorTest returns the monitor test.
@@ -127,6 +129,7 @@ func (w *hostConnectionIntegrity) PrepareCollection(ctx context.Context, adminRE
 		return err
 	}
 	w.kubeClient = kubeClient
+	w.restConfig = adminRESTConfig
 
 	if isMicroShift, err := exutil.IsMicroShiftCluster(kubeClient); err != nil {
 		return err
@@ -307,6 +310,11 @@ func (w *hostConnectionIntegrity) StartCollection(ctx context.Context, adminREST
 			Output: fmt.Sprintf("pollers were not ready on %d node(s) after %v: %s", len(missing), pollerReadyTimeout, strings.Join(missing, ", ")),
 		}
 	}
+
+	// Start real-time OVS state collection: watch poller logs and exec into OVS pods on Stalled.
+	w.ovsCollector = newOVSCollector(w.kubeClient, w.restConfig)
+	w.ovsCollector.watchPollerLogs(ctx, w.namespaceName)
+
 	return nil
 }
 
@@ -498,7 +506,15 @@ func (w *hostConnectionIntegrity) WriteContentToStorage(ctx context.Context, sto
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(storageDir, fmt.Sprintf("host-connection-integrity%s.json", timeSuffix)), b, 0644)
+	if err := os.WriteFile(filepath.Join(storageDir, fmt.Sprintf("host-connection-integrity%s.json", timeSuffix)), b, 0644); err != nil {
+		return err
+	}
+	if w.ovsCollector != nil {
+		if err := w.ovsCollector.writeTo(storageDir); err != nil {
+			klog.Warningf("failed to write OVS captures: %v", err)
+		}
+	}
+	return nil
 }
 
 func (w *hostConnectionIntegrity) Cleanup(ctx context.Context) error {
