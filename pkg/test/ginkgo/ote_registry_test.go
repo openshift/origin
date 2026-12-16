@@ -54,6 +54,7 @@ func newRegisteredBinary(specs ...*extensions.ExtensionTestSpec) *extensions.Reg
 
 func TestRegisteredTestsDataFile(t *testing.T) {
 	withSuites := newRegistrySpec("[sig-node] a", []string{"Serial", "Conformance"}, "/vendor/framework.go:10", "/test/e2e/node/a.go:42")
+	withSuites.OriginalName = "[sig-node] old name for a"
 	noSuites := newRegistrySpec("[sig-node] b", nil)
 	binary := newRegisteredBinary(withSuites, noSuites)
 	binary.ListedWith = map[*extensions.ExtensionTestSpec]string{
@@ -77,6 +78,7 @@ func TestRegisteredTestsDataFile(t *testing.T) {
 
 	assert.Equal(t, map[string]string{
 		"TestName":                   "[sig-node] a",
+		"OriginalName":               "[sig-node] old name for a",
 		"Lifecycle":                  "informing",
 		"Labels":                     `["Conformance","Serial"]`,
 		"Source":                     "openshift:payload:hyperkube",
@@ -99,6 +101,7 @@ func TestRegisteredTestsDataFile(t *testing.T) {
 	assert.Equal(t, "[]", dataFile.Rows[1]["Suites"])
 	assert.Equal(t, "", dataFile.Rows[1]["CodeLocation"])
 	assert.Equal(t, "dummy-kubeconfig", dataFile.Rows[1]["ListedWith"])
+	assert.Equal(t, "", dataFile.Rows[1]["OriginalName"], "most tests have never been renamed")
 }
 
 func TestRegisteredBinariesDataFile(t *testing.T) {

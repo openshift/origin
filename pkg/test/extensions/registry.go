@@ -17,6 +17,8 @@ import (
 	"github.com/google/cel-go/cel"
 	"github.com/google/cel-go/common/types"
 	"github.com/sirupsen/logrus"
+
+	"github.com/openshift/origin/pkg/clioptions/clusterdiscovery"
 )
 
 // registryDummyKubeconfig carries no credentials and points at a port nothing listens on. Some
@@ -39,10 +41,14 @@ users:
   user: {}
 `
 
-// registryStrippedEnv are removed from the environment when listing the registry. Some binaries list
-// fewer tests when they can reach a cluster, and the in-cluster variables would point a client at the
-// CI build cluster.
-var registryStrippedEnv = []string{"KUBECONFIG", "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT"}
+// registryStrippedEnv are removed from the environment when listing the registry, so the list depends
+// only on the payload. Some binaries list fewer tests when they can reach a cluster, and the in-cluster
+// variables would point a client at the CI build cluster. CSI jobs supply driver manifests that origin
+// turns into extra "External Storage" tests for that driver.
+var registryStrippedEnv = []string{
+	"KUBECONFIG", "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT",
+	clusterdiscovery.CSIManifestEnvVar, clusterdiscovery.OCPManifestEnvVar,
+}
 
 // registryListTimeout bounds each list attempt. The process is killed when it expires, because this
 // runs before any tests and a hung binary must not stall the job.

@@ -22,6 +22,8 @@ func TestRegistryListCommand(t *testing.T) {
 		"KUBERNETES_SERVICE_HOST=10.0.0.1",
 		"KUBERNETES_SERVICE_PORT=443",
 		"KUBECONFIG_EXTRA=kept",
+		"TEST_CSI_DRIVER_FILES=/manifests/aws-ebs.yaml",
+		"TEST_OCP_CSI_DRIVER_FILES=/manifests/ocp-aws-ebs.yaml",
 		"ARTIFACT_DIR=/tmp/artifacts",
 	}
 
@@ -47,6 +49,17 @@ func TestRegistryListCommand(t *testing.T) {
 			assert.Equal(t, tt.wantEnv, cmd.Env)
 		})
 	}
+}
+
+func TestSetPayloadReleaseImage(t *testing.T) {
+	extracted := &TestBinary{imageTag: "hyperkube", binaryPath: "/cache/k8s-tests-ext", imagePullSpec: "quay.io/ocp@sha256:abc"}
+	self := &TestBinary{imageTag: "tests", binaryPath: os.Args[0]}
+	overridden := &TestBinary{imageTag: "cluster-dns-operator", binaryPath: "/home/dev/dns-tests-ext"}
+
+	setPayloadReleaseImage([]*TestBinary{extracted, self, overridden}, "registry.ci/ocp/release:5.2")
+	assert.Equal(t, "registry.ci/ocp/release:5.2", extracted.releaseImage)
+	assert.Equal(t, "registry.ci/ocp/release:5.2", self.releaseImage)
+	assert.Equal(t, "", overridden.releaseImage, "a local override did not come from the payload")
 }
 
 func TestParseRegistryListOutput(t *testing.T) {

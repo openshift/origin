@@ -902,9 +902,7 @@ func ExtractAllTestBinaries(ctx context.Context, parallelism int, localBinaryPat
 		return nil, nil, nil, fmt.Errorf("encountered errors while extracting binaries: %s", strings.Join(errs, ";"))
 	}
 
-	for _, b := range binaries {
-		b.releaseImage = releaseImage
-	}
+	setPayloadReleaseImage(binaries, releaseImage)
 
 	for _, src := range permittedNonPayload {
 		tb, err := externalBinaryProvider.ExtractBinaryFromImage(src.ImageRef, src.BinaryPath, src.imageTag())
@@ -927,6 +925,16 @@ func ExtractAllTestBinaries(ctx context.Context, parallelism int, localBinaryPat
 	}
 
 	return combinedCleanup, binaries, unpermittedNonPayload, nil
+}
+
+// setPayloadReleaseImage records the payload on binaries that came from it: those extracted from a
+// payload image, and origin itself. Binaries replaced by a local override did not.
+func setPayloadReleaseImage(binaries []*TestBinary, releaseImage string) {
+	for _, b := range binaries {
+		if b.imagePullSpec != "" || b.binaryPath == os.Args[0] {
+			b.releaseImage = releaseImage
+		}
+	}
 }
 
 type TestBinaries []*TestBinary

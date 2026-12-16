@@ -124,6 +124,7 @@ var binaryColumnsSchema = map[string]dataloader.DataType{
 func registeredTestsDataFile(registered []*extensions.RegisteredBinary, membership map[*extensions.ExtensionTestSpec][]string) dataloader.DataFile {
 	schema := map[string]dataloader.DataType{
 		"TestName":                   dataloader.DataTypeString,
+		"OriginalName":               dataloader.DataTypeString,
 		"Lifecycle":                  dataloader.DataTypeString,
 		"Labels":                     dataloader.DataTypeJSON,
 		"Source":                     dataloader.DataTypeString,
@@ -142,6 +143,7 @@ func registeredTestsDataFile(registered []*extensions.RegisteredBinary, membersh
 		for _, spec := range r.Specs {
 			row := binaryColumns(r)
 			row["TestName"] = spec.Name
+			row["OriginalName"] = spec.OriginalName
 			row["Lifecycle"] = string(spec.Lifecycle)
 			row["Labels"] = jsonStringArray(sets.List(spec.Labels))
 			row["Source"] = spec.Source
