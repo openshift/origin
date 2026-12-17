@@ -82,7 +82,7 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 		// On connected clusters it is preinstalled and must be removed first.
 		// On disconnected clusters the operator is absent, so skip straight to the timeout test.
 		// Use --ignore-not-found so absence returns empty output instead of an error.
-		subOutput, err := oc.AsAdmin().WithoutNamespace().Run("get").Args(
+		subOutput, err := oc.AsAdmin().WithoutNamespace().Run("get").WithContext(ctx).Args(
 			"subscription", netobservOperatorNamespace, "-n", netobservOperatorNamespace,
 			"--ignore-not-found", "-o=jsonpath={.metadata.name}",
 		).Output()
@@ -94,45 +94,65 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 			o.Expect(netobservSetPolicy(ctx, oc, configv1.NetworkObservabilityNoAction)).To(o.Succeed())
 
 			// Delete FlowCollector first while the operator is still running to clear its finalizer.
-			crdOutput, crdErr := oc.AsAdmin().WithoutNamespace().Run("get").Args(
+			crdOutput, crdErr := oc.AsAdmin().WithoutNamespace().Run("get").WithContext(ctx).Args(
 				"crd", "flowcollectors.flows.netobserv.io", "--ignore-not-found", "-o=name",
 			).Output()
 			o.Expect(crdErr).NotTo(o.HaveOccurred())
 			if strings.TrimSpace(crdOutput) != "" {
-				err = oc.AsAdmin().WithoutNamespace().Run("delete").Args(
+				err = oc.AsAdmin().WithoutNamespace().Run("delete").WithContext(ctx).Args(
 					"flowcollectors.flows.netobserv.io", flowCollectorName, "--ignore-not-found", "--timeout=2m",
 				).Execute()
 				o.Expect(err).NotTo(o.HaveOccurred())
 			}
 
-			csv, err := oc.AsAdmin().WithoutNamespace().Run("get").Args(
-				"subscription", netobservOperatorNamespace, "-n", netobservOperatorNamespace,
-				"-o=jsonpath={.status.installedCSV}",
-			).Output()
-			o.Expect(err).NotTo(o.HaveOccurred())
-
-			deleteArgs := [][]string{
+			for _, args := range [][]string{
 				{"subscription", netobservOperatorNamespace, "-n", netobservOperatorNamespace},
+				{"csv", "--all", "-n", netobservOperatorNamespace},
 				{"operatorgroup", netobservOperatorNamespace, "-n", netobservOperatorNamespace},
 				{"installplan", "--all", "-n", netobservOperatorNamespace},
-			}
-			if strings.TrimSpace(csv) != "" {
-				deleteArgs = append(deleteArgs, []string{"csv", csv, "-n", netobservOperatorNamespace})
-			}
-			for _, args := range deleteArgs {
+			} {
 				err = oc.AsAdmin().WithoutNamespace().Run("delete").Args(append(args, "--timeout=2m")...).Execute()
 				o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete %s", args[0])
 			}
 
 			if strings.TrimSpace(crdOutput) != "" {
 				g.By("deleting the FlowCollector CRD")
-				err = oc.AsAdmin().WithoutNamespace().Run("delete").Args(
+				err = oc.AsAdmin().WithoutNamespace().Run("delete").WithContext(ctx).Args(
 					"crd", "flowcollectors.flows.netobserv.io", "--timeout=2m",
 				).Execute()
 				o.Expect(err).NotTo(o.HaveOccurred())
 			}
 		} else {
 			framework.Logf("NetObserv not preinstalled (subscription not found) — proceeding directly to install timeout test")
+
+			// Clean up orphaned CSVs if any remain from an interrupted uninstall.
+			err = oc.AsAdmin().WithoutNamespace().Run("delete").WithContext(ctx).Args(
+				"csv", "--all", "-n", netobservOperatorNamespace, "--ignore-not-found", "--timeout=2m",
+			).Execute()
+			o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete orphaned CSVs: %v", err)
+
+			// Clean up orphaned FlowCollector CRD if present without a running operator.
+			crdOutput, crdErr := oc.AsAdmin().WithoutNamespace().Run("get").WithContext(ctx).Args(
+				"crd", "flowcollectors.flows.netobserv.io", "--ignore-not-found", "-o=name",
+			).Output()
+			o.Expect(crdErr).NotTo(o.HaveOccurred())
+			if strings.TrimSpace(crdOutput) != "" {
+				// No operator to handle finalizers — patch them out before deleting.
+				// FlowCollector instance may not exist even though CRD does.
+				patchErr := oc.AsAdmin().WithoutNamespace().Run("patch").WithContext(ctx).Args(
+					"flowcollectors.flows.netobserv.io", flowCollectorName,
+					"--type=merge", "-p", `{"metadata":{"finalizers":null}}`,
+				).Execute()
+				framework.Logf("FlowCollector finalizer patch result: %v", patchErr)
+				err = oc.AsAdmin().WithoutNamespace().Run("delete").WithContext(ctx).Args(
+					"flowcollectors.flows.netobserv.io", flowCollectorName, "--ignore-not-found", "--timeout=1m",
+				).Execute()
+				o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete FlowCollector instance: %v", err)
+				err = oc.AsAdmin().WithoutNamespace().Run("delete").WithContext(ctx).Args(
+					"crd", "flowcollectors.flows.netobserv.io", "--timeout=2m",
+				).Execute()
+				o.Expect(err).NotTo(o.HaveOccurred())
+			}
 		}
 
 		o.Expect(netobservUpdateDeploymentCondition(ctx, oc, nil)).To(o.Succeed())
