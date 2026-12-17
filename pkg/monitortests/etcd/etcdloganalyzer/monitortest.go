@@ -190,6 +190,8 @@ func (w *etcdLogAnalyzer) ConstructComputedIntervals(ctx context.Context, starti
 }
 
 func (w *etcdLogAnalyzer) EvaluateTestsFromConstructedIntervals(ctx context.Context, finalIntervals monitorapi.Intervals) ([]*junitapi.JUnitTestCase, error) {
+	timeoutJunits := testE2EFailuresCausedByEtcdTimeouts(finalIntervals)
+
 	etcdIntervals := monitorapi.Intervals{}
 	for _, interval := range finalIntervals {
 		value, ok := interval.Message.Annotations[monitorapi.AnnotationConstructed]
@@ -224,14 +226,14 @@ func (w *etcdLogAnalyzer) EvaluateTestsFromConstructedIntervals(ctx context.Cont
 		// no constructed/computed interval observed, mark the test as skipped.
 		// TODO: we should fail it, since we should always observe
 		// intervals where etcd has a leader.
-		return junitTest.Skip(), nil
+		return append(junitTest.Skip(), timeoutJunits...), nil
 	}
 
 	junits := junitTest.Result()
 	if w.flakeJunits {
 		junits = monitortestframework.JUnitsToFlakes(junits)
 	}
-	return junits, nil
+	return append(junits, timeoutJunits...), nil
 }
 
 func (w *etcdLogAnalyzer) WriteContentToStorage(ctx context.Context, storageDir, timeSuffix string, finalIntervals monitorapi.Intervals, finalResourceState monitorapi.ResourcesMap) error {
@@ -358,6 +360,12 @@ func (g *etcdRecorder) HandleLogLine(logLine podaccess.LogLineContent) {
 		g.batchMu.Unlock()
 	}
 
+	// Record leader disk stalls and leadership transfers individually, with their exact start and end,
+	// so test failures can be correlated with them. The batched intervals above lose that timing.
+	if interval, ok := timedEtcdEvent(logLine, parsedLine); ok {
+		g.recorder.AddIntervals(interval)
+	}
+
 	var etcdSource monitorapi.IntervalSource = monitorapi.SourceEtcdLeadership
 	messages := []*monitorapi.MessageBuilder{}
 	switch {
@@ -434,6 +442,59 @@ func (g *etcdRecorder) HandleLogLine(logLine podaccess.LogLineContent) {
 		)
 	}
 
+}
+
+const (
+	reasonSlowFdatasync      = monitorapi.EtcdSlowFdatasync
+	reasonLeadershipTransfer = monitorapi.EtcdLeadershipTransfer
+
+	// fdatasyncStallThreshold is the shortest WAL fsync recorded as an individual interval. etcd logs every
+	// fsync over 1s, which can be frequent on slow disks. The leader stalls seen to cause elections and
+	// request timeouts in CI took 3.3-3.8s.
+	fdatasyncStallThreshold = 2 * time.Second
+)
+
+// timedEtcdEvent builds an interval covering a slow WAL fsync or a leadership transfer. Both log lines are
+// written when the operation finishes and include how long it took, so the interval is [ts-took, ts].
+func timedEtcdEvent(logLine podaccess.LogLineContent, parsedLine etcdLogLine) (monitorapi.Interval, bool) {
+	var reason monitorapi.IntervalReason
+	var level monitorapi.IntervalLevel
+	switch parsedLine.Msg {
+	case "slow fdatasync":
+		reason, level = reasonSlowFdatasync, monitorapi.Warning
+	case "leadership transfer finished":
+		reason, level = reasonLeadershipTransfer, monitorapi.Info
+	default:
+		return monitorapi.Interval{}, false
+	}
+
+	took, err := time.ParseDuration(parsedLine.Took)
+	if err != nil {
+		return monitorapi.Interval{}, false
+	}
+	if reason == reasonSlowFdatasync && took < fdatasyncStallThreshold {
+		return monitorapi.Interval{}, false
+	}
+	end := parsedLine.Timestamp
+	if end.IsZero() {
+		end = logLine.Instant
+	}
+
+	message := monitorapi.NewMessage().
+		Reason(reason).
+		WithAnnotation(monitorapi.AnnotationDuration, took.String())
+	builder := monitorapi.NewInterval(monitorapi.SourceEtcdLog, level).Locator(logLine.Locator)
+	switch reason {
+	case reasonSlowFdatasync:
+		message = message.HumanMessagef("slow fdatasync took %s", took)
+	case reasonLeadershipTransfer:
+		message = message.
+			WithAnnotation(monitorapi.AnnotationPreviousEtcdLeader, parsedLine.OldLeaderID).
+			WithAnnotation(monitorapi.AnnotationEtcdLeader, parsedLine.NewLeaderID).
+			HumanMessagef("leadership transferred from %s to %s in %s", parsedLine.OldLeaderID, parsedLine.NewLeaderID, took)
+		builder = builder.Display()
+	}
+	return builder.Message(message).Build(end.Add(-took), end), true
 }
 
 var (

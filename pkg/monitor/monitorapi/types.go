@@ -246,6 +246,11 @@ const (
 	E2ETestStarted  IntervalReason = "E2ETestStarted"
 	E2ETestFinished IntervalReason = "E2ETestFinished"
 
+	// EtcdSlowFdatasync and EtcdLeadershipTransfer mark individual etcd log events recorded with their
+	// exact start and end, in addition to the per-minute batches of etcd log messages.
+	EtcdSlowFdatasync      IntervalReason = "SlowFdatasync"
+	EtcdLeadershipTransfer IntervalReason = "LeadershipTransfer"
+
 	CloudMetricsExtrenuous                IntervalReason = "CloudMetricsExtrenuous"
 	CloudMetricsLBAvailability            IntervalReason = "CloudMetricsLBAvailability"
 	CloudMetricsLBHealthEvent             IntervalReason = "CloudMetricsLBHealthEvent"
@@ -315,6 +320,15 @@ const (
 	AnnotationPriority         AnnotationKey = "priority"
 	AnnotationPreviousPriority AnnotationKey = "prev-priority"
 	AnnotationVIP              AnnotationKey = "vip"
+	// AnnotationFailure is the summary failure line of a failed e2e test, e.g.
+	// "fail [k8s.io/kubernetes/openshift-hack/e2e/namespace.go:86]: etcdserver: request timed out"
+	AnnotationFailure AnnotationKey = "failure"
+	// AnnotationFailedAt is the RFC3339 time at which ginkgo recorded the first failure of an e2e test.
+	// This is usually earlier than the end of the test, which also includes cleanup.
+	AnnotationFailedAt AnnotationKey = "failed-at"
+	// AnnotationInforming is "true" on a failed e2e test whose lifecycle is informing, so its failure does
+	// not fail the suite.
+	AnnotationInforming AnnotationKey = "informing"
 )
 
 // ConstructionOwner was originally meant to signify that an interval was derived from other intervals.

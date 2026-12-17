@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
 
@@ -293,10 +295,12 @@ func recordTestResultInMonitor(testRunResult *testRunResultHandle, monitorRecord
 		msg = msg.WithAnnotation(monitorapi.AnnotationStatus, "Skipped")
 	case TestFailed:
 		eventLevel = monitorapi.Error
-		msg = msg.WithAnnotation(monitorapi.AnnotationStatus, "Failed")
+		msg = msg.WithAnnotation(monitorapi.AnnotationStatus, "Failed").
+			WithAnnotations(failureAnnotations(testRunResult.testRunResult))
 	case TestFailedTimeout:
 		eventLevel = monitorapi.Error
-		msg = msg.WithAnnotation(monitorapi.AnnotationStatus, "Failed").Reason(monitorapi.Timeout)
+		msg = msg.WithAnnotation(monitorapi.AnnotationStatus, "Failed").Reason(monitorapi.Timeout).
+			WithAnnotations(failureAnnotations(testRunResult.testRunResult))
 	default:
 		msg.HumanMessagef("with unexpected state: %s", testRunResult.testState)
 		eventLevel = monitorapi.Error
@@ -308,6 +312,50 @@ func recordTestResultInMonitor(testRunResult *testRunResultHandle, monitorRecord
 	monitorRecorder.AddIntervals(monitorapi.NewInterval(monitorapi.SourceE2ETest, eventLevel).
 		Locator(monitorapi.NewLocator().E2ETest(testRunResult.name)).
 		Message(msg.HumanMessage("finished").Reason(monitorapi.E2ETestFinished)).BuildNow())
+}
+
+// ginkgo prints the time a spec failed, e.g.
+// "[FAILED] in [BeforeEach] - k8s.io/kubernetes/openshift-hack/e2e/namespace.go:86 @ 12/06/26 10:58:11.736"
+// Its time format, "01/02/06 15:04:05.999", drops trailing zeros, so the fraction has 0-3 digits.
+var ginkgoFailedAtRegex = regexp.MustCompile(`\[FAILED\][^\n]* @ (\d{2}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)`)
+
+const maxFailureAnnotationLength = 512
+
+// failureAnnotations extracts the summary failure line and the time of the first failure from a failed
+// test's output, and whether the test is informing, so monitor tests can correlate test failures with
+// cluster events. It returns only the annotations it could find.
+func failureAnnotations(result *testRunResult) map[monitorapi.AnnotationKey]string {
+	ret := map[monitorapi.AnnotationKey]string{}
+	testOutput := result.testOutputBytes
+
+	if result.extensionTestResult != nil && result.extensionTestResult.Lifecycle == extensiontests.LifecycleInforming {
+		ret[monitorapi.AnnotationInforming] = "true"
+	}
+
+	// the first [FAILED] is the original failure; later ones are usually from cleanup.
+	if m := ginkgoFailedAtRegex.FindSubmatch(testOutput); m != nil {
+		// ginkgo formats this time in the local time zone of the test process, which is this process.
+		// time.Parse accepts an optional fractional second after the seconds field.
+		if failedAt, err := time.ParseInLocation("01/02/06 15:04:05", string(m[1]), time.Local); err == nil {
+			ret[monitorapi.AnnotationFailedAt] = failedAt.UTC().Format(time.RFC3339Nano)
+		}
+	}
+
+	// the same line the junit failure message starts with.
+	failure := lastLinesUntil(string(testOutput), 100, "fail [")
+	if strings.HasPrefix(failure, "fail [") {
+		failure, _, _ = strings.Cut(failure, "\n")
+		if len(failure) > maxFailureAnnotationLength {
+			// cut at a rune boundary so the annotation stays valid UTF-8
+			cut := maxFailureAnnotationLength
+			for cut > 0 && !utf8.RuneStart(failure[cut]) {
+				cut--
+			}
+			failure = failure[:cut]
+		}
+		ret[monitorapi.AnnotationFailure] = failure
+	}
+	return ret
 }
 
 // RunTestInNewProcess runs a test case in a different process and returns a result
