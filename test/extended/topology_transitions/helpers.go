@@ -308,11 +308,12 @@ func checkNodeWorkloadReady(ctx context.Context, daemonSets appsclient.DaemonSet
 func waitForStandaloneInfrastructureReplicas(ctx context.Context, apps appsclient.AppsV1Interface, infrastructureReplicas int32, phase string) {
 	g.GinkgoHelper()
 	// The same deadline also bounds API calls made by the poll.
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	const readinessTimeout = 5 * time.Minute
+	ctx, cancel := context.WithTimeout(ctx, readinessTimeout)
 	defer cancel()
 	o.Eventually(func(ctx context.Context) error {
 		return checkStandaloneInfrastructureReplicas(ctx, apps, infrastructureReplicas)
-	}).WithContext(ctx).WithPolling(10*time.Second).Should(o.Succeed(), "infrastructure workloads did not reach their expected readiness %s the transition", phase)
+	}).WithContext(ctx).WithTimeout(readinessTimeout).WithPolling(10*time.Second).Should(o.Succeed(), "infrastructure workloads did not reach their expected readiness %s the transition", phase)
 }
 
 func checkStandaloneInfrastructureReplicas(ctx context.Context, apps appsclient.AppsV1Interface, infrastructureReplicas int32) error {

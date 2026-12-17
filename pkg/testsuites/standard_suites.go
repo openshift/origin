@@ -497,7 +497,8 @@ var staticSuites = []ginkgo.TestSuite{
 		Description: templates.LongDesc(`
 		This suite checks that the infrastructure transition resumes after a
 		worker becomes schedulable again. Requires a fresh MutableTopology
-		platform None fixture with three control-plane nodes and two workers.
+		platform None fixture with three control-plane nodes and two workers,
+		and the TARGET_* topology and node-count variables.
 		`),
 		Qualifiers: []string{
 			`name.contains("[Suite:openshift/topology-transitions/recovery]") && name.contains("[OCPFeatureGate:MutableTopology]")`,

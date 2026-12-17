@@ -7,7 +7,7 @@ reports `Infrastructure.status.topologyTransitionStatus`. The `oc` binary on
 `PATH` must provide `oc adm transition topology`; the standalone path requires
 an `oc` that accepts `--infrastructure` without `--control-plane`.
 
-Set all six variables before either suite:
+Set all six variables before running a suite (this example selects SNO to compact HA):
 
 ```bash
 export TARGET_CONTROL_PLANE_TOPOLOGY=HighlyAvailable
@@ -82,12 +82,14 @@ The schedulable count cannot exceed the control-plane count.
    is one-way. A changed request or a current evaluation with missing or
    duplicate transition entries fails immediately.
 
-Both suites fail on missing or invalid configuration. Neither suite selects
-tests from the other. To list their tests without running them:
+Each suite fails on missing or invalid configuration and selects only its own
+tests. To list tests without running them:
 
 ```bash
 ./openshift-tests run openshift/topology-transitions/preflight --dry-run
 ./openshift-tests run openshift/topology-transitions --dry-run
+# Use the standalone fixture variables below for recovery test discovery.
+./openshift-tests run openshift/topology-transitions/recovery --dry-run
 ```
 
 ## Standalone infrastructure transition workflow
@@ -101,7 +103,7 @@ must ensure no control-plane node carries the worker role: the schedulable
 count below does not include cordoned or NotReady nodes.
 
 Use the same target topology and control-plane/arbiter counts as above, but
-change these two values before running either suite:
+change these two values before running any of the three suites:
 
 ```bash
 export TARGET_COMPUTE_NODES=2
@@ -139,7 +141,8 @@ voting count is the source control-plane count plus the arbiter count.
 Availability must be false if any expected check fails, and true otherwise.
 Checks absent from the map must pass. The main suite requires all checks to pass
 before it makes the request. Target node counts come from the lane variables above
-and must match a supported definition before either suite can run.
+and must match a supported definition before a suite can run. Recovery is
+registered only for the standalone infrastructure target.
 
 ## Standalone infrastructure recovery workflow
 
