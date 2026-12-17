@@ -10,6 +10,7 @@ import (
 
 	g "github.com/onsi/ginkgo/v2"
 	o "github.com/onsi/gomega"
+	configv1 "github.com/openshift/api/config/v1"
 	operatorv1 "github.com/openshift/api/operator/v1"
 	"github.com/openshift/library-go/pkg/operator/v1helpers"
 	etcdhelpers "github.com/openshift/origin/test/extended/etcd/helpers"
@@ -41,10 +42,10 @@ func registerRecoveryTest(target transitionTarget) {
 	g.Describe(suiteTags+"[Suite:"+recoverySuite+"][Disruptive] Infrastructure topology recovery", func() {
 		oc := exutil.NewCLIWithoutNamespace("topology-transitions-recovery").AsAdmin()
 
-		g.It("checks that the controller resumes the same infrastructure transition after restoring worker schedulability [Timeout:60m][apigroup:config.openshift.io][apigroup:operator.openshift.io]", func(ctx context.Context) {
+		g.It("checks that the controller resumes the same infrastructure transition after restoring worker schedulability (direct API request) [Timeout:60m][apigroup:config.openshift.io][apigroup:operator.openshift.io]", func(ctx context.Context) {
 			definition, source := selectTransitionForCluster(ctx, oc, target)
 			o.Expect(definition.isStandaloneInfrastructureTransition()).To(o.BeTrue(), "recovery requires the standalone infrastructure fixture")
-			o.Expect(checkNodeCounts(ctx, oc, definition.SourceNodes)).To(o.Succeed())
+			o.Expect(checkNodeCounts(ctx, oc, definition.SourceNodes)).To(o.Succeed(), "recovery fixture has unexpected source node counts")
 			waitForEvaluation(ctx, oc, definition, expectAllChecksToPass)
 
 			factory := etcdhelpers.NewEtcdClientFactory(oc.AdminKubeClient())
@@ -62,14 +63,7 @@ func registerRecoveryTest(target transitionTarget) {
 			}, g.NodeTimeout(time.Minute))
 
 			g.By("cordoning one dedicated worker without evicting workloads")
-			// Record ownership and cordon the node in the same resource-versioned update.
-			if worker.Annotations == nil {
-				worker.Annotations = map[string]string{}
-			}
-			worker.Annotations[recoveryCordonAnnotation] = cordonOwner
-			worker.Spec.Unschedulable = true
-			_, err := nodes.Update(ctx, worker, metav1.UpdateOptions{})
-			o.Expect(err).NotTo(o.HaveOccurred(), "failed to cordon the selected worker")
+			o.Expect(cordonRecoveryWorker(ctx, nodes, worker, cordonOwner)).To(o.Succeed(), "failed to cordon the selected worker")
 
 			blocked := *definition
 			blocked.ExpectedPreflightChecks = maps.Clone(definition.ExpectedPreflightChecks)
@@ -77,25 +71,35 @@ func registerRecoveryTest(target transitionTarget) {
 			waitForEvaluation(ctx, oc, &blocked, expectConfiguredPreflightResults)
 
 			g.By("recording one infrastructure request while the worker prerequisite is blocked")
-			current, err := getInfrastructure(ctx, oc)
-			o.Expect(err).NotTo(o.HaveOccurred())
-			requireIdleSource(current, definition)
-			o.Expect(current.UID).To(o.Equal(source.UID))
-			o.Expect(current.Generation).To(o.Equal(source.Generation))
-			o.Expect(checkTransitionEvaluation(current, &blocked, expectConfiguredPreflightResults)).To(o.Succeed())
-			// The CLI refuses requests while preflight is blocked. Submit the spec once,
-			// with the observed resource version, to test controller recovery.
-			_, intent := definition.topologyRequest(current.Spec)
-			patch, err := json.Marshal(map[string]map[string]string{
-				"metadata": {"resourceVersion": current.ResourceVersion},
-				"spec":     {"infrastructureTopology": string(intent.InfrastructureTopology)},
+			// The CLI refuses blocked preflight. Exercise controller recovery through the API.
+			_, intent := definition.topologyRequest(source.Spec)
+			var requested *configv1.Infrastructure
+			err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+				current, err := getInfrastructure(ctx, oc)
+				if err != nil {
+					return err
+				}
+				requireIdleSource(current, definition)
+				if current.UID != source.UID || current.Generation != source.Generation {
+					return fmt.Errorf("Infrastructure identity or generation changed before submitting the recovery request")
+				}
+				if err := checkTransitionEvaluation(current, &blocked, expectConfiguredPreflightResults); err != nil {
+					return err
+				}
+				patch, err := json.Marshal(map[string]map[string]string{
+					"metadata": {"resourceVersion": current.ResourceVersion},
+					"spec":     {"infrastructureTopology": string(intent.InfrastructureTopology)},
+				})
+				if err != nil {
+					return err
+				}
+				requested, err = oc.AdminConfigClient().ConfigV1().Infrastructures().Patch(ctx, infraName, types.MergePatchType, patch, metav1.PatchOptions{})
+				return err
 			})
-			o.Expect(err).NotTo(o.HaveOccurred())
-			requested, err := oc.AdminConfigClient().ConfigV1().Infrastructures().Patch(ctx, infraName, types.MergePatchType, patch, metav1.PatchOptions{})
-			o.Expect(err).NotTo(o.HaveOccurred())
-			o.Expect(requested.UID).To(o.Equal(source.UID))
-			o.Expect(requested.Generation).To(o.BeNumerically(">", source.Generation))
-			o.Expect(topologyIntent(requested.Spec)).To(o.Equal(intent))
+			o.Expect(err).NotTo(o.HaveOccurred(), "failed to submit the blocked infrastructure request")
+			o.Expect(requested.UID).To(o.Equal(source.UID), "the request must keep the source Infrastructure identity")
+			o.Expect(requested.Generation).To(o.BeNumerically(">", source.Generation), "the request must advance Infrastructure generation")
+			o.Expect(topologyIntent(requested.Spec)).To(o.Equal(intent), "the request must change only infrastructure topology")
 
 			g.By("verifying the controller blocks this request before changing topology")
 			o.Eventually(func() error {
@@ -121,10 +125,10 @@ func registerRecoveryTest(target transitionTarget) {
 					return fmt.Errorf("waiting for the topology controller to report the preflight block")
 				}
 				return nil
-			}).WithContext(ctx).WithTimeout(10 * time.Minute).WithPolling(5 * time.Second).Should(o.Succeed())
+			}).WithContext(ctx).WithTimeout(10*time.Minute).WithPolling(5*time.Second).Should(o.Succeed(), "the controller must keep the original request blocked while the worker is cordoned")
 
 			g.By("restoring worker schedulability and waiting for the same request to complete")
-			o.Expect(restoreRecoveryWorker(ctx, nodes, worker, cordonOwner)).To(o.Succeed())
+			o.Expect(restoreRecoveryWorker(ctx, nodes, worker, cordonOwner)).To(o.Succeed(), "failed to restore the selected worker before waiting for recovery")
 			restored = true
 			o.Eventually(func() error {
 				infra, err := getInfrastructure(ctx, oc)
@@ -136,10 +140,10 @@ func registerRecoveryTest(target transitionTarget) {
 					return o.StopTrying(err.Error())
 				}
 				return err
-			}).WithContext(ctx).WithTimeout(20 * time.Minute).WithPolling(10 * time.Second).Should(o.Succeed())
+			}).WithContext(ctx).WithTimeout(20*time.Minute).WithPolling(10*time.Second).Should(o.Succeed(), "the original infrastructure request did not complete after worker recovery")
 			o.Eventually(func() error {
 				return checkOperatorsSettled(ctx, oc.AdminConfigClient().ConfigV1())
-			}).WithContext(ctx).WithTimeout(5 * time.Minute).WithPolling(10 * time.Second).Should(o.Succeed())
+			}).WithContext(ctx).WithTimeout(5*time.Minute).WithPolling(10*time.Second).Should(o.Succeed(), "cluster operators did not settle after recovery")
 			after := captureControlPlane(ctx, oc, factory, definition.TargetNodes.ControlPlaneNodes)
 			o.Expect(after.checkUnchanged(before)).To(o.Succeed(), "the recovery transition must preserve control-plane node and voting etcd member identities")
 		})
@@ -148,18 +152,43 @@ func registerRecoveryTest(target transitionTarget) {
 
 func selectRecoveryWorker(ctx context.Context, nodes coreclient.NodeInterface) *corev1.Node {
 	list, err := nodes.List(ctx, metav1.ListOptions{LabelSelector: "node-role.kubernetes.io/worker"})
-	o.Expect(err).NotTo(o.HaveOccurred())
+	o.Expect(err).NotTo(o.HaveOccurred(), "failed to list worker nodes for recovery")
 	var workers []*corev1.Node
 	for i := range list.Items {
 		node := &list.Items[i]
-		_, arbiter := node.Labels["node-role.kubernetes.io/arbiter"]
-		_, hasCordonOwner := node.Annotations[recoveryCordonAnnotation]
-		if !arbiter && !hasCordonOwner && !isControlPlaneNode(node.Labels) && !node.Spec.Unschedulable && nodeIsReady(*node) {
+		if recoveryWorkerEligible(node) {
 			workers = append(workers, node)
 		}
 	}
 	o.Expect(workers).To(o.HaveLen(2), "recovery requires two Ready, schedulable, dedicated workers without a recovery cordon marker")
 	return workers[0]
+}
+
+func recoveryWorkerEligible(node *corev1.Node) bool {
+	_, worker := node.Labels["node-role.kubernetes.io/worker"]
+	_, arbiter := node.Labels["node-role.kubernetes.io/arbiter"]
+	_, hasCordonOwner := node.Annotations[recoveryCordonAnnotation]
+	return worker && !arbiter && !hasCordonOwner && !isControlPlaneNode(node.Labels) && !node.Spec.Unschedulable && nodeIsReady(*node)
+}
+
+func cordonRecoveryWorker(ctx context.Context, nodes coreclient.NodeInterface, original *corev1.Node, cordonOwner string) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current, err := nodes.Get(ctx, original.Name, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if current.UID != original.UID || !recoveryWorkerEligible(current) {
+			return fmt.Errorf("worker %s changed or is no longer eligible for recovery cordon", original.Name)
+		}
+		if current.Annotations == nil {
+			current.Annotations = map[string]string{}
+		}
+		// Record ownership and cordon in the same resource-versioned update.
+		current.Annotations[recoveryCordonAnnotation] = cordonOwner
+		current.Spec.Unschedulable = true
+		_, err = nodes.Update(ctx, current, metav1.UpdateOptions{})
+		return err
+	})
 }
 
 func restoreRecoveryWorker(ctx context.Context, nodes coreclient.NodeInterface, original *corev1.Node, cordonOwner string) error {
