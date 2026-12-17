@@ -207,19 +207,24 @@ func (w *etcdDiskMetricsCollector) buildIntervalsForEtcdDiskMetrics(ctx context.
 			logger.WithField("type", result.Type()).Warning("unhandled prometheus value type received")
 			continue
 		}
-		allIntervals = append(allIntervals, intervalsFromMetric(metric, threshold, heartbeat, matrix)...)
+		allIntervals = append(allIntervals, intervalsFromMetric(metric, threshold, heartbeat, startTime, matrix)...)
 	}
 	return allIntervals, nil
 }
 
 // intervalsFromMetric records an interval for each period a member had disk operations slower than threshold.
-// Each sample counts the operations in the minute before it, so a period starts one window before its first sample.
-func intervalsFromMetric(metric diskMetric, threshold string, heartbeat time.Duration, matrix prometheustypes.Matrix) []monitorapi.Interval {
+// Each sample counts the operations in the minute before it, so a period starts one window before its first
+// sample, but not before beginning so that interval duration sums only count time within the run.
+func intervalsFromMetric(metric diskMetric, threshold string, heartbeat time.Duration, beginning time.Time, matrix prometheustypes.Matrix) []monitorapi.Interval {
 	var ret []monitorapi.Interval
 	for _, series := range matrix {
 		pod := string(series.Metric["pod"])
 		locator := monitorapi.NewLocator().PodFromNames(string(series.Metric["namespace"]), pod, "")
 		for _, period := range slowPeriods(series.Values) {
+			from := period.from.Add(-queryWindow)
+			if from.Before(beginning) {
+				from = beginning
+			}
 			ret = append(ret, monitorapi.NewInterval(metric.source, monitorapi.Warning).
 				Locator(locator).
 				Message(monitorapi.NewMessage().
@@ -230,7 +235,7 @@ func intervalsFromMetric(metric diskMetric, threshold string, heartbeat time.Dur
 					WithAnnotation(annotationHeartbeatInterval, heartbeat.String()).
 					WithAnnotation(annotationPeakSlowOps, fmt.Sprintf("%.0f", period.peak))).
 				Display().
-				Build(period.from.Add(-queryWindow), period.to))
+				Build(from, period.to))
 		}
 	}
 	return ret

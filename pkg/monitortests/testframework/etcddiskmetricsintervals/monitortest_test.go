@@ -151,7 +151,7 @@ func TestIntervalsFromMetric(t *testing.T) {
 			Values: samples(0, 0),
 		},
 	}
-	intervals := intervalsFromMetric(wal, "1.024", 500*time.Millisecond, matrix)
+	intervals := intervalsFromMetric(wal, "1.024", 500*time.Millisecond, start, matrix)
 	if len(intervals) != 2 {
 		t.Fatalf("got %d intervals, want 2: %v", len(intervals), intervals)
 	}
@@ -159,9 +159,9 @@ func TestIntervalsFromMetric(t *testing.T) {
 	if first.Source != monitorapi.SourceEtcdDiskWalFsyncDuration || first.Level != monitorapi.Warning {
 		t.Errorf("unexpected source or level: %v", first)
 	}
-	// starts a window before the first slow sample
-	if !first.From.Equal(at(1).Add(-queryWindow)) || !first.To.Equal(at(3)) {
-		t.Errorf("interval %v - %v, want %v - %v", first.From, first.To, at(1).Add(-queryWindow), at(3))
+	// a window before the first slow sample would precede the run, so it starts at the beginning
+	if !first.From.Equal(start) || !first.To.Equal(at(3)) {
+		t.Errorf("interval %v - %v, want %v - %v", first.From, first.To, start, at(3))
 	}
 	annotations := first.Message.Annotations
 	if annotations[annotationThreshold] != "1.024" || annotations[annotationHeartbeatInterval] != "500ms" || annotations[annotationPeakSlowOps] != "4" {
