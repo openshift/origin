@@ -111,7 +111,8 @@ type GinkgoRunSuiteOptions struct {
 	LocalExtensionBinariesOnly bool
 
 	// NativeGinkgo runs each extension binary's tests in one native Ginkgo invocation (run-native)
-	// instead of one process per test, enabling Ordered/BeforeAll. Test bucketing and retries are skipped.
+	// instead of one process per test, enabling Ordered/BeforeAll. Test bucketing is skipped, and only
+	// tests in retry_allowed_tests.yaml are retried, once, in a fresh native run.
 	NativeGinkgo bool
 }
 
@@ -160,7 +161,7 @@ func (o *GinkgoRunSuiteOptions) BindFlags(flags *pflag.FlagSet) {
 	flags.StringVar(&o.WithHypervisorConfigJSON, "with-hypervisor-json", os.Getenv("HYPERVISOR_CONFIG"), "JSON configuration for hypervisor-based recovery operations. Must contain hypervisorIP, sshUser, and privateKeyPath fields.")
 	flags.StringSliceVar(&o.LocalExtensionBinaries, "extension-local-binaries", defaultLocalBinaries, "Paths to local extension binaries. These are loaded directly without payload extraction.")
 	flags.BoolVar(&o.LocalExtensionBinariesOnly, "extension-local-binaries-only", os.Getenv("EXTENSION_LOCAL_BINARIES_ONLY") != "", "Skip payload extraction and use only local extension binaries.")
-	flags.BoolVar(&o.NativeGinkgo, "native-ginkgo", os.Getenv("OPENSHIFT_TESTS_NATIVE_GINKGO") == "true", "EXPERIMENTAL: run each extension binary's tests in a single native Ginkgo invocation (supports Ordered/BeforeAll). Disables test bucketing and retries.")
+	flags.BoolVar(&o.NativeGinkgo, "native-ginkgo", os.Getenv("OPENSHIFT_TESTS_NATIVE_GINKGO") == "true", "EXPERIMENTAL: run each extension binary's tests in a single native Ginkgo invocation (supports Ordered/BeforeAll). Disables test bucketing, and retries only tests in the retry allowlist, once.")
 }
 
 func (o *GinkgoRunSuiteOptions) Validate() error {
@@ -870,13 +871,25 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 
 	// Process test retries using the configured retry strategy
 	var flaky int
-	if o.NativeGinkgo && len(retryCandidates) > 0 {
-		logrus.Infof("Native ginkgo mode does not retry; %d failing tests will not be retried", len(retryCandidates))
-	} else if o.RetryStrategy.ShouldAttemptRetries(retryCandidates, suite) {
-		logrus.Infof("Using retry strategy: %s for %d failing tests", o.RetryStrategy.Name(), len(retryCandidates))
-		tests, retryCandidates, flaky = o.performRetries(testCtx, tests, retryCandidates, testRunnerContext, parallelism, testOutputConfig, abortFn)
+	retryStrategy := o.RetryStrategy
+	executeRetries := func(ctx context.Context, retries []*testCase) {
+		newParallelTestQueue(testRunnerContext).Execute(ctx, retries, parallelism, testOutputConfig, abortFn)
+	}
+	if o.NativeGinkgo {
+		// Native runs only retry the allowlist, whatever --retry-strategy asks for (except none). Retries
+		// go through the same queue so their suite level failures are reported with the rest.
+		if retryStrategy.Name() != "none" {
+			retryStrategy = NewRetryOnceStrategy()
+		}
+		executeRetries = func(ctx context.Context, retries []*testCase) {
+			q.ExecuteNative(ctx, retries, parallelism, testOutputConfig, abortFn, o.JUnitDir)
+		}
+	}
+	if retryStrategy.ShouldAttemptRetries(retryCandidates, suite) {
+		logrus.Infof("Using retry strategy: %s for %d failing tests", retryStrategy.Name(), len(retryCandidates))
+		tests, retryCandidates, flaky = o.performRetries(testCtx, tests, retryCandidates, retryStrategy, executeRetries)
 	} else if len(retryCandidates) > 0 {
-		logrus.Infof("Retry strategy %s decided not to retry %d failing tests", o.RetryStrategy.Name(), len(retryCandidates))
+		logrus.Infof("Retry strategy %s decided not to retry %d failing tests", retryStrategy.Name(), len(retryCandidates))
 	}
 	// Merge informing failures back for downstream blocking/informing split
 	failing = append(retryCandidates, informingNotRetried...)
@@ -1074,9 +1087,9 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	return ctx.Err()
 }
 
-// performRetries implements retry behavior using the configured RetryStrategy
-// to determine retry eligibility, attempt limits, and when to stop retrying.
-func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*testCase, failing []*testCase, testRunnerContext *commandContext, parallelism int, testOutputConfig testOutputConfig, abortFn testAbortFunc) ([]*testCase, []*testCase, int) {
+// performRetries implements retry behavior using retryStrategy to determine retry eligibility, attempt
+// limits, and when to stop retrying. execute runs each round of retries.
+func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*testCase, failing []*testCase, retryStrategy RetryStrategy, execute func(context.Context, []*testCase)) ([]*testCase, []*testCase, int) {
 	// Track attempts per test name
 	testAttempts := make(map[string][]*testCase)
 
@@ -1088,7 +1101,7 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 			logrus.Infof("Test %s not eligible for retries (NodeResource pool already torn down)", test.name)
 			continue
 		}
-		maxRetries := o.RetryStrategy.GetMaxRetries(test)
+		maxRetries := retryStrategy.GetMaxRetries(test)
 		if maxRetries > 0 {
 			testAttempts[test.name] = []*testCase{test}
 			logrus.Infof("Test %s eligible for up to %d retries", test.name, maxRetries)
@@ -1098,8 +1111,6 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 	}
 
 	logrus.Infof("Starting retries for %d eligible tests", len(testAttempts))
-
-	q := newParallelTestQueue(testRunnerContext)
 
 	// Track which tests should no longer be retried
 	completedTests := sets.New[string]()
@@ -1119,7 +1130,7 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 			lastAttempt := attempts[len(attempts)-1]
 			nextAttemptNumber := len(attempts) + 1
 
-			if o.RetryStrategy.ShouldContinue(originalFailure, attempts, nextAttemptNumber) {
+			if retryStrategy.ShouldContinue(originalFailure, attempts, nextAttemptNumber) {
 				retry := lastAttempt.Retry()
 				retries = append(retries, retry)
 			} else {
@@ -1136,7 +1147,7 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 		logrus.Infof("Retrying %d tests", len(retries))
 
 		// Execute retries
-		q.Execute(ctx, retries, parallelism, testOutputConfig, abortFn)
+		execute(ctx, retries)
 
 		// Process results and update attempts.
 		// For the aggressive strategy, check the duration policy on every
@@ -1144,7 +1155,7 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 		// flake-discard path can bypass it.
 		for _, retry := range retries {
 			if retry.flake {
-				if o.RetryStrategy.Name() == "aggressive" && retry.duration >= aggressiveAdditionalAttemptDurationCutoff {
+				if retryStrategy.Name() == "aggressive" && retry.duration >= aggressiveAdditionalAttemptDurationCutoff {
 					testAttempts[retry.name] = append(testAttempts[retry.name], retry)
 					completedTests.Insert(retry.name)
 					logrus.Infof("Duration policy: flake retry for %s took %s (cutoff %s), stopping retries",
@@ -1167,7 +1178,7 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 
 	for testName, attempts := range testAttempts {
 		// Use the retry strategy to determine the outcome
-		outcome := o.RetryStrategy.DecideOutcome(attempts)
+		outcome := retryStrategy.DecideOutcome(attempts)
 
 		switch outcome {
 		case RetryOutcomeSkipped:
@@ -1184,7 +1195,7 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 			}
 
 		case RetryOutcomeFail, RetryOutcomeDurationPolicyFail:
-			rollupTest := o.createSingleFailureRollupTest(testName, attempts)
+			rollupTest := o.createSingleFailureRollupTest(testName, attempts, retryStrategy)
 
 			// Replace original failed test with rollup test
 			for i, t := range tests {
@@ -1222,8 +1233,8 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 	failing = append(failing, stillFailing...)
 
 	// Write retry statistics to autodl file for any retry strategy (except none)
-	if o.RetryStrategy.Name() != "none" && len(o.JUnitDir) > 0 {
-		if err := writeRetryStatistics(testAttempts, o.RetryStrategy, o.JUnitDir); err != nil {
+	if retryStrategy.Name() != "none" && len(o.JUnitDir) > 0 {
+		if err := writeRetryStatistics(testAttempts, retryStrategy, o.JUnitDir); err != nil {
 			logrus.WithError(err).Error("Failed to write retry statistics autodl file")
 		}
 	}
@@ -1263,7 +1274,7 @@ func (o *GinkgoRunSuiteOptions) performRetries(ctx context.Context, tests []*tes
 
 // createSingleFailureRollupTest creates a rollup test case combining all retry attempts. This is needed to produce a single failure
 // artifact, otherwise our systems would consider it a flake.
-func (o *GinkgoRunSuiteOptions) createSingleFailureRollupTest(testName string, attempts []*testCase) *testCase {
+func (o *GinkgoRunSuiteOptions) createSingleFailureRollupTest(testName string, attempts []*testCase, retryStrategy RetryStrategy) *testCase {
 	var combinedOutput strings.Builder
 
 	successCount := 0
@@ -1280,7 +1291,7 @@ func (o *GinkgoRunSuiteOptions) createSingleFailureRollupTest(testName string, a
 	// Check for duration-policy violation (aggressive strategy only)
 	var durationPolicyAttemptNum int
 	var durationPolicyDuration time.Duration
-	if o.RetryStrategy.Name() == "aggressive" {
+	if retryStrategy.Name() == "aggressive" {
 		durationPolicyAttemptNum, durationPolicyDuration = findDurationPolicyViolation(attempts)
 	}
 
