@@ -23,7 +23,7 @@ import (
 )
 
 var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] System Compressible CPU",
-	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=system_compressible"),
+	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=system_compressible", "NodeResourceMCP"),
 	g.Serial, func() {
 		defer g.GinkgoRecover()
 
