@@ -55,7 +55,7 @@ var _ = describeImageVolumeTests(imageVolumeTestConfig{
 
 // describeImageVolumeTests generates a full test suite for image or artifact volumes.
 func describeImageVolumeTests(config imageVolumeTestConfig) bool {
-	return g.Describe("[sig-node] [FeatureGate:ImageVolume] "+config.describeLabel, func() {
+	return g.Describe("[sig-node] [FeatureGate:ImageVolume] "+config.describeLabel, g.Label("FeatureGate:ImageVolume", "sig-node"), func() {
 		defer g.GinkgoRecover()
 
 		f := framework.NewDefaultFramework(config.frameworkName)

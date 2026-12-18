@@ -89,7 +89,7 @@ func gatherCertsFromPlatformNamespaces(ctx context.Context, kubeClient kubernete
 	)
 }
 
-var _ = g.Describe(fmt.Sprintf("[sig-arch][Late][Jira:%q]", "kube-apiserver"), g.Ordered, func() {
+var _ = g.Describe(fmt.Sprintf("[sig-arch][Late][Jira:%q]", "kube-apiserver"), g.Label("Late", "sig-arch"), g.Ordered, func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("certificate-checker")
@@ -296,7 +296,7 @@ var _ = g.Describe(fmt.Sprintf("[sig-arch][Late][Jira:%q]", "kube-apiserver"), g
 		}
 	})
 
-	g.It("[OCPFeatureGate:ShortCertRotation] all certificates should expire in no more than 8 hours", func() {
+	g.It("[OCPFeatureGate:ShortCertRotation] all certificates should expire in no more than 8 hours", g.Label("OCPFeatureGate:ShortCertRotation"), func() {
 		var errs []error
 		// Skip router certificates (both certificate and signer)
 		// These are not being rotated automatically

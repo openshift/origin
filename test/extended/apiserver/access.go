@@ -24,7 +24,7 @@ import (
 // These tests are duplicating check-endpoints and monitor test functionality. They are required
 // for cert rotation suites where running monitor alongside test is impossible as we need to
 // skew time to emulate the age of the cluster which is disruptive.
-var _ = g.Describe("[Conformance][sig-api-machinery][Feature:APIServer] kube-apiserver should be accessible via", func() {
+var _ = g.Describe("[Conformance][sig-api-machinery][Feature:APIServer] kube-apiserver should be accessible via", g.Label("Conformance", "Feature:APIServer", "sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLIWithPodSecurityLevel("apiserver", admissionapi.LevelPrivileged)
 

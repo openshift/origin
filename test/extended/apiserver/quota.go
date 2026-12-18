@@ -15,7 +15,7 @@ import (
 )
 
 // ResourceQuota tests for build-specific imagestream quota behavior.
-var _ = g.Describe("[sig-api-machinery] API_Server", func() {
+var _ = g.Describe("[sig-api-machinery] API_Server", g.Label("sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("default")
@@ -28,7 +28,7 @@ var _ = g.Describe("[sig-api-machinery] API_Server", func() {
 		}
 	})
 
-	g.It("[OTP][OCP-11289] Check the imagestreams of quota in the project after build image [ConnectedOnly][Serial]", ote.Informing(), func() {
+	g.It("[OTP][OCP-11289] Check the imagestreams of quota in the project after build image [ConnectedOnly][Serial]", g.Label("Serial"), g.Serial, ote.Informing(), func() {
 		if isBaselineCapsSet(oc) && !(isEnabledCapability(oc, "Build") && isEnabledCapability(oc, "DeploymentConfig")) {
 			g.Skip("Skipping the test as baselinecaps have been set and some of API capabilities are not enabled!")
 		}

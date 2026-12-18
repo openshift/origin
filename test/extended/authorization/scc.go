@@ -20,7 +20,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-auth][Feature:SCC][Early]", func() {
+var _ = g.Describe("[sig-auth][Feature:SCC][Early]", g.Label("Early", "Feature:SCC", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("working-scc-during-install")
@@ -83,7 +83,7 @@ var _ = g.Describe("[sig-auth][Feature:SCC][Early]", func() {
 	})
 })
 
-var _ = g.Describe("[sig-auth][Feature:PodSecurity][Feature:SCC]", func() {
+var _ = g.Describe("[sig-auth][Feature:PodSecurity][Feature:SCC]", g.Label("Feature:PodSecurity", "Feature:SCC", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithPodSecurityLevel("required-scc", psapi.LevelPrivileged)

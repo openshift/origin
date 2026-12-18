@@ -42,7 +42,7 @@ var (
 	cachedInstaller        *draexample.PrerequisitesInstaller
 )
 
-var _ = g.Describe("[sig-scheduling][Feature:DRAConsumableCapacity][Suite:openshift/dra-example][Serial][Skipped:Disconnected]", func() {
+var _ = g.Describe("[sig-scheduling][Feature:DRAConsumableCapacity][Suite:openshift/dra-example][Serial][Skipped:Disconnected]", g.Label("Feature:DRAConsumableCapacity", "Serial", "Skipped:Disconnected", "sig-scheduling"), g.Serial, func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithPodSecurityLevel("dra-consumable", admissionapi.LevelPrivileged)

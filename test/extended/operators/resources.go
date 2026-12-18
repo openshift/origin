@@ -17,7 +17,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-arch] Managed cluster", func() {
+var _ = g.Describe("[sig-arch] Managed cluster", g.Label("sig-arch"), func() {
 	oc := exutil.NewCLIWithoutNamespace("operator-resources")
 
 	// Pods that are part of the control plane should set both cpu and memory requests, but require an exception
@@ -29,7 +29,7 @@ var _ = g.Describe("[sig-arch] Managed cluster", func() {
 	//
 	// Release architects can justify an exception with text but must ensure CONVENTIONS.md is updated to document
 	// why the exception is granted.
-	g.It("should set requests but not limits [Early]", func() {
+	g.It("should set requests but not limits [Early]", g.Label("Early"), func() {
 		pods, err := oc.KubeFramework().ClientSet.CoreV1().Pods("").List(context.Background(), metav1.ListOptions{})
 		if err != nil {
 			e2e.Failf("unable to list pods: %v", err)

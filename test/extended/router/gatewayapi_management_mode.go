@@ -47,7 +47,7 @@ const (
 	defaultModeTransitionTimeout = 3 * time.Minute
 )
 
-var _ = g.Describe("[sig-network-edge][OCPFeatureGate:GatewayAPIManagementMode][Feature:Router][apigroup:operator.openshift.io][Serial]", func() {
+var _ = g.Describe("[sig-network-edge][OCPFeatureGate:GatewayAPIManagementMode][Feature:Router][apigroup:operator.openshift.io][Serial]", g.Label("Feature:Router", "OCPFeatureGate:GatewayAPIManagementMode", "Serial", "apigroup:operator.openshift.io", "sig-network-edge"), g.Serial, func() {
 	defer g.GinkgoRecover()
 	var (
 		oc                    = exutil.NewCLIWithPodSecurityLevel("gatewayapi-mgmt-mode", admissionapi.LevelBaseline)

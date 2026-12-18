@@ -22,12 +22,12 @@ import (
 	e2e "k8s.io/kubernetes/test/e2e/framework"
 )
 
-var _ = g.Describe("[sig-api-machinery][Feature:APIServer]", func() {
+var _ = g.Describe("[sig-api-machinery][Feature:APIServer]", g.Label("Feature:APIServer", "sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("apiserver-featuregate")
 
-	g.It("[OTP][OCP-66921-1][OCPFeatureGate:TechPreviewNoUpgrade] should reject removed LatencySensitive featureset [apigroup:config.openshift.io]",
+	g.It("[OTP][OCP-66921-1][OCPFeatureGate:TechPreviewNoUpgrade] should reject removed LatencySensitive featureset [apigroup:config.openshift.io]", g.Label("OCPFeatureGate:TechPreviewNoUpgrade", "apigroup:config.openshift.io"),
 		ote.Informing(), func() {
 			const (
 				featurePatch       = `[{"op": "replace", "path": "/spec/featureSet", "value": "LatencySensitive"}]`
@@ -45,7 +45,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer]", func() {
 			o.Expect(output).Should(o.ContainSubstring(`The FeatureGate "cluster" is invalid`))
 		})
 
-	g.It("[OTP][OCP-66921-2][OCP-74460][OCPFeatureGate:TechPreviewNoUpgrade] NoUpgrade featuresets are immutable once set [APIServer_Disruptive][Slow][Disruptive][apigroup:config.openshift.io][Timeout:30m]",
+	g.It("[OTP][OCP-66921-2][OCP-74460][OCPFeatureGate:TechPreviewNoUpgrade] NoUpgrade featuresets are immutable once set [APIServer_Disruptive][Slow][Disruptive][apigroup:config.openshift.io][Timeout:30m]", g.Label("Disruptive", "OCPFeatureGate:TechPreviewNoUpgrade", "Slow", "apigroup:config.openshift.io"),
 		ote.Informing(), func() {
 			const (
 				featureTechPreview     = `[{"op": "replace", "path": "/spec/featureSet", "value": "TechPreviewNoUpgrade"}]`
@@ -120,7 +120,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer]", func() {
 			compat_otp.AssertWaitPollNoErr(err, "kube-apiserver operator status check failed")
 		})
 
-	g.It("[OTP][OCP-80286][OCPFeatureGate:AllowUnsafeMalformedObjectDeletion] Handle undecryptable resources [APIServer_Disruptive][Slow][Disruptive][apigroup:config.openshift.io][apigroup:operator.openshift.io][Timeout:120m]",
+	g.It("[OTP][OCP-80286][OCPFeatureGate:AllowUnsafeMalformedObjectDeletion] Handle undecryptable resources [APIServer_Disruptive][Slow][Disruptive][apigroup:config.openshift.io][apigroup:operator.openshift.io][Timeout:120m]", g.Label("Disruptive", "OCPFeatureGate:AllowUnsafeMalformedObjectDeletion", "Slow", "apigroup:config.openshift.io", "apigroup:operator.openshift.io"),
 		ote.Informing(), func() {
 			const (
 				testSecretName      = "test-secret-80286"
@@ -280,7 +280,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer]", func() {
 			cleanupRequired = false
 		})
 
-	g.It("[OTP][OCP-80554][OCPFeatureGate:CBOR] Verify the CBOR workflow [APIServer_Disruptive][Slow][Disruptive][apigroup:config.openshift.io][Timeout:90m]",
+	g.It("[OTP][OCP-80554][OCPFeatureGate:CBOR] Verify the CBOR workflow [APIServer_Disruptive][Slow][Disruptive][apigroup:config.openshift.io][Timeout:90m]", g.Label("Disruptive", "OCPFeatureGate:CBOR", "Slow", "apigroup:config.openshift.io"),
 		ote.Informing(), func() {
 			const (
 				timeoutShort = 500

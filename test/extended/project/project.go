@@ -41,13 +41,13 @@ var (
 	commonResourceTypes = []string{"deployments", "pods", "services", "configmaps", "secrets"}
 )
 
-var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", func() {
+var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", g.Label("Feature:ProjectAPI", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("project-api")
 	ctx := context.Background()
 
 	g.Describe("TestProjectIsNamespace", func() {
-		g.It(fmt.Sprintf("should succeed [apigroup:project.openshift.io]"), func() {
+		g.It(fmt.Sprintf("should succeed [apigroup:project.openshift.io]"), g.Label("apigroup:project.openshift.io"), func() {
 			t := g.GinkgoT()
 
 			// create a namespace
@@ -103,14 +103,14 @@ var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", func() {
 	})
 })
 
-var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", func() {
+var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", g.Label("Feature:ProjectAPI", "sig-auth"), func() {
 	ctx := context.Background()
 
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("project-api")
 
 	g.Describe("TestProjectWatch", func() {
-		g.It(fmt.Sprintf("should succeed [apigroup:project.openshift.io][apigroup:authorization.openshift.io][apigroup:user.openshift.io]"), func() {
+		g.It(fmt.Sprintf("should succeed [apigroup:project.openshift.io][apigroup:authorization.openshift.io][apigroup:user.openshift.io]"), g.Label("apigroup:authorization.openshift.io", "apigroup:project.openshift.io", "apigroup:user.openshift.io"), func() {
 			bobName := oc.CreateUser("bob-").Name
 			bobConfig := oc.GetClientConfigForUser(bobName)
 			bobProjectClient := projectv1client.NewForConfigOrDie(bobConfig)
@@ -172,14 +172,14 @@ var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", func() {
 	})
 })
 
-var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", func() {
+var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", g.Label("Feature:ProjectAPI", "sig-auth"), func() {
 	ctx := context.Background()
 
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("project-api")
 
 	g.Describe("TestProjectWatchWithSelectionPredicate", func() {
-		g.It(fmt.Sprintf("should succeed [apigroup:project.openshift.io][apigroup:authorization.openshift.io][apigroup:user.openshift.io]"), func() {
+		g.It(fmt.Sprintf("should succeed [apigroup:project.openshift.io][apigroup:authorization.openshift.io][apigroup:user.openshift.io]"), g.Label("apigroup:authorization.openshift.io", "apigroup:project.openshift.io", "apigroup:user.openshift.io"), func() {
 			bobName := oc.CreateUser("bob-").Name
 			bobConfig := oc.GetClientConfigForUser(bobName)
 			bobProjectClient := projectv1client.NewForConfigOrDie(bobConfig)
@@ -360,14 +360,14 @@ func waitForOnlyDelete(projectName string, w watch.Interface) {
 	})
 }
 
-var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", func() {
+var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", g.Label("Feature:ProjectAPI", "sig-auth"), func() {
 	ctx := context.Background()
 
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("project-api")
 
 	g.Describe("TestScopedProjectAccess", func() {
-		g.It(fmt.Sprintf("should succeed [apigroup:user.openshift.io][apigroup:project.openshift.io][apigroup:authorization.openshift.io]"), func() {
+		g.It(fmt.Sprintf("should succeed [apigroup:user.openshift.io][apigroup:project.openshift.io][apigroup:authorization.openshift.io]"), g.Label("apigroup:authorization.openshift.io", "apigroup:project.openshift.io", "apigroup:user.openshift.io"), func() {
 			t := g.GinkgoT()
 
 			bobName := oc.CreateUser("bob-").Name
@@ -481,14 +481,14 @@ var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", func() {
 	})
 })
 
-var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", func() {
+var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", g.Label("Feature:ProjectAPI", "sig-auth"), func() {
 	ctx := context.Background()
 
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("project-api")
 
 	g.Describe("TestInvalidRoleRefs", func() {
-		g.It(fmt.Sprintf("should succeed [apigroup:authorization.openshift.io][apigroup:user.openshift.io][apigroup:project.openshift.io]"), func() {
+		g.It(fmt.Sprintf("should succeed [apigroup:authorization.openshift.io][apigroup:user.openshift.io][apigroup:project.openshift.io]"), g.Label("apigroup:authorization.openshift.io", "apigroup:project.openshift.io", "apigroup:user.openshift.io"), func() {
 			clusterAdminRbacClient := oc.AdminKubeClient().RbacV1()
 			clusterAdminAuthorizationClient := oc.AdminAuthorizationClient().AuthorizationV1()
 
@@ -594,7 +594,7 @@ func hasExactlyTheseProjects(lister projectv1client.ProjectInterface, projects s
 	return nil
 }
 
-var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", func() {
+var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", g.Label("Feature:ProjectAPI", "sig-auth"), func() {
 	oc := exutil.NewCLIWithoutNamespace("project-api")
 
 	// Test that custom project request templates can automatically apply ResourceQuotas and LimitRanges
@@ -602,7 +602,7 @@ var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", func() {
 	// 1. Projects created BEFORE template is configured don't get the resources
 	// 2. Projects created AFTER template is configured automatically get the resources
 	// 3. The template configuration propagates through openshift-apiserver properly
-	g.It("[Serial][Slow][OTP] should apply a customized project request template with ResourceQuota and LimitRange [APIServer_Disruptive][apigroup:project.openshift.io][apigroup:config.openshift.io][apigroup:template.openshift.io]", ote.Informing(), func(ctx g.SpecContext) {
+	g.It("[Serial][Slow][OTP] should apply a customized project request template with ResourceQuota and LimitRange [APIServer_Disruptive][apigroup:project.openshift.io][apigroup:config.openshift.io][apigroup:template.openshift.io]", g.Label("Serial", "Slow", "apigroup:config.openshift.io", "apigroup:project.openshift.io", "apigroup:template.openshift.io"), g.Serial, ote.Informing(), func(ctx g.SpecContext) {
 		const caseID = "project-request-template"
 		suffix := rand.String(5)
 		templateName := "project-request-template-request-" + suffix
@@ -755,7 +755,7 @@ var _ = g.Describe("[sig-auth][Feature:ProjectAPI] ", func() {
 
 	// Test that deleting a project cascades and removes all resources within it,
 	// and that recreating a project with the same name starts fresh with no leftover resources
-	g.It("[Serial][OTP] should delete all resources when the project is deleted [apigroup:project.openshift.io][apigroup:apps.openshift.io]", ote.Informing(), func(ctx g.SpecContext) {
+	g.It("[Serial][OTP] should delete all resources when the project is deleted [apigroup:project.openshift.io][apigroup:apps.openshift.io]", g.Label("Serial", "apigroup:apps.openshift.io", "apigroup:project.openshift.io"), g.Serial, ote.Informing(), func(ctx g.SpecContext) {
 		const caseID = "project-cascading-delete"
 		suffix := rand.String(5)
 		projectName := caseID + "-" + suffix

@@ -232,7 +232,7 @@ func ensureIPsecDisabled(oc *exutil.CLI) error {
 		})
 }
 
-var _ = g.Describe("[sig-network][Feature:IPsec]", g.Ordered, func() {
+var _ = g.Describe("[sig-network][Feature:IPsec]", g.Label("Feature:IPsec", "sig-network"), g.Ordered, func() {
 
 	oc := exutil.NewCLIWithPodSecurityLevel("ipsec", admissionapi.LevelPrivileged)
 	f := oc.KubeFramework()
@@ -611,7 +611,7 @@ var _ = g.Describe("[sig-network][Feature:IPsec]", g.Ordered, func() {
 			}).Should(o.Equal(true))
 		})
 
-		g.It("check traffic with IPsec [apigroup:config.openshift.io] [Suite:openshift/network/ipsec]", func() {
+		g.It("check traffic with IPsec [apigroup:config.openshift.io] [Suite:openshift/network/ipsec]", g.Label("apigroup:config.openshift.io"), func() {
 			o.Expect(config).NotTo(o.BeNil())
 			o.Expect(config.ipsecCfg).NotTo(o.BeNil())
 
@@ -657,7 +657,7 @@ var _ = g.Describe("[sig-network][Feature:IPsec]", g.Ordered, func() {
 	})
 })
 
-var _ = g.Describe("[sig-network][Feature:IPsec] IPsec resilience", g.Ordered, func() {
+var _ = g.Describe("[sig-network][Feature:IPsec] IPsec resilience", g.Label("Feature:IPsec", "sig-network"), g.Ordered, func() {
 	oc := exutil.NewCLIWithPodSecurityLevel("ipsec", admissionapi.LevelPrivileged)
 	f := oc.KubeFramework()
 	var ipsecMode v1.IPsecMode
@@ -670,14 +670,14 @@ var _ = g.Describe("[sig-network][Feature:IPsec] IPsec resilience", g.Ordered, f
 			ipsecMode = ipsecConfig.mode
 		})
 
-		g.It("check pod traffic is working across nodes [apigroup:config.openshift.io] [Suite:openshift/network/ipsec]", func() {
+		g.It("check pod traffic is working across nodes [apigroup:config.openshift.io] [Suite:openshift/network/ipsec]", g.Label("apigroup:config.openshift.io"), func() {
 			g.By("creating test pods")
 			pods := createWebServerPods(oc, f.Namespace.Name)
 			g.By("checking crossing connectivity over the pods")
 			checkPodCrossConnectivity(pods)
 		})
 
-		g.It("check pod traffic is working across nodes after ipsec daemonset restart [apigroup:config.openshift.io] [Suite:openshift/network/ipsec]", func() {
+		g.It("check pod traffic is working across nodes after ipsec daemonset restart [apigroup:config.openshift.io] [Suite:openshift/network/ipsec]", g.Label("apigroup:config.openshift.io"), func() {
 			// The IPsec daemonset manages IPsec connections between nodes for pod's east-west traffic.
 			// The IPsec daemonset exists only in IPsec full mode, so skip this test for other IPsec modes.
 			if ipsecMode != v1.IPsecModeFull {

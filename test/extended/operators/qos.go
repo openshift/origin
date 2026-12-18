@@ -18,7 +18,7 @@ import (
 
 const nodeTuningOperatorNamespace = "openshift-cluster-node-tuning-operator"
 
-var _ = Describe("[sig-arch] Managed cluster should", func() {
+var _ = Describe("[sig-arch] Managed cluster should", Label("sig-arch"), func() {
 	oc := exutil.NewCLIWithoutNamespace("operators")
 
 	It("ensure control plane pods do not run in best-effort QoS", func() {

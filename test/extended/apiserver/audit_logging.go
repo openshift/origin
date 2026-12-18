@@ -25,7 +25,7 @@ import (
 	"k8s.io/kubernetes/test/e2e/framework"
 )
 
-var _ = g.Describe("[sig-api-machinery] [Jira:apiserver-auth] Audit Logging and Configuration", func() {
+var _ = g.Describe("[sig-api-machinery] [Jira:apiserver-auth] Audit Logging and Configuration", g.Label("sig-api-machinery"), func() {
 	oc := exutil.NewCLIWithoutNamespace("apiserver-audit")
 
 	g.BeforeEach(func() {
@@ -45,7 +45,7 @@ var _ = g.Describe("[sig-api-machinery] [Jira:apiserver-auth] Audit Logging and 
 	}
 
 	// OCP-33427: Customize audit config of apiservers [Serial]
-	g.It("[OTP][OCP-33427] Customize audit config of apiservers [APIServer_Disruptive][Serial][Disruptive]", ote.Informing(), func(ctx g.SpecContext) {
+	g.It("[OTP][OCP-33427] Customize audit config of apiservers [APIServer_Disruptive][Serial][Disruptive]", g.Label("Disruptive", "Serial"), g.Serial, ote.Informing(), func(ctx g.SpecContext) {
 		var (
 			patchAllRequestBodies   = `{"spec":{"audit":{"profile":"AllRequestBodies"}}}`
 			patchWriteRequestBodies = `{"spec":{"audit":{"profile":"WriteRequestBodies"}}}`
@@ -157,7 +157,7 @@ var _ = g.Describe("[sig-api-machinery] [Jira:apiserver-auth] Audit Logging and 
 	})
 
 	// OCP-43261: APIServer Support None audit policy [Serial]
-	g.It("[OTP][OCP-43261] APIServer Support None audit policy [APIServer_Disruptive][Serial][Disruptive]", ote.Informing(), func(ctx g.SpecContext) {
+	g.It("[OTP][OCP-43261] APIServer Support None audit policy [APIServer_Disruptive][Serial][Disruptive]", g.Label("Disruptive", "Serial"), g.Serial, ote.Informing(), func(ctx g.SpecContext) {
 		g.By("1) Get current audit profile")
 		apiServer, err := oc.AdminConfigClient().ConfigV1().APIServers().Get(
 			ctx, "cluster", metav1.GetOptions{})
@@ -207,7 +207,7 @@ var _ = g.Describe("[sig-api-machinery] [Jira:apiserver-auth] Audit Logging and 
 	})
 
 	// OCP-43336: Support customRules list for by-group profiles [Serial]
-	g.It("[OTP][OCP-43336] Support customRules list for by-group profiles [APIServer_Disruptive][Serial][Disruptive]", ote.Informing(), func(ctx g.SpecContext) {
+	g.It("[OTP][OCP-43336] Support customRules list for by-group profiles [APIServer_Disruptive][Serial][Disruptive]", g.Label("Disruptive", "Serial"), g.Serial, ote.Informing(), func(ctx g.SpecContext) {
 		g.By("1) Get current audit config")
 		apiServer, err := oc.AdminConfigClient().ConfigV1().APIServers().Get(
 			ctx, "cluster", metav1.GetOptions{})
@@ -276,7 +276,7 @@ var _ = g.Describe("[sig-api-machinery] [Jira:apiserver-auth] Audit Logging and 
 	})
 
 	// OCP-73410: Support customRules list for by-group with none profile [Serial]
-	g.It("[OTP][OCP-73410] Support customRules list for by-group with none profile [APIServer_Disruptive][Serial][Disruptive]", ote.Informing(), func(ctx g.SpecContext) {
+	g.It("[OTP][OCP-73410] Support customRules list for by-group with none profile [APIServer_Disruptive][Serial][Disruptive]", g.Label("Disruptive", "Serial"), g.Serial, ote.Informing(), func(ctx g.SpecContext) {
 		g.By("1) Get current audit config")
 		apiServer, err := oc.AdminConfigClient().ConfigV1().APIServers().Get(
 			ctx, "cluster", metav1.GetOptions{})
@@ -549,7 +549,7 @@ echo '%s'`, keywords, exceptions, startTag, endTag)
 	})
 })
 
-var _ = g.Describe("[sig-api-machinery] Kube APIServer Error Checking", func() {
+var _ = g.Describe("[sig-api-machinery] Kube APIServer Error Checking", g.Label("sig-api-machinery"), func() {
 	oc := exutil.NewCLIWithoutNamespace("kube-apiserver-errors")
 
 	// OCP-43889: Examine non critical kube-apiserver errors

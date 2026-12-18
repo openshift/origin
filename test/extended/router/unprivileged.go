@@ -19,7 +19,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-network][Feature:Router][apigroup:route.openshift.io]", func() {
+var _ = g.Describe("[sig-network][Feature:Router][apigroup:route.openshift.io]", g.Label("Feature:Router", "apigroup:route.openshift.io", "sig-network"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc *exutil.CLI
@@ -49,7 +49,7 @@ var _ = g.Describe("[sig-network][Feature:Router][apigroup:route.openshift.io]",
 	})
 
 	g.Describe("The HAProxy router", func() {
-		g.It("should run even if it has no access to update status [apigroup:image.openshift.io]", func() {
+		g.It("should run even if it has no access to update status [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 
 			routerPod, err := createScopedRouterPod(oc, "test-unprivileged", defaultPemData, "false")
 			o.Expect(err).NotTo(o.HaveOccurred())

@@ -65,7 +65,7 @@ func logOperatorStatus(ctx context.Context, oc *exutil.CLI) {
 }
 
 // This is [Serial] because it modifies ClusterCSIDriver.
-var _ = g.Describe("[sig-storage][FeatureGate:VSphereDriverConfiguration][Serial][apigroup:operator.openshift.io] vSphere CSI Driver Configuration", func() {
+var _ = g.Describe("[sig-storage][FeatureGate:VSphereDriverConfiguration][Serial][apigroup:operator.openshift.io] vSphere CSI Driver Configuration", g.Label("FeatureGate:VSphereDriverConfiguration", "Serial", "apigroup:operator.openshift.io", "sig-storage"), g.Serial, func() {
 	defer g.GinkgoRecover()
 	var (
 		oc                       = exutil.NewCLI(projectName)

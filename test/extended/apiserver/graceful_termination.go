@@ -20,7 +20,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Late]", func() {
+var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Late]", g.Label("Feature:APIServer", "Late", "sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("terminating-kube-apiserver")

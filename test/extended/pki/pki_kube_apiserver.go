@@ -21,7 +21,7 @@ const (
 	kubeAPIServerNamespace         = "openshift-kube-apiserver"
 )
 
-var _ = g.Describe("[sig-kube-apiserver][OCPFeatureGate:ConfigurablePKI][Serial][Disruptive][Suite:openshift/pkiconfig] PKI Configuration", g.Ordered, func() {
+var _ = g.Describe("[sig-kube-apiserver][OCPFeatureGate:ConfigurablePKI][Serial][Disruptive][Suite:openshift/pkiconfig] PKI Configuration", g.Label("Disruptive", "OCPFeatureGate:ConfigurablePKI", "Serial", "sig-kube-apiserver"), g.Serial, g.Ordered, func() {
 	oc := exutil.NewCLIWithoutNamespace("kube-apiserver-pki")
 
 	var kubeClient kubernetes.Interface
@@ -39,11 +39,11 @@ var _ = g.Describe("[sig-kube-apiserver][OCPFeatureGate:ConfigurablePKI][Serial]
 		})
 	})
 
-	g.It("should validate uniform PKI configurations and certificate regeneration [apigroup:config.openshift.io][Skipped:MicroShift]", func(ctx context.Context) {
+	g.It("should validate uniform PKI configurations and certificate regeneration [apigroup:config.openshift.io][Skipped:MicroShift]", g.Label("Skipped:MicroShift", "apigroup:config.openshift.io"), func(ctx context.Context) {
 		testUniformPKIConfigurations(ctx, kubeClient, configClient)
 	})
 
-	g.It("should validate mixed PKI configurations and certificate regeneration [apigroup:config.openshift.io][Skipped:MicroShift]", func(ctx context.Context) {
+	g.It("should validate mixed PKI configurations and certificate regeneration [apigroup:config.openshift.io][Skipped:MicroShift]", g.Label("Skipped:MicroShift", "apigroup:config.openshift.io"), func(ctx context.Context) {
 		testMixedPKIConfigurations(ctx, kubeClient, configClient)
 	})
 })

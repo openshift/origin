@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdinfo"
 	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdrun"
+	"github.com/openshift-eng/openshift-tests-extension/pkg/cmd/cmdverify"
 	extensionginkgo "github.com/openshift-eng/openshift-tests-extension/pkg/ginkgo"
 	"github.com/openshift/library-go/pkg/serviceability"
 	"github.com/sirupsen/logrus"
@@ -57,9 +59,8 @@ func main() {
 		return
 	}
 
-	if isConnectionWatchCommand(os.Args[1:]) {
-		ginkgo.GinkgoWriter = ginkgo.NewWriter(os.Stderr)
-		ginkgo.GinkgoLogr = extensionginkgo.GinkgoLogrFunc(ginkgo.GinkgoWriter)
+	connectionWatch := isConnectionWatchCommand(os.Args[1:])
+	if connectionWatch {
 		klog.ClearLogger()
 		klog.LogToStderr(true)
 	}
@@ -87,6 +88,12 @@ func main() {
 	extensionRegistry, originExtension, err := extensions.InitializeOpenShiftTestsExtensionFramework()
 	if err != nil {
 		panic(err)
+	}
+	if connectionWatch {
+		// Swapped only after the specs are discovered, since Ginkgo requires its own writer whenever it
+		// builds or runs the spec tree, and this command never runs specs.
+		ginkgo.GinkgoWriter = stderrGinkgoWriter{}
+		ginkgo.GinkgoLogr = extensionginkgo.GinkgoLogrFunc(ginkgo.GinkgoWriter)
 	}
 
 	root := &cobra.Command{
@@ -127,6 +134,9 @@ func main() {
 		versioncmd.NewVersionCommand(ioStreams),
 	)
 
+	root.AddCommand(cmdrun.NewNativeCommands(extensionRegistry)...)
+	root.AddCommand(cmdverify.NewVerifyCommand(extensionRegistry))
+
 	f := flag.CommandLine.Lookup("v")
 	root.PersistentFlags().AddGoFlag(f)
 	pflag.CommandLine = pflag.NewFlagSet("empty", pflag.ExitOnError)
@@ -157,3 +167,13 @@ func isConnectionWatchCommand(args []string) bool {
 	selected.InitDefaultHelpFlag()
 	return selected.ParseFlags(remaining) == nil
 }
+
+// stderrGinkgoWriter keeps GinkgoWriter output off stdout for commands whose stdout is machine readable.
+type stderrGinkgoWriter struct{}
+
+func (stderrGinkgoWriter) Write(p []byte) (int, error)    { return os.Stderr.Write(p) }
+func (stderrGinkgoWriter) Print(a ...any)                 { fmt.Fprint(os.Stderr, a...) }
+func (stderrGinkgoWriter) Printf(format string, a ...any) { fmt.Fprintf(os.Stderr, format, a...) }
+func (stderrGinkgoWriter) Println(a ...any)               { fmt.Fprintln(os.Stderr, a...) }
+func (stderrGinkgoWriter) TeeTo(io.Writer)                {}
+func (stderrGinkgoWriter) ClearTeeWriters()               {}

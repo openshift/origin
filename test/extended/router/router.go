@@ -18,7 +18,7 @@ import (
 	"github.com/openshift/origin/test/extended/util/url"
 )
 
-var _ = g.Describe("[sig-network][Feature:Router][apigroup:operator.openshift.io]", func() {
+var _ = g.Describe("[sig-network][Feature:Router][apigroup:operator.openshift.io]", g.Label("Feature:Router", "apigroup:operator.openshift.io", "sig-network"), func() {
 	defer g.GinkgoRecover()
 	var (
 		host, ns string
@@ -71,7 +71,7 @@ var _ = g.Describe("[sig-network][Feature:Router][apigroup:operator.openshift.io
 			)
 		})
 
-		g.It("should serve routes that were created from an ingress [apigroup:route.openshift.io]", func() {
+		g.It("should serve routes that were created from an ingress [apigroup:route.openshift.io]", g.Label("apigroup:route.openshift.io"), func() {
 			g.By("deploying an ingress rule")
 			err := oc.Run("create").Args("-f", configPath).Execute()
 			o.Expect(err).NotTo(o.HaveOccurred())

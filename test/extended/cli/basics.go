@@ -25,7 +25,7 @@ var (
 	consolePattern = regexp.MustCompile(`http(s)?:\/\/.*`)
 )
 
-var _ = g.Describe("[sig-cli] oc basics", func() {
+var _ = g.Describe("[sig-cli] oc basics", g.Label("sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -66,7 +66,7 @@ var _ = g.Describe("[sig-cli] oc basics", func() {
 		o.Expect(err).NotTo(o.HaveOccurred())
 	})
 
-	g.It("can create deploymentconfig and clusterquota [apigroup:apps.openshift.io]", func() {
+	g.It("can create deploymentconfig and clusterquota [apigroup:apps.openshift.io]", g.Label("apigroup:apps.openshift.io"), func() {
 		nginx := k8simage.GetE2EImage(k8simage.Nginx)
 		tools := exutilimage.ShellImage()
 
@@ -102,7 +102,7 @@ var _ = g.Describe("[sig-cli] oc basics", func() {
 		o.Expect(err).NotTo(o.HaveOccurred())
 	})
 
-	g.It("can patch resources [apigroup:user.openshift.io]", func() {
+	g.It("can patch resources [apigroup:user.openshift.io]", g.Label("apigroup:user.openshift.io"), func() {
 		// need admin here
 		ocAdmin := oc.AsAdmin()
 
@@ -137,7 +137,7 @@ var _ = g.Describe("[sig-cli] oc basics", func() {
 		o.Expect(err).NotTo(o.HaveOccurred())
 	})
 
-	g.It("can describe an OAuth access token [apigroup:oauth.openshift.io]", func() {
+	g.It("can describe an OAuth access token [apigroup:oauth.openshift.io]", g.Label("apigroup:oauth.openshift.io"), func() {
 		// need admin here
 		ocAdmin := oc.AsAdmin()
 
@@ -166,7 +166,7 @@ var _ = g.Describe("[sig-cli] oc basics", func() {
 		o.Expect(out).To(o.ContainSubstring("job.batch/foo"))
 	})
 
-	g.It("can process templates [apigroup:template.openshift.io]", func() {
+	g.It("can process templates [apigroup:template.openshift.io]", g.Label("apigroup:template.openshift.io"), func() {
 		name := filepath.Join(os.TempDir(), "template.json")
 
 		out, err := oc.Run("process").Args("-f", templateFile, "-l", "name=mytemplate").Output()

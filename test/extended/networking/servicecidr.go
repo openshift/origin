@@ -7,7 +7,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-network] ServiceCIDR", func() {
+var _ = g.Describe("[sig-network] ServiceCIDR", g.Label("sig-network"), func() {
 	oc := exutil.NewCLIWithoutNamespace("servicecidr")
 
 	g.BeforeEach(func() {

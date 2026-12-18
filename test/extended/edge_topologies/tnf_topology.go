@@ -20,7 +20,7 @@ const getEtcdOOMScoreAdj = "GETPID=$(podman inspect etcd --format '{{.State.Pid}
 const getPcsEtcdOOMDefault = "pcs resource describe ocf:heartbeat:podman-etcd"
 const expectedOOMScoreAdj = "-997"
 
-var _ = g.Describe("[sig-node][apigroup:config.openshift.io][OCPFeatureGate:DualReplica] Two Node with Fencing topology", func() {
+var _ = g.Describe("[sig-node][apigroup:config.openshift.io][OCPFeatureGate:DualReplica] Two Node with Fencing topology", g.Label("OCPFeatureGate:DualReplica", "apigroup:config.openshift.io", "sig-node"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc = exutil.NewCLIWithoutNamespace("")
@@ -85,7 +85,7 @@ var _ = g.Describe("[sig-node][apigroup:config.openshift.io][OCPFeatureGate:Dual
 
 })
 
-var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][OCPFeatureGate:DualReplica] Two Node with Fencing", func() {
+var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][OCPFeatureGate:DualReplica] Two Node with Fencing", g.Label("OCPFeatureGate:DualReplica", "apigroup:config.openshift.io", "sig-etcd"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc = exutil.NewCLIWithoutNamespace("")

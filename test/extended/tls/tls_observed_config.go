@@ -277,7 +277,7 @@ var allGuestClusterTargets = tlsTestTargets{
 
 // ── read-only tests ────────────────────────────────────────────
 // These tests only read cluster state (ObservedConfig, ConfigMaps,
-var _ = g.Describe("[sig-api-machinery][Feature:TLSObservedConfig][Serial][Suite:openshift/tls-observed-config]", g.Ordered, func() {
+var _ = g.Describe("[sig-api-machinery][Feature:TLSObservedConfig][Serial][Suite:openshift/tls-observed-config]", g.Label("Feature:TLSObservedConfig", "Serial", "sig-api-machinery"), g.Serial, g.Ordered, func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLI("tls-observed-config")
@@ -359,7 +359,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:TLSObservedConfig][Serial][Suite
 // ── Serial disruptive tests ─────────────────────────────────────────────
 // These tests modify cluster state (ConfigMap annotations, servingInfo,
 // cluster-wide TLS profile) and must run serially.
-var _ = g.Describe("[sig-api-machinery][Feature:TLSObservedConfig][Serial][Disruptive][Suite:openshift/tls-observed-config]", g.Ordered, func() {
+var _ = g.Describe("[sig-api-machinery][Feature:TLSObservedConfig][Serial][Disruptive][Suite:openshift/tls-observed-config]", g.Label("Disruptive", "Feature:TLSObservedConfig", "Serial", "sig-api-machinery"), g.Serial, g.Ordered, func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLI("tls-observed-config-serial")

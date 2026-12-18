@@ -53,7 +53,7 @@ func NewSampleRepoTest(c sampleRepoConfig) func() {
 			})
 
 			g.Describe("Building "+c.repoName+" app from new-app", func() {
-				g.It(fmt.Sprintf("should build a %s image and run it in a pod [apigroup:build.openshift.io]", c.repoName), func() {
+				g.It(fmt.Sprintf("should build a %s image and run it in a pod [apigroup:build.openshift.io]", c.repoName), g.Label("apigroup:build.openshift.io"), func() {
 					err := exutil.WaitForOpenShiftNamespaceImageStreams(oc)
 					o.Expect(err).NotTo(o.HaveOccurred())
 					g.By(fmt.Sprintf("calling oc new-app with the %s example template", c.repoName))
@@ -137,8 +137,8 @@ func NewSampleRepoTest(c sampleRepoConfig) func() {
 	}
 }
 
-var _ = g.Describe("[sig-devex][Feature:ImageEcosystem][Slow] openshift sample application repositories", func() {
-	g.Describe("[sig-devex][Feature:ImageEcosystem][ruby] test ruby images with rails-ex db repo", NewSampleRepoTest(
+var _ = g.Describe("[sig-devex][Feature:ImageEcosystem][Slow] openshift sample application repositories", g.Label("Feature:ImageEcosystem", "Slow", "sig-devex"), func() {
+	g.Describe("[sig-devex][Feature:ImageEcosystem][ruby] test ruby images with rails-ex db repo", g.Label("Feature:ImageEcosystem", "sig-devex"), NewSampleRepoTest(
 		sampleRepoConfig{
 			repoName:         "rails-postgresql",
 			templateURL:      "rails-postgresql-example",
@@ -153,7 +153,7 @@ var _ = g.Describe("[sig-devex][Feature:ImageEcosystem][Slow] openshift sample a
 		},
 	))
 
-	g.Describe("[sig-devex][Feature:ImageEcosystem][python] test python images with django-ex db repo", NewSampleRepoTest(
+	g.Describe("[sig-devex][Feature:ImageEcosystem][python] test python images with django-ex db repo", g.Label("Feature:ImageEcosystem", "sig-devex"), NewSampleRepoTest(
 		sampleRepoConfig{
 			repoName:               "django-psql",
 			templateURL:            "django-psql-example",
@@ -168,7 +168,7 @@ var _ = g.Describe("[sig-devex][Feature:ImageEcosystem][Slow] openshift sample a
 		},
 	))
 
-	g.Describe("[sig-devex][Feature:ImageEcosystem][nodejs] test nodejs images with nodejs-rest-http-crud db repo", NewSampleRepoTest(
+	g.Describe("[sig-devex][Feature:ImageEcosystem][nodejs] test nodejs images with nodejs-rest-http-crud db repo", g.Label("Feature:ImageEcosystem", "sig-devex"), NewSampleRepoTest(
 		sampleRepoConfig{
 			repoName:               "nodejs-postgresql",
 			templateURL:            "nodejs-postgresql-example",
@@ -183,7 +183,7 @@ var _ = g.Describe("[sig-devex][Feature:ImageEcosystem][Slow] openshift sample a
 		},
 	))
 
-	_ = g.Describe("[sig-devex][Feature:ImageEcosystem][php] test php images with cakephp-ex db repo", NewSampleRepoTest(
+	_ = g.Describe("[sig-devex][Feature:ImageEcosystem][php] test php images with cakephp-ex db repo", g.Label("Feature:ImageEcosystem", "sig-devex"), NewSampleRepoTest(
 		sampleRepoConfig{
 			repoName:               "cakephp-mysql",
 			templateURL:            "cakephp-mysql-example",

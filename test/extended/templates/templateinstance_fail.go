@@ -16,7 +16,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-devex][Feature:Templates] templateinstance creation with invalid object reports error", func() {
+var _ = g.Describe("[sig-devex][Feature:Templates] templateinstance creation with invalid object reports error", g.Label("Feature:Templates", "sig-devex"), func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -25,7 +25,7 @@ var _ = g.Describe("[sig-devex][Feature:Templates] templateinstance creation wit
 	)
 
 	g.Context("", func() {
-		g.It("should report a failure on creation [apigroup:template.openshift.io]", func() {
+		g.It("should report a failure on creation [apigroup:template.openshift.io]", g.Label("apigroup:template.openshift.io"), func() {
 			err := cli.Run("create").Args("-f", templatefixture).Execute()
 			o.Expect(err).NotTo(o.HaveOccurred())
 

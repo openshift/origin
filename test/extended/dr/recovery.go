@@ -16,7 +16,7 @@ import (
 	"k8s.io/kubernetes/test/e2e/framework"
 )
 
-var _ = g.Describe("[sig-etcd][Feature:DisasterRecovery][Suite:openshift/etcd/recovery][Timeout:30m]", func() {
+var _ = g.Describe("[sig-etcd][Feature:DisasterRecovery][Suite:openshift/etcd/recovery][Timeout:30m]", g.Label("Feature:DisasterRecovery", "sig-etcd"), func() {
 	defer g.GinkgoRecover()
 
 	f := framework.NewDefaultFramework("recovery")
@@ -35,7 +35,7 @@ var _ = g.Describe("[sig-etcd][Feature:DisasterRecovery][Suite:openshift/etcd/re
 		o.Expect(err).ToNot(o.HaveOccurred())
 	})
 
-	g.It("[Feature:EtcdRecovery][Disruptive] Restore snapshot from node on another single unhealthy node", func() {
+	g.It("[Feature:EtcdRecovery][Disruptive] Restore snapshot from node on another single unhealthy node", g.Label("Disruptive", "Feature:EtcdRecovery"), func() {
 		// ensure the CEO can still act without quorum, doing it first so the CEO can cycle while we install ssh keys
 		data := fmt.Sprintf(`{"spec": {"unsupportedConfigOverrides": {"useUnsupportedUnsafeNonHANonProductionUnstableEtcd": true}}}`)
 		_, err := oc.AdminOperatorClient().OperatorV1().Etcds().Patch(context.Background(), "cluster", types.MergePatchType, []byte(data), metav1.PatchOptions{})
@@ -81,7 +81,7 @@ var _ = g.Describe("[sig-etcd][Feature:DisasterRecovery][Suite:openshift/etcd/re
 	})
 })
 
-var _ = g.Describe("[sig-etcd][Feature:DisasterRecovery][Suite:openshift/etcd/recovery][Timeout:2h]", func() {
+var _ = g.Describe("[sig-etcd][Feature:DisasterRecovery][Suite:openshift/etcd/recovery][Timeout:2h]", g.Label("Feature:DisasterRecovery", "sig-etcd"), func() {
 	defer g.GinkgoRecover()
 
 	f := framework.NewDefaultFramework("recovery")
@@ -106,7 +106,7 @@ var _ = g.Describe("[sig-etcd][Feature:DisasterRecovery][Suite:openshift/etcd/re
 		o.Expect(err).ToNot(o.HaveOccurred())
 	})
 
-	g.It("[Feature:EtcdRecovery][Disruptive] Recover with snapshot with two unhealthy nodes and lost quorum", func() {
+	g.It("[Feature:EtcdRecovery][Disruptive] Recover with snapshot with two unhealthy nodes and lost quorum", g.Label("Disruptive", "Feature:EtcdRecovery"), func() {
 		// ensure the CEO can still act without quorum, doing it first so the CEO can cycle while we install ssh keys
 		data := fmt.Sprintf(`{"spec": {"unsupportedConfigOverrides": {"useUnsupportedUnsafeNonHANonProductionUnstableEtcd": true}}}`)
 		_, err := oc.AdminOperatorClient().OperatorV1().Etcds().Patch(context.Background(), "cluster", types.MergePatchType, []byte(data), metav1.PatchOptions{})
@@ -164,7 +164,7 @@ var _ = g.Describe("[sig-etcd][Feature:DisasterRecovery][Suite:openshift/etcd/re
 	})
 })
 
-var _ = g.Describe("[sig-etcd][Feature:DisasterRecovery][Suite:openshift/etcd/recovery][Timeout:3h]", func() {
+var _ = g.Describe("[sig-etcd][Feature:DisasterRecovery][Suite:openshift/etcd/recovery][Timeout:3h]", g.Label("Feature:DisasterRecovery", "sig-etcd"), func() {
 	defer g.GinkgoRecover()
 
 	f := framework.NewDefaultFramework("recovery")
@@ -201,7 +201,7 @@ var _ = g.Describe("[sig-etcd][Feature:DisasterRecovery][Suite:openshift/etcd/re
 		o.Expect(err).ToNot(o.HaveOccurred(), "wait for etcd stability during recovery cleanup")
 	})
 
-	g.It("[Feature:EtcdRecovery][OCPFeatureGate:AutomatedEtcdBackup][apigroup:operator.openshift.io][Skipped:SingleReplicaTopology][Disruptive] Recover from EtcdBackup with two unhealthy nodes and lost quorum", func() {
+	g.It("[Feature:EtcdRecovery][OCPFeatureGate:AutomatedEtcdBackup][apigroup:operator.openshift.io][Skipped:SingleReplicaTopology][Disruptive] Recover from EtcdBackup with two unhealthy nodes and lost quorum", g.Label("Disruptive", "Feature:EtcdRecovery", "OCPFeatureGate:AutomatedEtcdBackup", "Skipped:SingleReplicaTopology", "apigroup:operator.openshift.io"), func() {
 		supported, err := supportsEtcdBackupRecoveryAPI(oc)
 		o.Expect(err).ToNot(o.HaveOccurred(), "inspect EtcdBackup API")
 		if !supported {
@@ -300,7 +300,7 @@ var _ = g.Describe("[sig-etcd][Feature:DisasterRecovery][Suite:openshift/etcd/re
 	})
 })
 
-var _ = g.Describe("[sig-etcd][Feature:DisasterRecovery][Suite:openshift/etcd/recovery][Timeout:1h]", func() {
+var _ = g.Describe("[sig-etcd][Feature:DisasterRecovery][Suite:openshift/etcd/recovery][Timeout:1h]", g.Label("Feature:DisasterRecovery", "sig-etcd"), func() {
 	defer g.GinkgoRecover()
 
 	f := framework.NewDefaultFramework("recovery")
@@ -325,7 +325,7 @@ var _ = g.Describe("[sig-etcd][Feature:DisasterRecovery][Suite:openshift/etcd/re
 		o.Expect(err).ToNot(o.HaveOccurred())
 	})
 
-	g.It("[Feature:EtcdRecovery][Disruptive] Recover with quorum restore", func() {
+	g.It("[Feature:EtcdRecovery][Disruptive] Recover with quorum restore", g.Label("Disruptive", "Feature:EtcdRecovery"), func() {
 		// ensure the CEO can still act without quorum, doing it first so the CEO can cycle while we install ssh keys
 		data := fmt.Sprintf(`{"spec": {"unsupportedConfigOverrides": {"useUnsupportedUnsafeNonHANonProductionUnstableEtcd": true}}}`)
 		_, err := oc.AdminOperatorClient().OperatorV1().Etcds().Patch(context.Background(), "cluster", types.MergePatchType, []byte(data), metav1.PatchOptions{})

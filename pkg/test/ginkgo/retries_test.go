@@ -1,10 +1,14 @@
 package ginkgo
 
 import (
+	"context"
+	"io"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
+	"k8s.io/cli-runtime/pkg/genericclioptions"
 
 	"github.com/openshift/origin/pkg/test/extensions"
 )
@@ -795,5 +799,90 @@ func TestAggressiveRetryStrategy_DurationPolicy_ZeroDurationRetry(t *testing.T) 
 	outcome := strategy.DecideOutcome(attempts)
 	if outcome == RetryOutcomeDurationPolicyFail {
 		t.Error("zero-duration retry should not produce a duration-policy failure")
+	}
+}
+
+func TestPerformRetries_AllowlistedFlakeRecordsFailureAndPass(t *testing.T) {
+	const (
+		allowed    = "[sig-test] allowlisted flaky test"
+		notAllowed = "[sig-test] test not on the allowlist"
+	)
+	tests := []struct {
+		name             string
+		retryPasses      bool
+		wantFlaky        int
+		wantFailing      []string
+		wantAllowedCases []bool // whether each junit case for the allowlisted test is a failure, in order
+	}{
+		{
+			name:             "retry_passes_reports_flake",
+			retryPasses:      true,
+			wantFlaky:        1,
+			wantFailing:      []string{notAllowed},
+			wantAllowedCases: []bool{true, false},
+		},
+		{
+			name:             "retry_fails_reports_one_failure",
+			retryPasses:      false,
+			wantFlaky:        0,
+			wantFailing:      []string{notAllowed, allowed},
+			wantAllowedCases: []bool{true},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// native mode passes the allowlist strategy even when --retry-strategy is aggressive;
+			// the aggressive duration policy must not apply to its retries
+			o := &GinkgoRunSuiteOptions{
+				IOStreams:     genericclioptions.IOStreams{Out: io.Discard, ErrOut: io.Discard},
+				RetryStrategy: NewAggressiveRetryStrategy(aggressiveMaxRetries, aggressiveMinFailureThreshold),
+			}
+			strategy := &RetryOnceStrategy{AllowedRetryTests: map[string]bool{allowed: true}}
+
+			failedAllowed := &testCase{name: allowed, failed: true, testOutputBytes: []byte("fail [first attempt]")}
+			failedNotAllowed := &testCase{name: notAllowed, failed: true, testOutputBytes: []byte("fail [no retry]")}
+			passing := &testCase{name: "[sig-test] passing test", success: true}
+			all := []*testCase{failedAllowed, failedNotAllowed, passing}
+
+			var executed []string
+			execute := func(_ context.Context, retries []*testCase) {
+				for _, retry := range retries {
+					executed = append(executed, retry.name)
+					retry.duration = 2 * aggressiveAdditionalAttemptDurationCutoff
+					if tt.retryPasses {
+						retry.success = true
+					} else {
+						retry.failed = true
+						retry.testOutputBytes = []byte("fail [second attempt]")
+					}
+				}
+			}
+
+			gotTests, gotFailing, gotFlaky := o.performRetries(context.Background(), all,
+				[]*testCase{failedAllowed, failedNotAllowed}, strategy, execute)
+
+			if len(executed) != 1 || executed[0] != allowed {
+				t.Errorf("retried %v, want only %q", executed, allowed)
+			}
+			if gotFlaky != tt.wantFlaky {
+				t.Errorf("flaky = %d, want %d", gotFlaky, tt.wantFlaky)
+			}
+			if got := testNames(gotFailing); !slices.Equal(got, tt.wantFailing) {
+				t.Errorf("failing = %v, want %v", got, tt.wantFailing)
+			}
+
+			// every attempt must land in the one junit suite, where a failure plus a pass is a flake
+			suite := generateJUnitTestSuiteResults("suite", time.Minute, gotTests)
+			var allowedCases []bool
+			for _, tc := range suite.TestCases {
+				if tc.Name == allowed {
+					allowedCases = append(allowedCases, tc.FailureOutput != nil)
+				}
+			}
+			if !slices.Equal(allowedCases, tt.wantAllowedCases) {
+				t.Errorf("junit cases for %q (failure?) = %v, want %v", allowed, allowedCases, tt.wantAllowedCases)
+			}
+		})
 	}
 }

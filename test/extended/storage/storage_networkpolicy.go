@@ -116,7 +116,7 @@ var networkPolicyChecks = []npCheck{
 	// },
 }
 
-var _ = g.Describe("[sig-storage][OCPFeature:StorageNetworkPolicy] Storage Network Policy", func() {
+var _ = g.Describe("[sig-storage][OCPFeature:StorageNetworkPolicy] Storage Network Policy", g.Label("sig-storage"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc              = exutil.NewCLI("storage-network-policy")

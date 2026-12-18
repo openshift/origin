@@ -23,14 +23,14 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-auth][Feature:BootstrapUser] The bootstrap user", func() {
+var _ = g.Describe("[sig-auth][Feature:BootstrapUser] The bootstrap user", g.Label("Feature:BootstrapUser", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 
 	// since login mutates the current kubeconfig we want to use NewCLI
 	// as that will give each one of our test runs a new config via SetupProject
 	oc := exutil.NewCLI("bootstrap-login")
 
-	g.It("should successfully login with password decoded from kubeadmin secret [Disruptive]", func() {
+	g.It("should successfully login with password decoded from kubeadmin secret [Disruptive]", g.Label("Disruptive"), func() {
 		var originalPasswordHash []byte
 		secretExists := true
 		recorder := events.NewInMemoryRecorder("", clocktesting.NewFakePassiveClock(time.Now()))

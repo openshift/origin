@@ -33,7 +33,7 @@ import (
 	"github.com/openshift/origin/test/extended/util/image"
 )
 
-var _ = g.Describe("[sig-cluster-lifecycle]", func() {
+var _ = g.Describe("[sig-cluster-lifecycle]", g.Label("sig-cluster-lifecycle"), func() {
 	oc := exutil.NewCLIWithPodSecurityLevel("cluster-client-cert", admissionapi.LevelBaseline)
 	defer g.GinkgoRecover()
 

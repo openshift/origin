@@ -26,11 +26,11 @@ type SimpleSystemdUnit struct {
 	Name     string
 }
 
-var _ = g.Describe("[sig-cloud-provider][Feature:OpenShiftCloudControllerManager][Late]", func() {
+var _ = g.Describe("[sig-cloud-provider][Feature:OpenShiftCloudControllerManager][Late]", g.Label("Feature:OpenShiftCloudControllerManager", "Late", "sig-cloud-provider"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("ccm")
 
-	g.It("Deploy an external cloud provider [apigroup:machineconfiguration.openshift.io]", func() {
+	g.It("Deploy an external cloud provider [apigroup:machineconfiguration.openshift.io]", g.Label("apigroup:machineconfiguration.openshift.io"), func() {
 		infra, err := oc.AdminConfigClient().ConfigV1().Infrastructures().Get(context.Background(), "cluster", metav1.GetOptions{})
 		o.Expect(err).NotTo(o.HaveOccurred())
 

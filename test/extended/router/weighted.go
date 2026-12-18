@@ -29,7 +29,7 @@ import (
 	"github.com/openshift/origin/test/extended/util/image"
 )
 
-var _ = g.Describe("[sig-network][Feature:Router][apigroup:image.openshift.io]", func() {
+var _ = g.Describe("[sig-network][Feature:Router][apigroup:image.openshift.io]", g.Label("Feature:Router", "apigroup:image.openshift.io", "sig-network"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc = exutil.NewCLIWithPodSecurityLevel("weighted-router", admissionapi.LevelBaseline)

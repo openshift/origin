@@ -16,13 +16,13 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-network] NetworkPolicy", func() {
+var _ = g.Describe("[sig-network] NetworkPolicy", g.Label("sig-network"), func() {
 	oc := exutil.NewCLIWithoutNamespace("networkpolicy-validation")
 
 	// Some CNIs like OVN-Kubernetes do not support named ports in NetworkPolicies.
 	// When a named port is used, they may silently convert the rule
 	// into an allow-all, effectively bypassing the intended restriction.
-	g.It("should use numeric ports in all platform NetworkPolicies [apigroup:networking.k8s.io]", func() {
+	g.It("should use numeric ports in all platform NetworkPolicies [apigroup:networking.k8s.io]", g.Label("apigroup:networking.k8s.io"), func() {
 		// Known NetworkPolicies that still use named ports.
 		// Each entry is "namespace/name".
 		// TODO: remove entries as the owning teams fix them.

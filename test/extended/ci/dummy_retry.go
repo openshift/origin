@@ -17,7 +17,7 @@ Example usage:
 	$ echo '"[sig-ci] Test should fail at a configurable rate"' | \
 		DUMMY_FAILURE_RATE=1.0 ./openshift-tests run all --retry-strategy aggressive --junit-dir=/tmp/junit -f -
 */
-var _ = g.Describe("[sig-ci] [Suite:none] Test should fail", func() {
+var _ = g.Describe("[sig-ci] [Suite:none] Test should fail", g.Label("sig-ci"), func() {
 	defer g.GinkgoRecover()
 
 	g.It("at a configurable rate", func() {

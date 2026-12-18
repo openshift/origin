@@ -21,7 +21,7 @@ import (
 	admissionapi "k8s.io/pod-security-admission/api"
 )
 
-var _ = g.Describe("[sig-apimachinery]", func() {
+var _ = g.Describe("[sig-apimachinery]", g.Label("sig-apimachinery"), func() {
 
 	defer g.GinkgoRecover()
 
@@ -90,7 +90,7 @@ var _ = g.Describe("[sig-apimachinery]", func() {
 			}
 		})
 
-		g.It("should clear fields when they are no longer being applied in FeatureGates [apigroup:config.openshift.io]", func() {
+		g.It("should clear fields when they are no longer being applied in FeatureGates [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 			ctx := context.Background()
 			isSelfManagedHA, err := exutil.IsSelfManagedHA(ctx, oc.AdminConfigClient())
 			o.Expect(err).NotTo(o.HaveOccurred())

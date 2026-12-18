@@ -32,7 +32,7 @@ const (
 	nodeUDPPort = 9999
 )
 
-var _ = ginkgo.Describe("[sig-network] Internal connectivity", func() {
+var _ = ginkgo.Describe("[sig-network] Internal connectivity", ginkgo.Label("sig-network"), func() {
 	f := framework.NewDefaultFramework("nettest")
 	// TODO(sur): verify if privileged is really necessary in a follow-up
 	f.NamespacePodSecurityLevel = admissionapi.LevelPrivileged

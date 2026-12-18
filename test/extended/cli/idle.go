@@ -23,7 +23,7 @@ const (
 	scaledReplicaCount  = "2"
 )
 
-var _ = g.Describe("[sig-cli] oc idle [apigroup:apps.openshift.io][apigroup:route.openshift.io][apigroup:project.openshift.io][apigroup:image.openshift.io]", func() {
+var _ = g.Describe("[sig-cli] oc idle [apigroup:apps.openshift.io][apigroup:route.openshift.io][apigroup:project.openshift.io][apigroup:image.openshift.io]", g.Label("apigroup:apps.openshift.io", "apigroup:image.openshift.io", "apigroup:project.openshift.io", "apigroup:route.openshift.io", "sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -158,7 +158,7 @@ var _ = g.Describe("[sig-cli] oc idle [apigroup:apps.openshift.io][apigroup:rout
 	})
 })
 
-var _ = g.Describe("[sig-cli] oc idle Deployments [apigroup:route.openshift.io][apigroup:project.openshift.io][apigroup:image.openshift.io]", func() {
+var _ = g.Describe("[sig-cli] oc idle Deployments [apigroup:route.openshift.io][apigroup:project.openshift.io][apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io", "apigroup:project.openshift.io", "apigroup:route.openshift.io", "sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	var (

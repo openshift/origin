@@ -17,7 +17,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = ginkgo.Describe("[sig-api-machinery] API health endpoints", func() {
+var _ = ginkgo.Describe("[sig-api-machinery] API health endpoints", ginkgo.Label("sig-api-machinery"), func() {
 	f := framework.NewDefaultFramework("api-health-endpoints")
 	f.SkipNamespaceCreation = true
 

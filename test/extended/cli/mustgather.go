@@ -26,7 +26,7 @@ import (
 	e2e "k8s.io/kubernetes/test/e2e/framework"
 )
 
-var _ = g.Describe("[sig-cli] oc adm must-gather", func() {
+var _ = g.Describe("[sig-cli] oc adm must-gather", g.Label("sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLI("oc-adm-must-gather").AsAdmin()
@@ -37,7 +37,7 @@ var _ = g.Describe("[sig-cli] oc adm must-gather", func() {
 		o.Expect(err).NotTo(o.HaveOccurred())
 	})
 
-	g.It("runs successfully [apigroup:config.openshift.io]", func() {
+	g.It("runs successfully [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 		controlPlaneTopology, err := exutil.GetControlPlaneTopology(oc)
 		o.Expect(err).NotTo(o.HaveOccurred())
 		if *controlPlaneTopology == configv1.ExternalTopologyMode {
@@ -102,7 +102,7 @@ var _ = g.Describe("[sig-cli] oc adm must-gather", func() {
 		}
 	})
 
-	g.It("runs successfully with options [apigroup:config.openshift.io]", func() {
+	g.It("runs successfully with options [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 		controlPlaneTopology, err := exutil.GetControlPlaneTopology(oc)
 		o.Expect(err).NotTo(o.HaveOccurred())
 		if *controlPlaneTopology == configv1.ExternalTopologyMode {
@@ -128,7 +128,7 @@ var _ = g.Describe("[sig-cli] oc adm must-gather", func() {
 		o.Expect(stat.Size()).To(o.BeNumerically(">", 0))
 	})
 
-	g.It("runs successfully for audit logs [apigroup:config.openshift.io][apigroup:oauth.openshift.io]", func() {
+	g.It("runs successfully for audit logs [apigroup:config.openshift.io][apigroup:oauth.openshift.io]", g.Label("apigroup:config.openshift.io", "apigroup:oauth.openshift.io"), func() {
 		// On External clusters, events will not be part of the output, since audit logs do not include control plane logs.
 		controlPlaneTopology, err := exutil.GetControlPlaneTopology(oc)
 		o.Expect(err).NotTo(o.HaveOccurred())
@@ -338,7 +338,7 @@ var _ = g.Describe("[sig-cli] oc adm must-gather", func() {
 	})
 
 	// author: yinzhou@redhat.com
-	g.It("runs successfully with node name option on hypershift hosted cluster timeout [apigroup:config.openshift.io][Timeout:20m]", func() {
+	g.It("runs successfully with node name option on hypershift hosted cluster timeout [apigroup:config.openshift.io][Timeout:20m]", g.Label("apigroup:config.openshift.io"), func() {
 		controlPlaneTopology, err := exutil.GetControlPlaneTopology(oc)
 		o.Expect(err).NotTo(o.HaveOccurred())
 		if *controlPlaneTopology != configv1.ExternalTopologyMode {
@@ -359,7 +359,7 @@ var _ = g.Describe("[sig-cli] oc adm must-gather", func() {
 	})
 
 	// author: yinzhou@redhat.com
-	g.It("run the must-gather command with own name space [apigroup:config.openshift.io][Timeout:20m]", func() {
+	g.It("run the must-gather command with own name space [apigroup:config.openshift.io][Timeout:20m]", g.Label("apigroup:config.openshift.io"), func() {
 		g.By("Set namespace as privileged namespace")
 		err := oc.AsAdmin().Run("label").Args("namespace", oc.Namespace(), "pod-security.kubernetes.io/enforce=privileged", "pod-security.kubernetes.io/audit=privileged", "pod-security.kubernetes.io/warn=privileged", "security.openshift.io/scc.podSecurityLabelSync=false", "--overwrite").Execute()
 		o.Expect(err).NotTo(o.HaveOccurred())
@@ -395,7 +395,7 @@ var _ = g.Describe("[sig-cli] oc adm must-gather", func() {
 	})
 
 	// author: yinzhou@redhat.com
-	g.It("must-gather support since and since-time flags timeout [apigroup:config.openshift.io][Timeout:20m]", func() {
+	g.It("must-gather support since and since-time flags timeout [apigroup:config.openshift.io][Timeout:20m]", g.Label("apigroup:config.openshift.io"), func() {
 		controlPlaneTopology, err := exutil.GetControlPlaneTopology(oc)
 		o.Expect(err).NotTo(o.HaveOccurred())
 
@@ -443,7 +443,7 @@ var _ = g.Describe("[sig-cli] oc adm must-gather", func() {
 	})
 
 	// author: yinzhou@redhat.com
-	g.It("oc adm inspect should support since and sincetime [apigroup:config.openshift.io]", func() {
+	g.It("oc adm inspect should support since and sincetime [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 		tempDir, err := os.MkdirTemp("", "test.oc-adm-inspect.")
 		o.Expect(err).NotTo(o.HaveOccurred())
 		defer os.RemoveAll(tempDir)
@@ -485,7 +485,7 @@ var _ = g.Describe("[sig-cli] oc adm must-gather", func() {
 	})
 
 	// author: knarra@redhat.com
-	g.It("Verify version of oc binary is included into the must-gather directory when running oc adm must-gather command [apigroup:config.openshift.io]", func() {
+	g.It("Verify version of oc binary is included into the must-gather directory when running oc adm must-gather command [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 		controlPlaneTopology, err := exutil.GetControlPlaneTopology(oc)
 		o.Expect(err).NotTo(o.HaveOccurred())
 
@@ -525,7 +525,7 @@ var _ = g.Describe("[sig-cli] oc adm must-gather", func() {
 	})
 
 	// author: knarra@redhat.com
-	g.It("Verify logs generated are included in the must-gather directory when running the oc adm must-gather command timeout [apigroup:config.openshift.io][Timeout:30m]", func() {
+	g.It("Verify logs generated are included in the must-gather directory when running the oc adm must-gather command timeout [apigroup:config.openshift.io][Timeout:30m]", g.Label("apigroup:config.openshift.io"), func() {
 		controlPlaneTopology, err := exutil.GetControlPlaneTopology(oc)
 		o.Expect(err).NotTo(o.HaveOccurred())
 

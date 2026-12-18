@@ -33,7 +33,7 @@ import (
 const timeoutSeconds = 3 * 60
 const fastTimeoutSeconds = 15
 
-var _ = g.Describe("[sig-network][Feature:Router][apigroup:route.openshift.io]", func() {
+var _ = g.Describe("[sig-network][Feature:Router][apigroup:route.openshift.io]", g.Label("Feature:Router", "apigroup:route.openshift.io", "sig-network"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc         *exutil.CLI

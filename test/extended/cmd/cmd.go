@@ -26,7 +26,7 @@ var allCanRunPerms int32 = 0777
 
 var blacklist = sets.NewString()
 
-var _ = g.Describe("[sig-cli][Feature:LegacyCommandTests][Disruptive][Serial] test-cmd:", func() {
+var _ = g.Describe("[sig-cli][Feature:LegacyCommandTests][Disruptive][Serial] test-cmd:", g.Label("Disruptive", "Feature:LegacyCommandTests", "Serial", "sig-cli"), g.Serial, func() {
 	hacklibDir := exutil.FixturePath("testdata", "cmd", "hack")
 	keys := exutil.FixturePaths("testdata", "cmd", "test", "cmd")
 
@@ -42,7 +42,7 @@ var _ = g.Describe("[sig-cli][Feature:LegacyCommandTests][Disruptive][Serial] te
 			continue
 		}
 
-		g.It("test/cmd/"+currFilename+" [apigroup:image.openshift.io]", func() {
+		g.It("test/cmd/"+currFilename+" [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 			testsDir := exutil.FixturePath("testdata", "cmd", "test", "cmd")
 			oc.AddExplicitResourceToDelete(schema.GroupVersionResource{Group: "", Version: "v1", Resource: "namespaces"}, "", "cmd-"+currFilename[0:len(currFilename)-3])
 

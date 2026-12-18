@@ -25,7 +25,7 @@ import (
 	e2e "k8s.io/kubernetes/test/e2e/framework"
 )
 
-var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][Suite:openshift/two-node][Slow][Serial][Disruptive][Requires:HypervisorSSHConfig] TNF", func() {
+var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][Suite:openshift/two-node][Slow][Serial][Disruptive][Requires:HypervisorSSHConfig] TNF", g.Label("Disruptive", "Serial", "Slow", "apigroup:config.openshift.io", "sig-etcd"), g.Serial, func() {
 	var (
 		testConfig TNFTestConfig
 		oc         = exutil.NewCLIWithoutNamespace("").AsAdmin()

@@ -13,7 +13,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-imageregistry][Serial] Image signature workflow", func() {
+var _ = g.Describe("[sig-imageregistry][Serial] Image signature workflow", g.Label("Serial", "sig-imageregistry"), g.Serial, func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -29,7 +29,7 @@ var _ = g.Describe("[sig-imageregistry][Serial] Image signature workflow", func(
 		}
 	})
 
-	g.It("can push a signed image to openshift registry and verify it [apigroup:user.openshift.io][apigroup:image.openshift.io]", func() {
+	g.It("can push a signed image to openshift registry and verify it [apigroup:user.openshift.io][apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io", "apigroup:user.openshift.io"), func() {
 		g.By("building a signer image that knows how to sign images")
 		output, err := oc.Run("create").Args("-f", signerBuildFixture).Output()
 		if err != nil {

@@ -41,7 +41,7 @@ var (
 )
 
 var _ = g.Describe("[Jira:Node/Kubelet][sig-node][Feature:NodeSwap][Suite:openshift/nodes/isolated] Kubelet LimitedSwap Drop-in Configuration",
-	g.Label("NodeResource", "NodeResourceNumNodes=all", "NodeResourceName=node_swap_cnv"),
+	g.Label("NodeResource", "NodeResourceNumNodes=all", "NodeResourceName=node_swap_cnv", "Feature:NodeSwap", "sig-node"),
 	g.Ordered, func() {
 		defer g.GinkgoRecover()
 

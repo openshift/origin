@@ -1,17 +1,16 @@
 package ginkgo
 
 import (
-	"regexp"
 	"time"
 
 	"github.com/onsi/ginkgo/v2/types"
 	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 
+	"github.com/openshift-eng/openshift-tests-extension/pkg/extension/extensiontests"
+
 	"github.com/openshift/origin/pkg/test/extensions"
 )
-
-var re = regexp.MustCompile(`.*\[Timeout:(.[^\]]*)\]`)
 
 func extensionTestSpecsToOriginTestCases(specs extensions.ExtensionTestSpecs) ([]*testCase, error) {
 	var tests []*testCase
@@ -23,14 +22,14 @@ func extensionTestSpecsToOriginTestCases(specs extensions.ExtensionTestSpecs) ([
 			spec:    spec,
 		}
 
-		// Override timeout from suite with `[Timeout:X]` duration
-		if match := re.FindStringSubmatch(tc.name); match != nil {
-			testTimeOut, err := time.ParseDuration(match[1])
-			if err != nil {
-				return nil, errors.WithMessage(err, "failed to parse test timeout")
-			}
-			logrus.WithField("test", tc.name).Debugf("Overriding test timeout to %s", testTimeOut)
-			tc.testTimeout = testTimeOut
+		// Override timeout from suite with `[Timeout:X]` duration, the same rule OTE applies in run-native
+		testTimeout, ok, err := extensiontests.TimeoutFromName(tc.name)
+		if err != nil {
+			return nil, errors.WithMessagef(err, "failed to parse test timeout for %q", tc.name)
+		}
+		if ok {
+			logrus.WithField("test", tc.name).Debugf("Overriding test timeout to %s", testTimeout)
+			tc.testTimeout = testTimeout
 		}
 
 		tests = append(tests, tc)

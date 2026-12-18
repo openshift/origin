@@ -159,7 +159,7 @@ func checkSingleIdle(oc *exutil.CLI, idlingFile string, resources map[string][]s
 	}))
 }
 
-var _ = g.Describe("[sig-network-edge][Feature:Idling]", func() {
+var _ = g.Describe("[sig-network-edge][Feature:Idling]", g.Label("Feature:Idling", "sig-network-edge"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc                          = exutil.NewCLIWithPodSecurityLevel("cli-idling", admissionapi.LevelBaseline).Verbose()
@@ -217,12 +217,12 @@ var _ = g.Describe("[sig-network-edge][Feature:Idling]", func() {
 	})
 
 	g.Describe("Idling", func() {
-		g.Context("with a single service and DeploymentConfig [apigroup:route.openshift.io]", func() {
+		g.Context("with a single service and DeploymentConfig [apigroup:route.openshift.io]", g.Label("apigroup:route.openshift.io"), func() {
 			g.BeforeEach(func() {
 				fixture = echoServerFixture
 			})
 
-			g.It("should idle the service and DeploymentConfig properly [apigroup:apps.openshift.io]", func() {
+			g.It("should idle the service and DeploymentConfig properly [apigroup:apps.openshift.io]", g.Label("apigroup:apps.openshift.io"), func() {
 				checkSingleIdle(oc, idlingFile, resources, "deploymentconfig.apps.openshift.io", "DeploymentConfig", "apps.openshift.io")
 			})
 		})
@@ -238,7 +238,7 @@ var _ = g.Describe("[sig-network-edge][Feature:Idling]", func() {
 		})
 	})
 
-	g.Describe("Unidling [apigroup:apps.openshift.io][apigroup:route.openshift.io]", func() {
+	g.Describe("Unidling [apigroup:apps.openshift.io][apigroup:route.openshift.io]", g.Label("apigroup:apps.openshift.io", "apigroup:route.openshift.io"), func() {
 		g.BeforeEach(func() {
 			fixture = echoServerFixture
 		})
@@ -300,7 +300,7 @@ var _ = g.Describe("[sig-network-edge][Feature:Idling]", func() {
 
 		// This is [Serial] because we really want to spam the service, and that
 		// seems to disrupt the cluster if we do it in the parallel suite.
-		g.It("should handle many TCP connections by possibly dropping those over a certain bound [Serial]", func() {
+		g.It("should handle many TCP connections by possibly dropping those over a certain bound [Serial]", g.Label("Serial"), g.Serial, func() {
 			g.By("Idling the service")
 			_, err := oc.Run("idle").Args("--resource-names-file", idlingFile).Output()
 			o.Expect(err).ToNot(o.HaveOccurred())
@@ -387,7 +387,7 @@ var _ = g.Describe("[sig-network-edge][Feature:Idling]", func() {
 
 		// This is [Serial] because we really want to spam the service, and that
 		// seems to disrupt the cluster if we do it in the parallel suite.
-		g.It("should handle many UDP senders (by continuing to drop all packets on the floor) [Serial]", func() {
+		g.It("should handle many UDP senders (by continuing to drop all packets on the floor) [Serial]", g.Label("Serial"), g.Serial, func() {
 			g.By("Idling the service")
 			_, err := oc.Run("idle").Args("--resource-names-file", idlingFile).Output()
 			o.Expect(err).ToNot(o.HaveOccurred())
@@ -444,7 +444,7 @@ var _ = g.Describe("[sig-network-edge][Feature:Idling]", func() {
 		})
 	})
 
-	g.Describe("Unidling with Deployments [apigroup:route.openshift.io]", func() {
+	g.Describe("Unidling with Deployments [apigroup:route.openshift.io]", g.Label("apigroup:route.openshift.io"), func() {
 		g.BeforeEach(func() {
 			fixture = echoServerFixtureDeployment
 		})
@@ -506,7 +506,7 @@ var _ = g.Describe("[sig-network-edge][Feature:Idling]", func() {
 
 		// This is [Serial] because we really want to spam the service, and that
 		// seems to disrupt the cluster if we do it in the parallel suite.
-		g.It("should handle many TCP connections by possibly dropping those over a certain bound [Serial]", func() {
+		g.It("should handle many TCP connections by possibly dropping those over a certain bound [Serial]", g.Label("Serial"), g.Serial, func() {
 			g.By("Idling the service")
 			_, err := oc.Run("idle").Args("--resource-names-file", idlingFile).Output()
 			o.Expect(err).ToNot(o.HaveOccurred())
@@ -593,7 +593,7 @@ var _ = g.Describe("[sig-network-edge][Feature:Idling]", func() {
 
 		// This is [Serial] because we really want to spam the service, and that
 		// seems to disrupt the cluster if we do it in the parallel suite.
-		g.It("should handle many UDP senders (by continuing to drop all packets on the floor) [Serial]", func() {
+		g.It("should handle many UDP senders (by continuing to drop all packets on the floor) [Serial]", g.Label("Serial"), g.Serial, func() {
 			g.By("Idling the service")
 			_, err := oc.Run("idle").Args("--resource-names-file", idlingFile).Output()
 			o.Expect(err).ToNot(o.HaveOccurred())

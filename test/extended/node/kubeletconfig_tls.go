@@ -21,7 +21,7 @@ import (
 // MachineConfigPool containing a single worker node. Using a custom pool
 // avoids rebooting all workers and makes the test significantly faster.
 var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] Kubelet TLS configuration",
-	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=kubeletconfig_tls"),
+	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=kubeletconfig_tls", "sig-node"),
 	func() {
 		var (
 			oc                = exutil.NewCLIWithoutNamespace("node-kubeletconfig-tls")
@@ -35,7 +35,7 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] Kubelet TLS confi
 			SkipOnHyperShift(ctx, oc)
 		}
 
-		g.It("should upgrade kubelet TLS from 1.2 to 1.3 on a custom pool [apigroup:machineconfiguration.openshift.io]", func(ctx context.Context) {
+		g.It("should upgrade kubelet TLS from 1.2 to 1.3 on a custom pool [apigroup:machineconfiguration.openshift.io]", g.Label("apigroup:machineconfiguration.openshift.io"), func(ctx context.Context) {
 			skipUnsupportedTopologies(ctx)
 			EnsureNodeResourceNodesReady(ctx, oc, "kubeletconfig_tls")
 

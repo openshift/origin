@@ -94,11 +94,11 @@ func clearTransient(dc *appsv1.DeploymentConfig) {
 	dc.ObjectMeta.ManagedFields = nil
 }
 
-var _ = g.Describe("[sig-apps][Feature:OpenShiftControllerManager]", func() {
+var _ = g.Describe("[sig-apps][Feature:OpenShiftControllerManager]", g.Label("Feature:OpenShiftControllerManager", "sig-apps"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("deployment-defaults")
 
-	g.It("TestDeploymentConfigDefaults [apigroup:apps.openshift.io]", func() {
+	g.It("TestDeploymentConfigDefaults [apigroup:apps.openshift.io]", g.Label("apigroup:apps.openshift.io"), func() {
 		t := g.GinkgoT()
 
 		namespace := oc.Namespace()

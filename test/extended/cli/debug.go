@@ -24,7 +24,7 @@ var (
 	deployTimeout = 2 * time.Minute
 )
 
-var _ = g.Describe("[sig-cli] oc debug", func() {
+var _ = g.Describe("[sig-cli] oc debug", g.Label("sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithPodSecurityLevel("oc-debug", admissionapi.LevelBaseline)
@@ -34,7 +34,7 @@ var _ = g.Describe("[sig-cli] oc debug", func() {
 	testReplicationController := exutil.FixturePath("testdata", "test-replication-controller.yaml")
 	helloPod := exutil.FixturePath("..", "..", "examples", "hello-openshift", "hello-pod.json")
 
-	g.It("deployment from a build [apigroup:image.openshift.io]", func() {
+	g.It("deployment from a build [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 		projectName, err := oc.Run("project").Args("-q").Output()
 		o.Expect(err).NotTo(o.HaveOccurred())
 
@@ -89,7 +89,7 @@ var _ = g.Describe("[sig-cli] oc debug", func() {
 		o.Expect(out).To(o.MatchRegexp("Starting pod/busybox2-debug.*, command was: foo bar baz qux\n"))
 	})
 
-	g.It("dissect deployment config debug [apigroup:apps.openshift.io]", func() {
+	g.It("dissect deployment config debug [apigroup:apps.openshift.io]", g.Label("apigroup:apps.openshift.io"), func() {
 		err := oc.Run("create").Args("-f", testDeploymentConfig).Execute()
 		o.Expect(err).NotTo(o.HaveOccurred())
 
@@ -196,7 +196,7 @@ var _ = g.Describe("[sig-cli] oc debug", func() {
 
 	// TODO: write a test that emulates a TTY to verify the correct defaulting of what the pod is created
 
-	g.It("ensure debug does not depend on a container actually existing for the selected resource [apigroup:apps.openshift.io]", func() {
+	g.It("ensure debug does not depend on a container actually existing for the selected resource [apigroup:apps.openshift.io]", g.Label("apigroup:apps.openshift.io"), func() {
 		err := oc.Run("create").Args("-f", testReplicationController).Execute()
 		o.Expect(err).NotTo(o.HaveOccurred())
 		err = oc.Run("create").Args("-f", testDeploymentConfig).Execute()
@@ -250,7 +250,7 @@ spec:
 		o.Expect(out).To(o.ContainSubstring("test-deployment-debug"))
 	})
 
-	g.It("ensure it works with image streams [apigroup:image.openshift.io]", func() {
+	g.It("ensure it works with image streams [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 		ctx := context.Background()
 		const (
 			targetIS        = "cli"

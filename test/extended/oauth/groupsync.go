@@ -27,13 +27,13 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-auth][Feature:LDAP][Serial] ldap group sync", func() {
+var _ = g.Describe("[sig-auth][Feature:LDAP][Serial] ldap group sync", g.Label("Feature:LDAP", "Serial", "sig-auth"), g.Serial, func() {
 	defer g.GinkgoRecover()
 	var (
 		oc = exutil.NewCLIWithPodSecurityLevel("ldap-group-sync", admissionapi.LevelPrivileged).AsAdmin()
 	)
 
-	g.It("can sync groups from ldap [apigroup:user.openshift.io][apigroup:authorization.openshift.io][apigroup:security.openshift.io]", func() {
+	g.It("can sync groups from ldap [apigroup:user.openshift.io][apigroup:authorization.openshift.io][apigroup:security.openshift.io]", g.Label("apigroup:authorization.openshift.io", "apigroup:security.openshift.io", "apigroup:user.openshift.io"), func() {
 		ctx := context.Background()
 		host := fmt.Sprintf("127.%d.%d.%d", rand.IntnRange(1, 255), rand.IntnRange(1, 255), rand.IntnRange(1, 255))
 		scope, err := newLDAPGroupScope(ctx, oc.AdminUserClient().UserV1().Groups(), string(uuid.NewUUID()), host)

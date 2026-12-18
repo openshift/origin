@@ -13,7 +13,7 @@ import (
 	admissionapi "k8s.io/pod-security-admission/api"
 )
 
-var _ = g.Describe("[sig-network] load balancer", func() {
+var _ = g.Describe("[sig-network] load balancer", g.Label("sig-network"), func() {
 	defer g.GinkgoRecover()
 
 	var (

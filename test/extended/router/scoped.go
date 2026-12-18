@@ -29,7 +29,7 @@ import (
 
 const changeTimeoutSeconds = 3 * 60
 
-var _ = g.Describe("[sig-network][Feature:Router][apigroup:route.openshift.io]", func() {
+var _ = g.Describe("[sig-network][Feature:Router][apigroup:route.openshift.io]", g.Label("Feature:Router", "apigroup:route.openshift.io", "sig-network"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc *exutil.CLI
@@ -172,7 +172,7 @@ var _ = g.Describe("[sig-network][Feature:Router][apigroup:route.openshift.io]",
 			o.Expect(condition.LastTransitionTime).NotTo(o.BeNil())
 		})
 
-		g.It("should override the route host for overridden domains with a custom value [apigroup:image.openshift.io]", func() {
+		g.It("should override the route host for overridden domains with a custom value [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 
 			routerPod, err := createOverrideDomainRouterPod(oc)
 			o.Expect(err).NotTo(o.HaveOccurred())

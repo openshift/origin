@@ -31,12 +31,12 @@ import (
 // Upstream sets it to 1 minute so we set the same.
 const QuotaWaitTimeout = time.Minute
 
-var _ = g.Describe("[sig-api-machinery][Feature:ClusterResourceQuota]", func() {
+var _ = g.Describe("[sig-api-machinery][Feature:ClusterResourceQuota]", g.Label("Feature:ClusterResourceQuota", "sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("crq")
 
 	g.Describe("Cluster resource quota", func() {
-		g.It(fmt.Sprintf("should control resource limits across namespaces [apigroup:quota.openshift.io][apigroup:image.openshift.io][apigroup:monitoring.coreos.com][apigroup:template.openshift.io]"), func() {
+		g.It(fmt.Sprintf("should control resource limits across namespaces [apigroup:quota.openshift.io][apigroup:image.openshift.io][apigroup:monitoring.coreos.com][apigroup:template.openshift.io]"), g.Label("apigroup:image.openshift.io", "apigroup:monitoring.coreos.com", "apigroup:quota.openshift.io", "apigroup:template.openshift.io"), func() {
 			t := g.GinkgoT(1)
 
 			clusterAdminKubeClient := oc.AdminKubeClient()

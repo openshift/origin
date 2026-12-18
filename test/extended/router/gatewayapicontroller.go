@@ -106,7 +106,7 @@ var (
 	}
 )
 
-var _ = g.Describe("[sig-network-edge][OCPFeatureGate:GatewayAPIController][Feature:Router][apigroup:gateway.networking.k8s.io]", func() {
+var _ = g.Describe("[sig-network-edge][OCPFeatureGate:GatewayAPIController][Feature:Router][apigroup:gateway.networking.k8s.io]", g.Label("Feature:Router", "OCPFeatureGate:GatewayAPIController", "apigroup:gateway.networking.k8s.io", "sig-network-edge"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc                    = exutil.NewCLIWithPodSecurityLevel("gatewayapi-controller", admissionapi.LevelBaseline)
@@ -199,7 +199,7 @@ var _ = g.Describe("[sig-network-edge][OCPFeatureGate:GatewayAPIController][Feat
 		}
 	})
 
-	g.It("[OCPFeatureGate:GatewayAPIWithoutOLM] Ensure GatewayClass contains CIO management conditions after creation", func() {
+	g.It("[OCPFeatureGate:GatewayAPIWithoutOLM] Ensure GatewayClass contains CIO management conditions after creation", g.Label("OCPFeatureGate:GatewayAPIWithoutOLM"), func() {
 		defer markTestDone(oc, gatewayClassConditions)
 
 		g.By("Check if default GatewayClass is accepted")
@@ -240,7 +240,7 @@ var _ = g.Describe("[sig-network-edge][OCPFeatureGate:GatewayAPIController][Feat
 		}
 	})
 
-	g.It("[OCPFeatureGate:GatewayAPIWithoutOLM] Ensure GatewayClass contains sail finalizer after creation", func() {
+	g.It("[OCPFeatureGate:GatewayAPIWithoutOLM] Ensure GatewayClass contains sail finalizer after creation", g.Label("OCPFeatureGate:GatewayAPIWithoutOLM"), func() {
 		defer markTestDone(oc, gatewayClassFinalizer)
 
 		g.By("Check if default GatewayClass is accepted")
@@ -253,7 +253,7 @@ var _ = g.Describe("[sig-network-edge][OCPFeatureGate:GatewayAPIController][Feat
 		o.Expect(errCheck).NotTo(o.HaveOccurred(), "GatewayClass %q does not have the finalizer", gatewayClassName)
 	})
 
-	g.It("[OCPFeatureGate:GatewayAPIWithoutOLM] Ensure Sail operator resources are not installed", func() {
+	g.It("[OCPFeatureGate:GatewayAPIWithoutOLM] Ensure Sail operator resources are not installed", g.Label("OCPFeatureGate:GatewayAPIWithoutOLM"), func() {
 		defer markTestDone(oc, noOLMResourcesPresent)
 
 		g.By("Check if default GatewayClass is accepted")
@@ -270,7 +270,7 @@ var _ = g.Describe("[sig-network-edge][OCPFeatureGate:GatewayAPIController][Feat
 		o.Expect(err).To(o.HaveOccurred(), "Istio CR %q should not exist", istioName)
 	})
 
-	g.It("[OCPFeatureGate:GatewayAPIWithoutOLM] Ensure Istio CRDs are managed by CIO and istiod deployment exists", func() {
+	g.It("[OCPFeatureGate:GatewayAPIWithoutOLM] Ensure Istio CRDs are managed by CIO and istiod deployment exists", g.Label("OCPFeatureGate:GatewayAPIWithoutOLM"), func() {
 		defer markTestDone(oc, istioCRDsManagedbyCIO)
 
 		g.By("Check if default GatewayClass is accepted")
@@ -286,7 +286,7 @@ var _ = g.Describe("[sig-network-edge][OCPFeatureGate:GatewayAPIController][Feat
 		o.Expect(err).NotTo((o.HaveOccurred()))
 	})
 
-	g.It("[OCPFeatureGate:GatewayAPIWithoutOLM] Ensure istiod Deployment contains the correct label", func() {
+	g.It("[OCPFeatureGate:GatewayAPIWithoutOLM] Ensure istiod Deployment contains the correct label", g.Label("OCPFeatureGate:GatewayAPIWithoutOLM"), func() {
 		defer markTestDone(oc, istiodLabel)
 
 		g.By("Check if default GatewayClass is accepted")
@@ -489,7 +489,7 @@ var _ = g.Describe("[sig-network-edge][OCPFeatureGate:GatewayAPIController][Feat
 		o.Expect(waitIstioErr).NotTo(o.HaveOccurred(), "Timed out waiting for Istiod to remove GIE env variable")
 	})
 
-	g.It("Ensure istiod deployment and the istio could be deleted and then get recreated [Serial]", func() {
+	g.It("Ensure istiod deployment and the istio could be deleted and then get recreated [Serial]", g.Label("Serial"), g.Serial, func() {
 		// delete the istiod deployment and then checked if it is restored
 		g.By(fmt.Sprintf("Try to delete the istiod deployment in %s namespace", ingressNamespace))
 		pollWaitDeploymentReady(oc, ingressNamespace, istiodDeployment)
@@ -517,7 +517,7 @@ var _ = g.Describe("[sig-network-edge][OCPFeatureGate:GatewayAPIController][Feat
 
 	})
 
-	g.It("Ensure gateway loadbalancer service and dnsrecords could be deleted and then get recreated [Serial]", func() {
+	g.It("Ensure gateway loadbalancer service and dnsrecords could be deleted and then get recreated [Serial]", g.Label("Serial"), g.Serial, func() {
 		if !loadBalancerSupported || !managedDNS {
 			g.Skip("Skipping LoadBalancer and DNS deletion test - platform does not support these features")
 		}

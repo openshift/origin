@@ -43,6 +43,12 @@ type ExtensionTestSpec struct {
 	// CodeLocations are the files where the spec originates from.
 	CodeLocations []string `json:"codeLocations,omitempty"`
 
+	// OrderedGroup is set for specs in a Ginkgo Ordered container, and is the same for every spec in that
+	// container. The specs share setup (BeforeAll/AfterAll) and state, so orchestrators must keep them
+	// together: in one shard, one run, and one worker. It is opaque, unique within the extension, and
+	// stable across processes of the same binary.
+	OrderedGroup string `json:"orderedGroup,omitempty"`
+
 	// Lifecycle informs the executor whether the test is informing only, and should not cause the
 	// overall job run to fail, or if it's blocking where a failure of the test is fatal.
 	// Informing lifecycle tests can be used temporarily to gather information about a test's stability.

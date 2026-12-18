@@ -24,7 +24,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-ci] [Early] prow job name", func() {
+var _ = g.Describe("[sig-ci] [Early] prow job name", g.Label("Early", "sig-ci"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("job-names")
 	jobName := os.Getenv("JOB_NAME")
@@ -137,7 +137,7 @@ var _ = g.Describe("[sig-ci] [Early] prow job name", func() {
 		}
 	})
 
-	g.It("should match cluster version [apigroup:config.openshift.io]", func() {
+	g.It("should match cluster version [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 		if jobName == "" {
 			e2eskipper.Skipf("JOB_NAME env var not set, skipping")
 		}

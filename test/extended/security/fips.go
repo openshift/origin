@@ -110,7 +110,7 @@ func useHostedClusterFIPS(topology configv1.TopologyMode, kubeconfig, namespace 
 	return kubeconfig != "", nil
 }
 
-var _ = g.Describe("[sig-arch] [Conformance] FIPS", func() {
+var _ = g.Describe("[sig-arch] [Conformance] FIPS", g.Label("Conformance", "sig-arch"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLIWithPodSecurityLevel("fips", admissionapi.LevelPrivileged)
 

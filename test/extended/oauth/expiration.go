@@ -23,7 +23,7 @@ import (
 	"github.com/openshift/origin/test/extended/util/oauthserver"
 )
 
-var _ = g.Describe("[sig-auth][Feature:OAuthServer] [Token Expiration]", func() {
+var _ = g.Describe("[sig-auth][Feature:OAuthServer] [Token Expiration]", g.Label("Feature:OAuthServer", "sig-auth"), func() {
 	var oc = exutil.NewCLIWithPodSecurityLevel("oauth-expiration", admissionapi.LevelBaseline)
 	var newRequestTokenOptions oauthserver.NewRequestTokenOptionsFunc
 	var oauthServerCleanup func()
@@ -38,7 +38,7 @@ var _ = g.Describe("[sig-auth][Feature:OAuthServer] [Token Expiration]", func() 
 		oauthServerCleanup()
 	})
 
-	g.Context("Using a OAuth client with a non-default token max age [apigroup:oauth.openshift.io]", func() {
+	g.Context("Using a OAuth client with a non-default token max age [apigroup:oauth.openshift.io]", g.Label("apigroup:oauth.openshift.io"), func() {
 		var oAuthClientResource *oauthv1.OAuthClient
 		var accessTokenMaxAgeSeconds int32
 
@@ -64,11 +64,11 @@ var _ = g.Describe("[sig-auth][Feature:OAuthServer] [Token Expiration]", func() 
 				accessTokenMaxAgeSeconds = 0
 			})
 
-			g.It("works as expected when using a token authorization flow [apigroup:user.openshift.io]", func() {
+			g.It("works as expected when using a token authorization flow [apigroup:user.openshift.io]", g.Label("apigroup:user.openshift.io"), func() {
 				testTokenFlow(oc, newRequestTokenOptions, oAuthClientResource, accessTokenMaxAgeSeconds)
 			})
 
-			g.It("works as expected when using a code authorization flow [apigroup:user.openshift.io]", func() {
+			g.It("works as expected when using a code authorization flow [apigroup:user.openshift.io]", g.Label("apigroup:user.openshift.io"), func() {
 				testCodeFlow(oc, newRequestTokenOptions, oAuthClientResource, accessTokenMaxAgeSeconds)
 			})
 
@@ -79,10 +79,10 @@ var _ = g.Describe("[sig-auth][Feature:OAuthServer] [Token Expiration]", func() 
 				accessTokenMaxAgeSeconds = 10
 			})
 
-			g.It("works as expected when using a token authorization flow [apigroup:user.openshift.io]", func() {
+			g.It("works as expected when using a token authorization flow [apigroup:user.openshift.io]", g.Label("apigroup:user.openshift.io"), func() {
 				testTokenFlow(oc, newRequestTokenOptions, oAuthClientResource, accessTokenMaxAgeSeconds)
 			})
-			g.It("works as expected when using a code authorization flow [apigroup:user.openshift.io]", func() {
+			g.It("works as expected when using a code authorization flow [apigroup:user.openshift.io]", g.Label("apigroup:user.openshift.io"), func() {
 				testCodeFlow(oc, newRequestTokenOptions, oAuthClientResource, accessTokenMaxAgeSeconds)
 			})
 		})

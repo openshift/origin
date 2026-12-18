@@ -16,7 +16,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-node] [Jira:Node/Kubelet] Kubelet, CRI-O, CPU manager", func() {
+var _ = g.Describe("[sig-node] [Jira:Node/Kubelet] Kubelet, CRI-O, CPU manager", g.Label("sig-node"), func() {
 	var (
 		oc             = exutil.NewCLIWithoutNamespace("node")
 		nodeE2EBaseDir = exutil.FixturePath("testdata", "node", "node_e2e")

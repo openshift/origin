@@ -75,7 +75,7 @@ ls /host/$hostPath
 `
 )
 
-var _ = Describe("[sig-node][Disruptive][Feature:KubeletGracefulShutdown]", func() {
+var _ = Describe("[sig-node][Disruptive][Feature:KubeletGracefulShutdown]", Label("Disruptive", "Feature:KubeletGracefulShutdown", "sig-node"), func() {
 
 	var (
 		oc           = exutil.NewCLIWithoutNamespace("pod").AsAdmin()

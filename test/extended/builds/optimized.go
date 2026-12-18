@@ -19,7 +19,7 @@ import (
 	"github.com/openshift/origin/test/extended/util/image"
 )
 
-var _ = g.Describe("[sig-builds][Feature:Builds] Optimized image builds", func() {
+var _ = g.Describe("[sig-builds][Feature:Builds] Optimized image builds", g.Label("Feature:Builds", "sig-builds"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc             = exutil.NewCLIWithPodSecurityLevel("build-dockerfile-env", admissionapi.LevelBaseline)
@@ -45,7 +45,7 @@ USER 1001
 			}
 		})
 
-		g.It("should succeed [apigroup:build.openshift.io]", func() {
+		g.It("should succeed [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 			g.By("creating a build directly")
 			build, err := oc.AdminBuildClient().BuildV1().Builds(oc.Namespace()).Create(context.Background(), &buildv1.Build{
 				ObjectMeta: metav1.ObjectMeta{

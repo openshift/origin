@@ -25,13 +25,13 @@ import (
 
 var authzToken, sha256AuthzToken = exutil.GenerateOAuthTokenPair()
 
-var _ = g.Describe("[sig-auth][Feature:OAuthServer]", func() {
+var _ = g.Describe("[sig-auth][Feature:OAuthServer]", g.Label("Feature:OAuthServer", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("oauthclient-secret-with-plus")
 	ctx := context.Background()
 
 	g.Describe("ClientSecretWithPlus", func() {
-		g.It(fmt.Sprintf("should create oauthclient [apigroup:oauth.openshift.io][apigroup:user.openshift.io]"), func() {
+		g.It(fmt.Sprintf("should create oauthclient [apigroup:oauth.openshift.io][apigroup:user.openshift.io]"), g.Label("apigroup:oauth.openshift.io", "apigroup:user.openshift.io"), func() {
 			controlPlaneTopology, err := exutil.GetControlPlaneTopology(oc)
 			o.Expect(err).NotTo(o.HaveOccurred())
 

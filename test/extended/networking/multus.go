@@ -14,7 +14,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-network][Feature:Multus]", func() {
+var _ = g.Describe("[sig-network][Feature:Multus]", g.Label("Feature:Multus", "sig-network"), func() {
 	var oc *exutil.CLI
 	var ns string // namespace
 
@@ -25,7 +25,7 @@ var _ = g.Describe("[sig-network][Feature:Multus]", func() {
 
 	// Multus is already installed on origin. These tests aims to verify the integrity of the installation.
 
-	g.It("should use multus to create net1 device from network-attachment-definition [apigroup:k8s.cni.cncf.io]", func() {
+	g.It("should use multus to create net1 device from network-attachment-definition [apigroup:k8s.cni.cncf.io]", g.Label("apigroup:k8s.cni.cncf.io"), func() {
 		var err error
 		ns = f.Namespace.Name
 

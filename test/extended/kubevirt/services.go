@@ -10,7 +10,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = Describe("[sig-kubevirt] services", func() {
+var _ = Describe("[sig-kubevirt] services", Label("sig-kubevirt"), func() {
 	oc := exutil.NewCLIWithPodSecurityLevel("ns-global", admissionapi.LevelBaseline)
 
 	InKubeVirtClusterContext(oc, func() {

@@ -18,7 +18,7 @@ import (
 	utilnet "k8s.io/utils/net"
 )
 
-var _ = g.Describe("[sig-network][endpoints] admission [apigroup:config.openshift.io]", func() {
+var _ = g.Describe("[sig-network][endpoints] admission [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io", "sig-network"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("endpoint-admission")
 

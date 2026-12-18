@@ -9,7 +9,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-cli] oc secret", func() {
+var _ = g.Describe("[sig-cli] oc secret", g.Label("sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	var (

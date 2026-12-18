@@ -17,7 +17,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall] InternalReleaseImage maintains valid resource configuration and status after cluster install", func() {
+var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall] InternalReleaseImage maintains valid resource configuration and status after cluster install", g.Label("Feature:NoRegistryClusterInstall", "sig-installer"), func() {
 	defer g.GinkgoRecover()
 
 	var oc = exutil.NewCLIWithoutNamespace("no-registry")
@@ -29,7 +29,7 @@ var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall] InternalRe
 	})
 
 	g.Context("when the NoRegistryClusterInstall feature is enabled", func() {
-		g.It("should have a exactly one InternalReleaseImage resource [apigroup:machineconfiguration.openshift.io]", func() {
+		g.It("should have a exactly one InternalReleaseImage resource [apigroup:machineconfiguration.openshift.io]", g.Label("apigroup:machineconfiguration.openshift.io"), func() {
 			g.By("Verifying IRI resource exists and spec release is installed and available")
 			iri := helper.GetIRI()
 			o.Expect(iri.Spec.Releases).Should(o.HaveLen(1), "IRI should have exactly one release in spec")
@@ -37,7 +37,7 @@ var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall] InternalRe
 			o.Expect(iri.Status.Releases[0].Name).Should(o.Equal(iri.Spec.Releases[0].Name), "Status release name should match spec release name")
 		})
 
-		g.It("should create MachineConfigs [apigroup:machineconfiguration.openshift.io]", func() {
+		g.It("should create MachineConfigs [apigroup:machineconfiguration.openshift.io]", g.Label("apigroup:machineconfiguration.openshift.io"), func() {
 			g.By("Verifying MachineConfigs for IRI exist")
 			iriMCs := helper.GetIRIMachineConfigs()
 			o.Expect(iriMCs).NotTo(o.BeEmpty(), "IRI should have created at least one MachineConfig")
@@ -46,7 +46,7 @@ var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall] InternalRe
 	})
 })
 
-var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall][Serial] InternalReleaseImage controller maintains ownership of MachineConfigs", func() {
+var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall][Serial] InternalReleaseImage controller maintains ownership of MachineConfigs", g.Label("Feature:NoRegistryClusterInstall", "Serial", "sig-installer"), g.Serial, func() {
 	defer g.GinkgoRecover()
 
 	var oc = exutil.NewCLIWithoutNamespace("no-registry")
@@ -58,7 +58,7 @@ var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall][Serial] In
 	})
 
 	g.Context("when IRI-owned MachineConfigs are deleted", func() {
-		g.It("should restore all deleted MachineConfigs [apigroup:machineconfiguration.openshift.io]", func() {
+		g.It("should restore all deleted MachineConfigs [apigroup:machineconfiguration.openshift.io]", g.Label("apigroup:machineconfiguration.openshift.io"), func() {
 			g.By("Deleting all IRI-owned MachineConfigs and verifying controller recreates them")
 
 			// Get all IRI-owned MachineConfigs with UIDs and timestamps
@@ -120,7 +120,7 @@ var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall][Serial] In
 	})
 })
 
-var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall] InternalReleaseImage prevents deletion when in use", func() {
+var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall] InternalReleaseImage prevents deletion when in use", g.Label("Feature:NoRegistryClusterInstall", "sig-installer"), func() {
 	defer g.GinkgoRecover()
 
 	var oc = exutil.NewCLIWithoutNamespace("no-registry")
@@ -132,7 +132,7 @@ var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall] InternalRe
 	})
 
 	g.Context("when the cluster is using a release from the InternalReleaseImage resource", func() {
-		g.It("should block deletion attempts with a ValidatingAdmissionPolicy error [apigroup:machineconfiguration.openshift.io]", func() {
+		g.It("should block deletion attempts with a ValidatingAdmissionPolicy error [apigroup:machineconfiguration.openshift.io]", g.Label("apigroup:machineconfiguration.openshift.io"), func() {
 			g.By("Attempting to delete IRI resource and verifying ValidatingAdmissionPolicy blocks it")
 
 			e2e.Logf("Attempting to delete InternalReleaseImage resource while cluster is using it")
@@ -148,7 +148,7 @@ var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall] InternalRe
 	})
 })
 
-var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall][Disruptive] InternalReleaseImage deletion disables the registry", func() {
+var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall][Disruptive] InternalReleaseImage deletion disables the registry", g.Label("Disruptive", "Feature:NoRegistryClusterInstall", "sig-installer"), func() {
 	defer g.GinkgoRecover()
 
 	var oc = exutil.NewCLIWithoutNamespace("no-registry")
@@ -160,7 +160,7 @@ var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall][Disruptive
 	})
 
 	g.Context("when the deletion guard is removed", func() {
-		g.It("should disable the master registry and reclaim its storage [apigroup:machineconfiguration.openshift.io]", func() {
+		g.It("should disable the master registry and reclaim its storage [apigroup:machineconfiguration.openshift.io]", g.Label("apigroup:machineconfiguration.openshift.io"), func() {
 			ctx := context.Background()
 
 			g.By("Removing the deletion guard binding to simulate a previous upgrade, which permits IRI deletion")
@@ -196,7 +196,7 @@ var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall][Disruptive
 	})
 })
 
-var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall] Cluster operates without external registry using managed OCP release bundle images", func() {
+var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall] Cluster operates without external registry using managed OCP release bundle images", g.Label("Feature:NoRegistryClusterInstall", "sig-installer"), func() {
 	defer g.GinkgoRecover()
 
 	var oc = exutil.NewCLIWithoutNamespace("no-registry")
@@ -208,7 +208,7 @@ var _ = g.Describe("[sig-installer][Feature:NoRegistryClusterInstall] Cluster op
 	})
 
 	g.Context("when a workload based on the maintained OCP release bundle images is created", func() {
-		g.It("should run successfully [apigroup:machineconfiguration.openshift.io]", func() {
+		g.It("should run successfully [apigroup:machineconfiguration.openshift.io]", g.Label("apigroup:machineconfiguration.openshift.io"), func() {
 			iri := helper.GetIRI()
 			releaseImage := iri.Status.Releases[0].Image
 			e2e.Logf("Using OCP release bundle image: %s", releaseImage)

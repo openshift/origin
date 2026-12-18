@@ -20,11 +20,11 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-imageregistry][Feature:Image] signature", func() {
+var _ = g.Describe("[sig-imageregistry][Feature:Image] signature", g.Label("Feature:Image", "sig-imageregistry"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("image")
 
-	g.It("TestImageAddSignature [apigroup:image.openshift.io]", func() {
+	g.It("TestImageAddSignature [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 		t := g.GinkgoT()
 
 		adminClient := oc.AdminImageClient()
@@ -118,12 +118,12 @@ var _ = g.Describe("[sig-imageregistry][Feature:Image] signature", func() {
 	})
 })
 
-var _ = g.Describe("[sig-imageregistry][Feature:Image] signature", func() {
+var _ = g.Describe("[sig-imageregistry][Feature:Image] signature", g.Label("Feature:Image", "sig-imageregistry"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("image").AsAdmin()
 	ctx := context.Background()
 
-	g.It("TestImageRemoveSignature [apigroup:image.openshift.io]", func() {
+	g.It("TestImageRemoveSignature [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 		t := g.GinkgoT()
 
 		adminClient := oc.AdminImageClient()

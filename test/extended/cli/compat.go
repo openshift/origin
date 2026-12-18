@@ -16,7 +16,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-cli] oc", func() {
+var _ = g.Describe("[sig-cli] oc", g.Label("sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	var oc *exutil.CLI
@@ -30,7 +30,7 @@ var _ = g.Describe("[sig-cli] oc", func() {
 
 	oc = exutil.NewCLIWithPodSecurityLevel("cli", admissionapi.LevelBaseline)
 
-	g.It("can run inside of a busybox container [apigroup:image.openshift.io]", func() {
+	g.It("can run inside of a busybox container [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 		ns := oc.Namespace()
 		cli := e2epod.PodClientNS(oc.KubeFramework(), ns)
 

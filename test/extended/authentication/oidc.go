@@ -45,7 +45,7 @@ type kubeObject interface {
 // Just note for readers: currently g.Ordered and g.BeforeAll don't take effect in openshift-tests. The tests are not run as the order they appear and the BeforeAll (with slow rollout) is run each test instead of only once
 // We've looked into it and have some ideas on a solution but haven't finished (TODO)
 // BTW this won't a problem in future once openshift/enhancements#1907 is done because this won't be disruptive nor need to wait for any rollout
-var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow][Disruptive]", g.Ordered, func() {
+var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow][Disruptive]", g.Label("Disruptive", "Serial", "Slow", "sig-auth"), g.Serial, g.Ordered, func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLIWithoutNamespace("oidc-e2e")
 	oc.KubeFramework().NamespacePodSecurityLevel = api.LevelPrivileged
@@ -130,7 +130,7 @@ var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow]
 		})
 	})
 
-	g.Describe("[OCPFeatureGate:ExternalOIDC]", g.Ordered, func() {
+	g.Describe("[OCPFeatureGate:ExternalOIDC]", g.Label("OCPFeatureGate:ExternalOIDC"), g.Ordered, func() {
 		g.BeforeAll(func() {
 			_, _, err := configureOIDCAuthentication(ctx, oc, keycloakNamespace, oidcClientSecret, nil)
 			o.Expect(err).NotTo(o.HaveOccurred(), "should not encounter an error configuring OIDC authentication")
@@ -239,7 +239,7 @@ var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow]
 		})
 	})
 
-	g.Describe("[OCPFeatureGate:ExternalOIDCWithUIDAndExtraClaimMappings]", g.Ordered, func() {
+	g.Describe("[OCPFeatureGate:ExternalOIDCWithUIDAndExtraClaimMappings]", g.Label("OCPFeatureGate:ExternalOIDCWithUIDAndExtraClaimMappings"), g.Ordered, func() {
 		g.Describe("external IdP is configured", func() {
 			g.Describe("without specified UID or Extra claim mappings", func() {
 				g.BeforeAll(func() {
@@ -349,7 +349,7 @@ var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow]
 		})
 	})
 
-	g.Describe("[OCPFeatureGate:ExternalOIDCWithUpstreamParity]", g.Ordered, func() {
+	g.Describe("[OCPFeatureGate:ExternalOIDCWithUpstreamParity]", g.Label("OCPFeatureGate:ExternalOIDCWithUpstreamParity"), g.Ordered, func() {
 		var validUser, validUserPassword string
 		var invalidUserValidation, invalidUserValidationPassword string
 		var invalidClaimValidation, invalidClaimValidationPassword string
@@ -705,7 +705,7 @@ var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow]
 		})
 	})
 
-	g.Describe("[OCPFeatureGate:ExternalOIDCExternalClaimsSourcing]", g.Ordered, func() {
+	g.Describe("[OCPFeatureGate:ExternalOIDCExternalClaimsSourcing]", g.Label("OCPFeatureGate:ExternalOIDCExternalClaimsSourcing"), g.Ordered, func() {
 		var externalClaimsUser, externalClaimsUserPassword string
 		var externalGroups []string
 

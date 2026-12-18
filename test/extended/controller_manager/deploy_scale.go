@@ -21,11 +21,11 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-apps][Feature:OpenShiftControllerManager]", func() {
+var _ = g.Describe("[sig-apps][Feature:OpenShiftControllerManager]", g.Label("Feature:OpenShiftControllerManager", "sig-apps"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("deployment-scale")
 
-	g.It("TestDeployScale [apigroup:apps.openshift.io]", func() {
+	g.It("TestDeployScale [apigroup:apps.openshift.io]", g.Label("apigroup:apps.openshift.io"), func() {
 		t := g.GinkgoT()
 
 		namespace := oc.Namespace()

@@ -11,7 +11,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-cli] oc annotate", func() {
+var _ = g.Describe("[sig-cli] oc annotate", g.Label("sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	const (
