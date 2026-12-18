@@ -39,6 +39,11 @@ const (
 	// highest count observed across sampled single-node upgrade runs was 49 (operator); 60 tolerates that
 	// with headroom while still tripping the pathological-events test on a genuine escalation.
 	singleNodeUpgradeCompatibilityRequirementsProbeRepeatThreshold = 60
+
+	// singleNodeUpgradeEBSCSIDriverNotRegisteredFailedMountRepeatThreshold bounds the prometheus-k8s
+	// FailedMount allowance during an SNO upgrade: 40 repeats tolerate the window in which
+	// ebs.csi.aws.com is re-registering, while counts above 40 still fail the pathological-events test.
+	singleNodeUpgradeEBSCSIDriverNotRegisteredFailedMountRepeatThreshold = 40
 )
 
 type EventMatcher interface {
@@ -966,6 +971,25 @@ func NewUpgradePathologicalEventMatchers(kubeConfig *rest.Config, finalIntervals
 		messageReasonRegex:      regexp.MustCompile(`^InstallSucceeded$`),
 		messageHumanRegex:       regexp.MustCompile(`^install strategy completed with no errors$`),
 		repeatThresholdOverride: singleNodeUpgradeInstallSucceededRepeatThreshold,
+		topology:                &singleReplicaTopology,
+	})
+
+	// A prometheus-k8s pod recreated during an SNO upgrade can only start on the one node. If that
+	// overlaps the aws-ebs-csi-driver-node DaemonSet rollout, kubelet keeps retrying MountDevice for
+	// the pod's PVC until the new node plugin registers ebs.csi.aws.com again, and those retries can
+	// push this event past DuplicateEventThreshold. Only this exact message is tolerated, for
+	// prometheus-k8s on SingleReplica, up to
+	// singleNodeUpgradeEBSCSIDriverNotRegisteredFailedMountRepeatThreshold.
+	registry.AddPathologicalEventMatcherOrDie(&SimplePathologicalEventMatcher{
+		name: "SingleNodeEBSCSIDriverNotRegisteredFailedMount",
+		locatorKeyRegexes: map[monitorapi.LocatorKey]*regexp.Regexp{
+			monitorapi.LocatorNamespaceKey: regexp.MustCompile(`^openshift-monitoring$`),
+			monitorapi.LocatorPodKey:       regexp.MustCompile(`^prometheus-k8s-[01]$`),
+		},
+		messageReasonRegex:      regexp.MustCompile(`^FailedMount$`),
+		messageHumanRegex:       regexp.MustCompile(`^MountVolume\.MountDevice failed for volume "pvc-[a-z0-9-]+" : kubernetes\.io/csi: attacher\.MountDevice failed to create newCsiDriverClient: driver name ebs\.csi\.aws\.com not found in the list of registered CSI drivers$`),
+		jira:                    "https://redhat.atlassian.net/browse/OCPBUGS-160461",
+		repeatThresholdOverride: singleNodeUpgradeEBSCSIDriverNotRegisteredFailedMountRepeatThreshold,
 		topology:                &singleReplicaTopology,
 	})
 
