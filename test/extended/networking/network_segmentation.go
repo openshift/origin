@@ -1274,7 +1274,10 @@ var _ = Describe("[sig-network][OCPFeatureGate:NetworkSegmentation][Feature:User
 				Expect(err).NotTo(HaveOccurred())
 				found := false
 				for _, event := range events.Items {
-					if event.Reason == "ErrorReconcilingPod" && strings.Contains(event.Message, "invalid protocol ppp") {
+					// OVN-Kubernetes builds that record the parse error directly use ErrorReconcilingPod;
+					// older builds report it through the retry framework as ErrorUpdatingResource.
+					if (event.Reason == "ErrorUpdatingResource" || event.Reason == "ErrorReconcilingPod") &&
+						strings.Contains(event.Message, "invalid protocol ppp") {
 						found = true
 						break
 					}
