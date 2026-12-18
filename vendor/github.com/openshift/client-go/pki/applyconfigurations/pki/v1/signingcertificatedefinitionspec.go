@@ -10,6 +10,17 @@ type SigningCertificateDefinitionSpecApplyConfiguration struct {
 	// secret is the required reference to the Secret containing the signing certificate.
 	// Both its name and namespace are required.
 	Secret *SecretReferenceApplyConfiguration `json:"secret,omitempty"`
+	// issuer references the SigningCertificateDefinition whose live signing
+	// certificate is expected to issue this signer's certificate.
+	// It is optional; when omitted, this signer's certificate is expected to be
+	// self-signed, rooting a certificate chain.
+	// When present, this signer is an intermediate whose certificate is
+	// expected to be issued by the referenced definition's live material.
+	// Observed issuance is recorded on SigningCertificate.spec.issuer;
+	// controllers verify it matches this declared issuer before regenerating.
+	// Rotation orchestrators use these declared edges to resolve rotation
+	// scopes, stage rotation fan-out, and detect issuer cycles.
+	Issuer *SigningCertificateDefinitionReferenceApplyConfiguration `json:"issuer,omitempty"`
 }
 
 // SigningCertificateDefinitionSpecApplyConfiguration constructs a declarative configuration of the SigningCertificateDefinitionSpec type for use with
@@ -23,5 +34,13 @@ func SigningCertificateDefinitionSpec() *SigningCertificateDefinitionSpecApplyCo
 // If called multiple times, the Secret field is set to the value of the last call.
 func (b *SigningCertificateDefinitionSpecApplyConfiguration) WithSecret(value *SecretReferenceApplyConfiguration) *SigningCertificateDefinitionSpecApplyConfiguration {
 	b.Secret = value
+	return b
+}
+
+// WithIssuer sets the Issuer field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Issuer field is set to the value of the last call.
+func (b *SigningCertificateDefinitionSpecApplyConfiguration) WithIssuer(value *SigningCertificateDefinitionReferenceApplyConfiguration) *SigningCertificateDefinitionSpecApplyConfiguration {
+	b.Issuer = value
 	return b
 }

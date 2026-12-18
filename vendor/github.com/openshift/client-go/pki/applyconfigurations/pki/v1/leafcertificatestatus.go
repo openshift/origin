@@ -16,6 +16,9 @@ type LeafCertificateStatusApplyConfiguration struct {
 	// Each condition type may appear at most once.
 	// When specified, must set at least 1 condition and must not exceed 8 conditions.
 	Conditions []metav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
+	// issuer is the verified issuer of this leaf certificate.
+	// issuer is optional.
+	Issuer *IssuerThumbprintApplyConfiguration `json:"issuer,omitempty"`
 }
 
 // LeafCertificateStatusApplyConfiguration constructs a declarative configuration of the LeafCertificateStatus type for use with
@@ -34,5 +37,13 @@ func (b *LeafCertificateStatusApplyConfiguration) WithConditions(values ...*meta
 		}
 		b.Conditions = append(b.Conditions, *values[i])
 	}
+	return b
+}
+
+// WithIssuer sets the Issuer field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Issuer field is set to the value of the last call.
+func (b *LeafCertificateStatusApplyConfiguration) WithIssuer(value *IssuerThumbprintApplyConfiguration) *LeafCertificateStatusApplyConfiguration {
+	b.Issuer = value
 	return b
 }

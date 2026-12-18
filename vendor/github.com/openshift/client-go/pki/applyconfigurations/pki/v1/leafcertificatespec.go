@@ -2,26 +2,26 @@
 
 package v1
 
+import (
+	pkiv1 "github.com/openshift/api/pki/v1"
+)
+
 // LeafCertificateSpecApplyConfiguration represents a declarative configuration of the LeafCertificateSpec type for use
 // with apply.
 //
-// LeafCertificateSpec defines the desired state of a certificate.
+// LeafCertificateSpec defines the observed state of a certificate.
 type LeafCertificateSpecApplyConfiguration struct {
 	// leafCertificateDefinition is the required reference to the LeafCertificateDefinition
 	// that defines this leaf certificate in the cluster.
 	LeafCertificateDefinition *LeafCertificateDefinitionReferenceApplyConfiguration `json:"leafCertificateDefinition,omitempty"`
-	// algorithm specifies the desired algorithm for the certificate.
+	// algorithm specifies the observed algorithm for the certificate.
 	// It is optional. When omitted, no algorithm is specified.
 	// When set, must not be empty and must not exceed 256 characters in length.
 	Algorithm *string `json:"algorithm,omitempty"`
 	// thumbprint is the lowercase hexadecimal SHA-256 digest of the DER-encoded certificate.
 	// Must be exactly 64 characters drawn from 0-9 and a-f.
-	// When omitted, there is no certificate in the backing Secret.
-	Thumbprint *string `json:"thumbprint,omitempty"`
-	// issuer is reference to the signing certificate that issued this leaf certificate.
-	// issuer is optional.
-	// When omitted, we could not determine the issuer for this leaf certificate.
-	Issuer *IssuerThumbprintApplyConfiguration `json:"issuer,omitempty"`
+	// thumbprint is required.
+	Thumbprint *pkiv1.SHA256Digest `json:"thumbprint,omitempty"`
 }
 
 // LeafCertificateSpecApplyConfiguration constructs a declarative configuration of the LeafCertificateSpec type for use with
@@ -49,15 +49,7 @@ func (b *LeafCertificateSpecApplyConfiguration) WithAlgorithm(value string) *Lea
 // WithThumbprint sets the Thumbprint field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Thumbprint field is set to the value of the last call.
-func (b *LeafCertificateSpecApplyConfiguration) WithThumbprint(value string) *LeafCertificateSpecApplyConfiguration {
+func (b *LeafCertificateSpecApplyConfiguration) WithThumbprint(value pkiv1.SHA256Digest) *LeafCertificateSpecApplyConfiguration {
 	b.Thumbprint = &value
-	return b
-}
-
-// WithIssuer sets the Issuer field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Issuer field is set to the value of the last call.
-func (b *LeafCertificateSpecApplyConfiguration) WithIssuer(value *IssuerThumbprintApplyConfiguration) *LeafCertificateSpecApplyConfiguration {
-	b.Issuer = value
 	return b
 }

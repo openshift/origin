@@ -28,7 +28,7 @@ type LeafCertificateDefinition struct {
 
 	// spec is the required desired configuration of the leaf certification definition
 	// +required
-	Spec LeafCertificateDefinitionSpec `json:"spec,omitzero"`
+	Spec *LeafCertificateDefinitionSpec `json:"spec,omitempty"`
 
 	// status is the observed state of the leaf certificate definition.
 	// It is optional and, when omitted, no state has been observed yet.
@@ -42,12 +42,12 @@ type LeafCertificateDefinitionSpec struct {
 	// issues the desired leaf certificate.
 	// This field is required.
 	// +required
-	SigningCertificateDefinition SigningCertificateDefinitionReference `json:"signingCertificateDefinition,omitzero"`
+	SigningCertificateDefinition *SigningCertificateDefinitionReference `json:"signingCertificateDefinition,omitempty"`
 
 	// secret identifies the canonical backing Secret holding this leaf certificate.
 	// This field is required.
 	// +required
-	Secret SecretReference `json:"secret,omitzero"`
+	Secret *SecretReference `json:"secret,omitempty"`
 }
 
 // LeafCertificateDefinitionStatus defines the observed state of a leaf certificate definition.
@@ -69,6 +69,7 @@ type LeafCertificateDefinitionStatus struct {
 	// When specified, must be at least 1.
 	// +optional
 	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:XValidation:rule="self >= oldSelf",message="nextLeafCertificateOrdinal must only increase"
 	NextLeafCertificateOrdinal int64 `json:"nextLeafCertificateOrdinal,omitempty"`
 }
 

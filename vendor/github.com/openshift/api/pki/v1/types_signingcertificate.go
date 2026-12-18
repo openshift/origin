@@ -26,11 +26,11 @@ type SigningCertificate struct {
 	// +optional
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	// spec is the required desired configuration of the signing certificate.
+	// spec is the observed configuration of the signing certificate.
 	// +required
 	// +immutable
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec is immutable"
-	Spec SigningCertificateSpec `json:"spec,omitzero"`
+	Spec *SigningCertificateSpec `json:"spec,omitempty"`
 
 	// status is the observed state of the signing certificate.
 	// It is optional and, when omitted, no state has been observed yet.
@@ -38,14 +38,14 @@ type SigningCertificate struct {
 	Status *SigningCertificateStatus `json:"status,omitempty"`
 }
 
-// SigningCertificateSpec defines the desired state of a signing certificate.
+// SigningCertificateSpec defines the observed state of a signing certificate.
 type SigningCertificateSpec struct {
 	// signingCertificateDefinition is the required reference to the SigningCertDefinition
 	// that defines this signing certificate in the cluster.
 	// +required
-	SigningCertificateDefinition SigningCertificateDefinitionReference `json:"signingCertificateDefinition,omitzero"`
+	SigningCertificateDefinition *SigningCertificateDefinitionReference `json:"signingCertificateDefinition,omitempty"`
 
-	// algorithm specifies the desired algorithm for the signing certificate.
+	// algorithm specifies the observed algorithm for the signing certificate.
 	// It is optional. When omitted, no algorithm is specified.
 	// When set, must not be empty and must not exceed 256 characters in length.
 	// +optional
@@ -55,19 +55,9 @@ type SigningCertificateSpec struct {
 
 	// thumbprint is the lowercase hexadecimal SHA-256 digest of the DER-encoded certificate.
 	// Must be exactly 64 characters drawn from 0-9 and a-f.
-	// When omitted, there is no certificate in the backing Secret.
-	// +kubebuilder:validation:MinLength=64
-	// +kubebuilder:validation:MaxLength=64
-	// +kubebuilder:validation:XValidation:rule="self.matches('^[0-9a-f]{64}$')",message="must be a lowercase hexadecimal SHA-256 digest: exactly 64 characters drawn from 0-9 and a-f"
-	// +optional
-	Thumbprint string `json:"thumbprint,omitempty"`
-
-	// issuer is reference to the signing certificate that issued this signing certificate.
-	// issuer is optional.
-	// When omitted, this signing certificate is a self-signed signing certificate.
-	// When present, this signing certificate is an intermediate signing certificate.
-	// +optional
-	Issuer IssuerThumbprint `json:"issuer,omitzero"`
+	// thumbprint is required.
+	// +required
+	Thumbprint SHA256Digest `json:"thumbprint,omitempty"`
 }
 
 // SigningCertStatus defines the observed state of a signing certificate.
@@ -83,6 +73,14 @@ type SigningCertificateStatus struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=8
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// issuer is the verified issuer of this signing certificate.
+	// issuer is optional.
+	//
+	// Self-signed signing certificates will never have this field set.
+	//
+	// +optional
+	Issuer *IssuerThumbprint `json:"issuer,omitempty"`
 }
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object

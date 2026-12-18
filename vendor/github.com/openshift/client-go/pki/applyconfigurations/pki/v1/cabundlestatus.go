@@ -16,6 +16,13 @@ type CABundleStatusApplyConfiguration struct {
 	// Each condition type may appear at most once.
 	// When specified, must set at least 1 condition and must not exceed 8 conditions.
 	Conditions []metav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
+	// sources is a mapping of certificateThumbprints to their canonical sources.
+	// sources is optional.
+	// When omitted, we have not mapped any certificateThumbprints to their
+	// canonical source. When a certificateThumbprints entry is missing from
+	// this list, that particular thumbprint does not yet have any identified
+	// canonical sources.
+	Sources []CABundleCertificateThumbprintApplyConfiguration `json:"sources,omitempty"`
 }
 
 // CABundleStatusApplyConfiguration constructs a declarative configuration of the CABundleStatus type for use with
@@ -33,6 +40,19 @@ func (b *CABundleStatusApplyConfiguration) WithConditions(values ...*metav1.Cond
 			panic("nil value passed to WithConditions")
 		}
 		b.Conditions = append(b.Conditions, *values[i])
+	}
+	return b
+}
+
+// WithSources adds the given value to the Sources field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the Sources field.
+func (b *CABundleStatusApplyConfiguration) WithSources(values ...*CABundleCertificateThumbprintApplyConfiguration) *CABundleStatusApplyConfiguration {
+	for i := range values {
+		if values[i] == nil {
+			panic("nil value passed to WithSources")
+		}
+		b.Sources = append(b.Sources, *values[i])
 	}
 	return b
 }

@@ -2,18 +2,20 @@
 
 package v1
 
+import (
+	pkiv1 "github.com/openshift/api/pki/v1"
+)
+
 // CABundleCertificateThumbprintApplyConfiguration represents a declarative configuration of the CABundleCertificateThumbprint type for use
 // with apply.
 type CABundleCertificateThumbprintApplyConfiguration struct {
-	// source is a reference to the canonical source of this certificate.
-	// source is optional.
-	// When omitted, we don't have a reference for where this thumbprint
-	// originated from.
-	Source *CABundleCertificateSourceApplyConfiguration `json:"source,omitempty"`
+	// references is a list of references to the canonical sources of this certificate.
+	// references is required.
+	References []CABundleCertificateSourceApplyConfiguration `json:"references,omitempty"`
 	// thumbprint is the lowercase hexadecimal SHA-256 digest of the DER-encoded certificate.
 	// Must be exactly 64 characters drawn from 0-9 and a-f.
 	// thumbprint is required.
-	Thumbprint *string `json:"thumbprint,omitempty"`
+	Thumbprint *pkiv1.SHA256Digest `json:"thumbprint,omitempty"`
 }
 
 // CABundleCertificateThumbprintApplyConfiguration constructs a declarative configuration of the CABundleCertificateThumbprint type for use with
@@ -22,18 +24,23 @@ func CABundleCertificateThumbprint() *CABundleCertificateThumbprintApplyConfigur
 	return &CABundleCertificateThumbprintApplyConfiguration{}
 }
 
-// WithSource sets the Source field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Source field is set to the value of the last call.
-func (b *CABundleCertificateThumbprintApplyConfiguration) WithSource(value *CABundleCertificateSourceApplyConfiguration) *CABundleCertificateThumbprintApplyConfiguration {
-	b.Source = value
+// WithReferences adds the given value to the References field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the References field.
+func (b *CABundleCertificateThumbprintApplyConfiguration) WithReferences(values ...*CABundleCertificateSourceApplyConfiguration) *CABundleCertificateThumbprintApplyConfiguration {
+	for i := range values {
+		if values[i] == nil {
+			panic("nil value passed to WithReferences")
+		}
+		b.References = append(b.References, *values[i])
+	}
 	return b
 }
 
 // WithThumbprint sets the Thumbprint field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Thumbprint field is set to the value of the last call.
-func (b *CABundleCertificateThumbprintApplyConfiguration) WithThumbprint(value string) *CABundleCertificateThumbprintApplyConfiguration {
+func (b *CABundleCertificateThumbprintApplyConfiguration) WithThumbprint(value pkiv1.SHA256Digest) *CABundleCertificateThumbprintApplyConfiguration {
 	b.Thumbprint = &value
 	return b
 }

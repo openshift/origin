@@ -22,7 +22,7 @@ type SigningCertificateApplyConfiguration struct {
 	// metadata is the standard object's metadata.
 	// the name will always be SigningCertificateDefinition.name-<SigningCertificateDefinition.status.nextSigningCertificateOrdinal>
 	*metav1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`
-	// spec is the required desired configuration of the signing certificate.
+	// spec is the observed configuration of the signing certificate.
 	Spec *SigningCertificateSpecApplyConfiguration `json:"spec,omitempty"`
 	// status is the observed state of the signing certificate.
 	// It is optional and, when omitted, no state has been observed yet.

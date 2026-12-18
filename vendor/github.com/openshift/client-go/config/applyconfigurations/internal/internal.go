@@ -5268,6 +5268,9 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         namedType: com.github.openshift.api.config.v1alpha1.PKIECDSAKeyConfig
       default: {}
+    - name: mldsa
+      type:
+        namedType: com.github.openshift.api.config.v1alpha1.PKIMLDSAKeyConfig
     - name: rsa
       type:
         namedType: com.github.openshift.api.config.v1alpha1.PKIRSAKeyConfig
@@ -5277,6 +5280,8 @@ var schemaYAML = typed.YAMLObject(`types:
       fields:
       - fieldName: ecdsa
         discriminatorValue: ECDSA
+      - fieldName: mldsa
+        discriminatorValue: MLDSA
       - fieldName: rsa
         discriminatorValue: RSA
 - name: com.github.openshift.api.config.v1alpha1.PKIKeyPolicy
@@ -5290,6 +5295,12 @@ var schemaYAML = typed.YAMLObject(`types:
           elementRelationship: associative
           keys:
           - name
+- name: com.github.openshift.api.config.v1alpha1.PKIMLDSAKeyConfig
+  map:
+    fields:
+    - name: parameterSet
+      type:
+        scalar: string
 - name: com.github.openshift.api.config.v1alpha1.PKINamedCertificateConfig
   map:
     fields:
@@ -5571,9 +5582,6 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         namedType: com.github.openshift.api.config.v1alpha1.RelabelActionConfig
       default: {}
-    - name: name
-      type:
-        scalar: string
     - name: regex
       type:
         scalar: string
@@ -5669,9 +5677,7 @@ var schemaYAML = typed.YAMLObject(`types:
         list:
           elementType:
             namedType: com.github.openshift.api.config.v1alpha1.RelabelConfig
-          elementRelationship: associative
-          keys:
-          - name
+          elementRelationship: atomic
 - name: com.github.openshift.api.config.v1alpha1.ReplaceActionConfig
   map:
     fields:

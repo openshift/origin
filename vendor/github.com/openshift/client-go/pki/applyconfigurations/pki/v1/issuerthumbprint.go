@@ -2,6 +2,10 @@
 
 package v1
 
+import (
+	pkiv1 "github.com/openshift/api/pki/v1"
+)
+
 // IssuerThumbprintApplyConfiguration represents a declarative configuration of the IssuerThumbprint type for use
 // with apply.
 //
@@ -10,13 +14,13 @@ package v1
 // of a SigningCertificate.
 type IssuerThumbprintApplyConfiguration struct {
 	// signingCertificate is a reference to the SigningCertificate that issued the certificate.
-	// signingCertificate is optional, and when omitted means that we do not know where the
-	// signing certificate that issued the certificate originated from.
+	// signingCertificate is optional.
+	// When omitted, there is not yet a SigningCertificate associated with the thumbprint.
 	SigningCertificate *SigningCertificateReferenceApplyConfiguration `json:"signingCertificate,omitempty"`
 	// thumbprint is the lowercase hexadecimal SHA-256 digest of the DER-encoded signing certificate.
 	// Must be exactly 64 characters drawn from 0-9 and a-f.
 	// thumbprint is required.
-	Thumbprint *string `json:"thumbprint,omitempty"`
+	Thumbprint *pkiv1.SHA256Digest `json:"thumbprint,omitempty"`
 }
 
 // IssuerThumbprintApplyConfiguration constructs a declarative configuration of the IssuerThumbprint type for use with
@@ -36,7 +40,7 @@ func (b *IssuerThumbprintApplyConfiguration) WithSigningCertificate(value *Signi
 // WithThumbprint sets the Thumbprint field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Thumbprint field is set to the value of the last call.
-func (b *IssuerThumbprintApplyConfiguration) WithThumbprint(value string) *IssuerThumbprintApplyConfiguration {
+func (b *IssuerThumbprintApplyConfiguration) WithThumbprint(value pkiv1.SHA256Digest) *IssuerThumbprintApplyConfiguration {
 	b.Thumbprint = &value
 	return b
 }

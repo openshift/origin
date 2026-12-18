@@ -918,6 +918,15 @@ var (
 					enable(inDevPreviewNoUpgrade(), inTechPreviewNoUpgrade()).
 					mustRegister()
 
+	// TODO: replace the enhancement placeholder when the actual EP is available
+	FeatureGateConfigurablePKIWithMLDSA = newFeatureGate("ConfigurablePKIWithMLDSA").
+						reportProblemsToJiraComponent("kube-apiserver").
+						contactPerson("irinis").
+						productScope(ocpSpecific).
+						enhancementPR("https://github.com/openshift/enhancements/pull/0").
+						enable(inDevPreviewNoUpgrade(), inTechPreviewNoUpgrade()).
+						mustRegister()
+
 	FeatureGateClusterAPIControlPlaneInstall = newFeatureGate("ClusterAPIControlPlaneInstall").
 							reportProblemsToJiraComponent("Installer / openshift-installer").
 							contactPerson("patrickdillon").

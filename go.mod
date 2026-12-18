@@ -67,10 +67,10 @@ require (
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/openshift-eng/openshift-tests-extension v0.0.0-20260812190735-a8b44e9f9fed
 	github.com/openshift-kni/commatrix v0.0.5-0.20251111204857-e5a931eff73f
-	github.com/openshift/api v0.0.0-20261212112708-0310bd2fdb3b
+	github.com/openshift/api v0.0.0-20261218162120-4e7beddeee61
 	github.com/openshift/apiserver-library-go v0.0.0-20261105191743-7aae4f33b4b4
 	github.com/openshift/build-machinery-go v0.0.0-20250530140348-dc5b2804eeee
-	github.com/openshift/client-go v0.0.0-20261214180137-7b67c2ff1549
+	github.com/openshift/client-go v0.0.0-20261218164314-e5b10d028de2
 	github.com/openshift/library-go v0.0.0-20261001144932-192662696fc7
 	github.com/openshift/origin/test/shared v0.0.0
 	github.com/openshift/osincli v0.0.0-20160924135400-fababb0555f2

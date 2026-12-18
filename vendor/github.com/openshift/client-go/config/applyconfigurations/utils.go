@@ -634,6 +634,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &configv1alpha1.PKIKeyConfigApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("PKIKeyPolicy"):
 		return &configv1alpha1.PKIKeyPolicyApplyConfiguration{}
+	case v1alpha1.SchemeGroupVersion.WithKind("PKIMLDSAKeyConfig"):
+		return &configv1alpha1.PKIMLDSAKeyConfigApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("PKINamedCertificateConfig"):
 		return &configv1alpha1.PKINamedCertificateConfigApplyConfiguration{}
 	case v1alpha1.SchemeGroupVersion.WithKind("PKINamedKeyConfig"):

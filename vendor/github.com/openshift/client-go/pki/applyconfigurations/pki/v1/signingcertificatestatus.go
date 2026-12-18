@@ -16,6 +16,11 @@ type SigningCertificateStatusApplyConfiguration struct {
 	// Each condition type may appear at most once.
 	// When specified, must set at least 1 condition and must not exceed 8 conditions.
 	Conditions []metav1.ConditionApplyConfiguration `json:"conditions,omitempty"`
+	// issuer is the verified issuer of this signing certificate.
+	// issuer is optional.
+	//
+	// Self-signed signing certificates will never have this field set.
+	Issuer *IssuerThumbprintApplyConfiguration `json:"issuer,omitempty"`
 }
 
 // SigningCertificateStatusApplyConfiguration constructs a declarative configuration of the SigningCertificateStatus type for use with
@@ -34,5 +39,13 @@ func (b *SigningCertificateStatusApplyConfiguration) WithConditions(values ...*m
 		}
 		b.Conditions = append(b.Conditions, *values[i])
 	}
+	return b
+}
+
+// WithIssuer sets the Issuer field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Issuer field is set to the value of the last call.
+func (b *SigningCertificateStatusApplyConfiguration) WithIssuer(value *IssuerThumbprintApplyConfiguration) *SigningCertificateStatusApplyConfiguration {
+	b.Issuer = value
 	return b
 }

@@ -12,13 +12,17 @@ import (
 // PKIKeyConfig specifies cryptographic parameters for key generation.
 type PKIKeyConfigApplyConfiguration struct {
 	// algorithm specifies the key generation algorithm.
-	// Valid values are "RSA" and "ECDSA".
+	// Valid values are "RSA" and "ECDSA". When the "ConfigurablePKIWithMLDSA" gate is enabled,
+	// "MLDSA" is a valid value as well.
 	//
 	// When set to RSA, the rsa field must be specified and the generated key
 	// will be an RSA key with the configured key size.
 	//
 	// When set to ECDSA, the ecdsa field must be specified and the generated key
 	// will be an ECDSA key using the configured elliptic curve.
+	//
+	// When set to MLDSA, the mldsa field must be specified. The generated key
+	// uses ML-DSA with the configured parameter set.
 	Algorithm *configv1alpha1.PKIKeyAlgorithm `json:"algorithm,omitempty"`
 	// rsa specifies RSA key parameters.
 	// Required when algorithm is RSA, and forbidden otherwise.
@@ -26,6 +30,9 @@ type PKIKeyConfigApplyConfiguration struct {
 	// ecdsa specifies ECDSA key parameters.
 	// Required when algorithm is ECDSA, and forbidden otherwise.
 	ECDSA *PKIECDSAKeyConfigApplyConfiguration `json:"ecdsa,omitempty"`
+	// mldsa specifies ML-DSA key parameters.
+	// Required when algorithm is MLDSA, and forbidden otherwise.
+	MLDSA *PKIMLDSAKeyConfigApplyConfiguration `json:"mldsa,omitempty"`
 }
 
 // PKIKeyConfigApplyConfiguration constructs a declarative configuration of the PKIKeyConfig type for use with
@@ -55,5 +62,13 @@ func (b *PKIKeyConfigApplyConfiguration) WithRSA(value *PKIRSAKeyConfigApplyConf
 // If called multiple times, the ECDSA field is set to the value of the last call.
 func (b *PKIKeyConfigApplyConfiguration) WithECDSA(value *PKIECDSAKeyConfigApplyConfiguration) *PKIKeyConfigApplyConfiguration {
 	b.ECDSA = value
+	return b
+}
+
+// WithMLDSA sets the MLDSA field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the MLDSA field is set to the value of the last call.
+func (b *PKIKeyConfigApplyConfiguration) WithMLDSA(value *PKIMLDSAKeyConfigApplyConfiguration) *PKIKeyConfigApplyConfiguration {
+	b.MLDSA = value
 	return b
 }

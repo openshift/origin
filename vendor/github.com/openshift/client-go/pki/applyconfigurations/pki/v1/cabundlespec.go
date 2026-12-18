@@ -2,10 +2,14 @@
 
 package v1
 
+import (
+	pkiv1 "github.com/openshift/api/pki/v1"
+)
+
 // CABundleSpecApplyConfiguration represents a declarative configuration of the CABundleSpec type for use
 // with apply.
 //
-// CABundleSpec defines the desired state of a certificate authority bundle.
+// CABundleSpec defines the observed state of a certificate authority bundle.
 type CABundleSpecApplyConfiguration struct {
 	// caBundleDefinition is the required reference to the CABundleDefinition
 	// that defines this ca bundle in the cluster.
@@ -15,7 +19,7 @@ type CABundleSpecApplyConfiguration struct {
 	// When set, must have at least 1 entry and must not exceed 64 entries.
 	// certificateThumbprints is optional.
 	// When omitted, there are not certificates in the bundle.
-	CertificateThumbprints []CABundleCertificateThumbprintApplyConfiguration `json:"certificateThumbprints,omitempty"`
+	CertificateThumbprints []pkiv1.SHA256Digest `json:"certificateThumbprints,omitempty"`
 	// thumbprint is the canonical lowercase hexadecimal SHA-256 digest of
 	// the bundle: the individual lowercase hexadecimal SHA-256 DER
 	// certificate thumbprints are deduplicated, sorted lexicographically,
@@ -23,7 +27,7 @@ type CABundleSpecApplyConfiguration struct {
 	// to certificate order and duplicates within the bundle.
 	// Must be exactly 64 characters drawn from 0-9 and a-f.
 	// When omitted, the CABundle has no thumbprint (i.e no contents).
-	Thumbprint *string `json:"thumbprint,omitempty"`
+	Thumbprint *pkiv1.SHA256Digest `json:"thumbprint,omitempty"`
 }
 
 // CABundleSpecApplyConfiguration constructs a declarative configuration of the CABundleSpec type for use with
@@ -43,12 +47,9 @@ func (b *CABundleSpecApplyConfiguration) WithCABundleDefinition(value *CABundleD
 // WithCertificateThumbprints adds the given value to the CertificateThumbprints field in the declarative configuration
 // and returns the receiver, so that objects can be build by chaining "With" function invocations.
 // If called multiple times, values provided by each call will be appended to the CertificateThumbprints field.
-func (b *CABundleSpecApplyConfiguration) WithCertificateThumbprints(values ...*CABundleCertificateThumbprintApplyConfiguration) *CABundleSpecApplyConfiguration {
+func (b *CABundleSpecApplyConfiguration) WithCertificateThumbprints(values ...pkiv1.SHA256Digest) *CABundleSpecApplyConfiguration {
 	for i := range values {
-		if values[i] == nil {
-			panic("nil value passed to WithCertificateThumbprints")
-		}
-		b.CertificateThumbprints = append(b.CertificateThumbprints, *values[i])
+		b.CertificateThumbprints = append(b.CertificateThumbprints, values[i])
 	}
 	return b
 }
@@ -56,7 +57,7 @@ func (b *CABundleSpecApplyConfiguration) WithCertificateThumbprints(values ...*C
 // WithThumbprint sets the Thumbprint field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Thumbprint field is set to the value of the last call.
-func (b *CABundleSpecApplyConfiguration) WithThumbprint(value string) *CABundleSpecApplyConfiguration {
+func (b *CABundleSpecApplyConfiguration) WithThumbprint(value pkiv1.SHA256Digest) *CABundleSpecApplyConfiguration {
 	b.Thumbprint = &value
 	return b
 }
