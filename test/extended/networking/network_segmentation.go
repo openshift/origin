@@ -1274,7 +1274,7 @@ var _ = Describe("[sig-network][OCPFeatureGate:NetworkSegmentation][Feature:User
 				Expect(err).NotTo(HaveOccurred())
 				found := false
 				for _, event := range events.Items {
-					if event.Reason == "ErrorUpdatingResource" && strings.Contains(event.Message, "invalid protocol ppp") {
+					if event.Reason == "ErrorReconcilingPod" && strings.Contains(event.Message, "invalid protocol ppp") {
 						found = true
 						break
 					}
