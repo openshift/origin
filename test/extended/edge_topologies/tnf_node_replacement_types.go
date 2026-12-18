@@ -58,7 +58,7 @@ type TestExecution struct {
 	HasAttemptedNodeProvisioning bool
 	BackupUsedForRecovery        bool   // Set to true if recovery used the backup
 	RedfishIP                    string // Gateway IP for BMC access
-	// PreReplacementChassisID / PreReplacementNodeUID: captured immediately before deleting the
+	// PreReplacementChassisID / PreReplacementNodeUID: captured before backup and VM destruction; identify the
 	// replacement target Node; used to compare whether k8s.ovn.org/node-chassis-id reappears on
 	// the new Node object (same name) during BMH provisioning / MCS boots.
 	PreReplacementChassisID string
