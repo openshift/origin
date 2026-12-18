@@ -154,13 +154,14 @@ func TestRegisteredBinariesDataFile(t *testing.T) {
 
 func TestRecordOTERegistry(t *testing.T) {
 	tests := []struct {
-		name      string
-		envValue  string
-		wantTests bool
+		name     string
+		envValue string
+		want     bool
 	}{
-		{name: "summary only by default", envValue: ""},
-		{name: "summary only when disabled", envValue: "false"},
-		{name: "full registry when enabled", envValue: "true", wantTests: true},
+		{name: "nothing by default", envValue: ""},
+		{name: "nothing when disabled", envValue: "false"},
+		{name: "nothing when invalid", envValue: "tru"},
+		{name: "both files when enabled", envValue: "true", want: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -169,16 +170,18 @@ func TestRecordOTERegistry(t *testing.T) {
 
 			recordOTERegistry(t.Context(), extensions.TestBinaries{}, 1, nil, dir)
 
+			if !tt.want {
+				_, err := os.Stat(dir)
+				assert.True(t, os.IsNotExist(err), "nothing should be written, not even the artifact dir")
+				return
+			}
+
 			binaryFiles, err := filepath.Glob(filepath.Join(dir, "ote-registered-binaries_*-"+dataloader.AutoDataLoaderSuffix))
 			require.NoError(t, err)
 			assert.Len(t, binaryFiles, 1)
 
 			testFiles, err := filepath.Glob(filepath.Join(dir, "ote-registered-tests_*-"+dataloader.AutoDataLoaderSuffix))
 			require.NoError(t, err)
-			if !tt.wantTests {
-				assert.Empty(t, testFiles)
-				return
-			}
 			require.Len(t, testFiles, 1)
 			content, err := os.ReadFile(testFiles[0])
 			require.NoError(t, err)
@@ -189,11 +192,11 @@ func TestRecordOTERegistry(t *testing.T) {
 	}
 }
 
-func TestShouldRecordRegistryTests(t *testing.T) {
+func TestShouldRecordRegistry(t *testing.T) {
 	for value, want := range map[string]bool{"": false, "false": false, "0": false, "true": true, "1": true, "tru": false} {
 		t.Run(value, func(t *testing.T) {
 			t.Setenv(recordRegistryEnvVar, value)
-			assert.Equal(t, want, shouldRecordRegistryTests())
+			assert.Equal(t, want, shouldRecordRegistry())
 		})
 	}
 }

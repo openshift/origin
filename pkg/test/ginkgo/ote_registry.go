@@ -20,13 +20,17 @@ import (
 	"github.com/openshift/origin/pkg/test/extensions"
 )
 
-// recordRegistryEnvVar enables writing one row per registered test. It is meant for a single job per
-// release: thousands of runs a day writing ~10k rows each would be far more than we need.
+// recordRegistryEnvVar enables recording the registry. It is off by default and meant for a single
+// dedicated daily job: the registry depends only on the payload, so recording it on every run would
+// write the same ~10k rows thousands of times a day.
 const recordRegistryEnvVar = "OPENSHIFT_TESTS_RECORD_REGISTRY"
 
-// recordOTERegistry writes the per-binary registry summary on every run, and the full list of
-// registered tests when recordRegistryEnvVar is set. It never fails the run.
+// recordOTERegistry writes the per-binary registry summary and the full list of registered tests,
+// only when recordRegistryEnvVar is set. It never fails the run.
 func recordOTERegistry(ctx context.Context, binaries extensions.TestBinaries, parallelism int, suites []*TestSuite, artifactDir string) {
+	if !shouldRecordRegistry() {
+		return
+	}
 	start := time.Now()
 	if err := os.MkdirAll(artifactDir, 0755); err != nil {
 		logrus.WithError(err).Warn("Unable to create artifact dir for the OTE registry")
@@ -39,12 +43,6 @@ func recordOTERegistry(ctx context.Context, binaries extensions.TestBinaries, pa
 	binariesFile := filepath.Join(artifactDir, fmt.Sprintf("ote-registered-binaries%s-%s", timeSuffix, dataloader.AutoDataLoaderSuffix))
 	if err := dataloader.WriteDataFile(binariesFile, registeredBinariesDataFile(registered)); err != nil {
 		logrus.WithError(err).Warnf("unable to write data file: %s", binariesFile)
-	}
-
-	recordTests := shouldRecordRegistryTests()
-	if !recordTests {
-		logrus.Infof("Recorded OTE registry summary for %d binaries in %v", len(registered), time.Since(start))
-		return
 	}
 
 	var allSpecs extensions.ExtensionTestSpecs
@@ -67,14 +65,14 @@ func recordOTERegistry(ctx context.Context, binaries extensions.TestBinaries, pa
 	logrus.Infof("Recorded %d registered tests from %d binaries in %v", len(allSpecs), len(registered), time.Since(start))
 }
 
-func shouldRecordRegistryTests() bool {
+func shouldRecordRegistry() bool {
 	value := os.Getenv(recordRegistryEnvVar)
 	if value == "" {
 		return false
 	}
 	record, err := strconv.ParseBool(value)
 	if err != nil {
-		logrus.WithError(err).Warnf("Invalid %s value %q, recording only the registry summary", recordRegistryEnvVar, value)
+		logrus.WithError(err).Warnf("Invalid %s value %q, not recording the registry", recordRegistryEnvVar, value)
 		return false
 	}
 	return record
