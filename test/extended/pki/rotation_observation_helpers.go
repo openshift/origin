@@ -113,16 +113,6 @@ func currentLeafCertificate(ctx context.Context, client pkiv1client.PkiV1Interfa
 	return newestByOrdinal(owned, func(lc *pkiv1.LeafCertificate) string { return lc.Name }), nil
 }
 
-// caBundleThumbprints flattens the certificate thumbprints of a CABundle so assertions and
-// failure messages can treat the bundle as the set of certificates it carries.
-func caBundleThumbprints(caBundle *pkiv1.CABundle) []string {
-	thumbprints := make([]string, 0, len(caBundle.Spec.CertificateThumbprints))
-	for _, certificate := range caBundle.Spec.CertificateThumbprints {
-		thumbprints = append(thumbprints, certificate.Thumbprint)
-	}
-	return thumbprints
-}
-
 // resolveRotationChain finds the Definition resources backing target and checks that they
 // form a chain: the CABundleDefinition sources the signer and the LeafCertificateDefinition
 // names it as its issuer. Every missing or mismatched piece is reported in one error.
@@ -268,7 +258,7 @@ func waitForCABundleContainingThumbprint(
 	ctx context.Context,
 	client pkiv1client.PkiV1Interface,
 	definitionName string,
-	thumbprint string,
+	thumbprint pkiv1.SHA256Digest,
 	timeout time.Duration,
 ) (*pkiv1.CABundle, error) {
 	var observed *pkiv1.CABundle
@@ -277,7 +267,7 @@ func waitForCABundleContainingThumbprint(
 		if err != nil || current == nil {
 			return false, nil
 		}
-		if !slices.Contains(caBundleThumbprints(current), thumbprint) {
+		if !slices.Contains(current.Spec.CertificateThumbprints, thumbprint) {
 			return false, nil
 		}
 		observed = current
