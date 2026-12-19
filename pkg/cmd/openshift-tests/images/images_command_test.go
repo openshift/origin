@@ -272,3 +272,59 @@ func TestCreateImageMirrorKeepsDistinctDestinationsForSameSource(t *testing.T) {
 		}
 	})
 }
+
+func TestVendoredUpstreamMappingsCoverRebaseIndexShift(t *testing.T) {
+	// During a Kubernetes rebase, k8s-tests-ext is built from a newer Kubernetes
+	// than origin vendors, so the same image can be reported under a different
+	// index. Origin's own tests still request the vendored index, so both tags
+	// must be mirrored. Outside a rebase the tags match and collapse to one line.
+	ref, err := reference.Parse("private.example.com/tests/images")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	vendoredID := k8simage.GlibcDnsTesting
+	vendoredConfig := k8simage.GetOriginalImageConfigs()[vendoredID]
+	source := vendoredConfig.GetE2EImage()
+	sourceRef, err := reference.Parse(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vendoredDest := k8simage.GetMappedImageConfigs(map[k8simage.ImageID]k8simage.Config{vendoredID: vendoredConfig}, ref.Exact())[vendoredID]
+
+	for _, tc := range []struct {
+		name           string
+		extensionIndex int
+		wantDestCount  int
+	}{
+		{name: "rebase: extension reports a shifted index", extensionIndex: int(vendoredID) - 1, wantDestCount: 2},
+		{name: "steady state: extension reports the vendored index", extensionIndex: int(vendoredID), wantDestCount: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			extensionImage := extension.Image{
+				Index:    tc.extensionIndex,
+				Registry: sourceRef.Registry,
+				Name:     sourceRef.RepositoryName(),
+				Version:  sourceRef.Tag,
+			}
+			extensionMapping := mappingForExtensionImage(extensionImage, ref)
+			mappings := mappingsWithVendoredImages([]extension.Image{extensionImage}, ref)
+
+			destinations := map[string]bool{}
+			for _, line := range deduplicatedMirrorLines("", mappings) {
+				parts := strings.Fields(line)
+				if len(parts) == 2 && parts[0] == source {
+					destinations[parts[1]] = true
+				}
+			}
+			if len(destinations) != tc.wantDestCount {
+				t.Fatalf("got %d mirror destinations for %s, want %d: %v", len(destinations), source, tc.wantDestCount, destinations)
+			}
+			for _, want := range []string{extensionMapping.destination, vendoredDest.GetE2EImage()} {
+				if !destinations[want] {
+					t.Errorf("missing mirror destination %s; got %v", want, destinations)
+				}
+			}
+		})
+	}
+}
