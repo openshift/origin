@@ -20,7 +20,7 @@ import (
 const netobservInstalledCondition = "NetworkObservabilityInstalledByCNO"
 
 // This test requires a preinstalled NetObserv operator and manipulates the default catalog.
-var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Serial][Skipped:Disconnected]", g.Serial, func() {
+var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Serial]", g.Serial, func() {
 	oc := exutil.NewCLIWithoutNamespace("netobserv-timeout-e2e")
 
 	g.BeforeEach(func(ctx context.Context) {
@@ -49,6 +49,22 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 		hub, err := oc.AdminConfigClient().ConfigV1().OperatorHubs().Get(ctx, clusterConfig, metav1.GetOptions{})
 		o.Expect(err).NotTo(o.HaveOccurred())
 		// Independent cleanup callbacks ensure configuration is restored even if a step fails.
+		// DeferCleanup runs LIFO: the first registered callback runs last.
+		// Order of execution: restore hub sources → clear condition → restore policy → wait for settle.
+		g.DeferCleanup(func(cleanupCtx context.Context) {
+			g.By("waiting for NetObserv install to settle after policy restore")
+			settled := o.Or(
+				o.Equal("Installed"),
+				o.Equal("OperatorInstallFailed"),
+				o.Equal("NoAction"),
+				o.Equal("SNO"),
+				o.BeEmpty(),
+			)
+			o.Eventually(cleanupCtx, func() (string, error) {
+				return netobservDeploymentReason(cleanupCtx, oc)
+			}, 25*time.Minute, 15*time.Second).Should(settled,
+				"NetObserv install should settle after policy restore")
+		}, g.NodeTimeout(26*time.Minute))
 		g.DeferCleanup(func(cleanupCtx context.Context) error {
 			return netobservSetPolicy(cleanupCtx, oc, network.Spec.NetworkObservability.InstallationPolicy)
 		}, g.NodeTimeout(time.Minute))
@@ -61,35 +77,89 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 	})
 
 	g.It("Network Observability should clean up a timed out OLM installation [Timeout:30m]", func(ctx context.Context) {
-		g.By("checking that the preinstalled FlowCollector is Ready")
-		ready, err := oc.AsAdmin().WithoutNamespace().Run("get").Args(
-			"flowcollectors.flows.netobserv.io", flowCollectorName,
-			"-o=jsonpath={.status.conditions[?(@.type==\"Ready\")].status}",
+		// Detect whether NetObserv is installed by checking for the operator subscription.
+		// On connected clusters it is preinstalled and must be removed first.
+		// On disconnected clusters the operator is absent, so skip straight to the timeout test.
+		// Use --ignore-not-found so absence returns empty output instead of an error.
+		subOutput, err := oc.AsAdmin().WithoutNamespace().Run("get").WithContext(ctx).Args(
+			"subscription", netobservOperatorNamespace, "-n", netobservOperatorNamespace,
+			"--ignore-not-found", "-o=jsonpath={.metadata.name}",
 		).Output()
-		o.Expect(err).NotTo(o.HaveOccurred())
-		o.Expect(ready).To(o.Equal("True"))
+		o.Expect(err).NotTo(o.HaveOccurred(), "failed to query NetObserv subscription")
+		netobservPreinstalled := strings.TrimSpace(subOutput) != ""
 
-		g.By("setting NoAction and uninstalling NetObserv")
-		o.Expect(netobservSetPolicy(ctx, oc, configv1.NetworkObservabilityNoAction)).To(o.Succeed())
-		csv, err := oc.AsAdmin().WithoutNamespace().Run("get").Args(
-			"subscription", netobservOperatorNamespace, "-n", netobservOperatorNamespace, "-o=jsonpath={.status.installedCSV}",
-		).Output()
-		o.Expect(err).NotTo(o.HaveOccurred())
-		o.Expect(csv).NotTo(o.BeEmpty())
-		for _, args := range [][]string{
-			{"subscription", netobservOperatorNamespace, "-n", netobservOperatorNamespace},
-			{"flowcollectors.flows.netobserv.io", flowCollectorName},
-			{"csv", csv, "-n", netobservOperatorNamespace},
-			{"operatorgroup", netobservOperatorNamespace, "-n", netobservOperatorNamespace},
-			{"installplan", "--all", "-n", netobservOperatorNamespace},
-		} {
-			err = oc.AsAdmin().WithoutNamespace().Run("delete").Args(append(args, "--timeout=2m")...).Execute()
-			o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete %s", args[0])
+		if netobservPreinstalled {
+			g.By("setting NoAction and uninstalling preinstalled NetObserv")
+			o.Expect(netobservSetPolicy(ctx, oc, configv1.NetworkObservabilityNoAction)).To(o.Succeed())
+
+			// Delete FlowCollector first while the operator is still running to clear its finalizer.
+			crdOutput, crdErr := oc.AsAdmin().WithoutNamespace().Run("get").WithContext(ctx).Args(
+				"crd", "flowcollectors.flows.netobserv.io", "--ignore-not-found", "-o=name",
+			).Output()
+			o.Expect(crdErr).NotTo(o.HaveOccurred())
+			if strings.TrimSpace(crdOutput) != "" {
+				err = oc.AsAdmin().WithoutNamespace().Run("delete").WithContext(ctx).Args(
+					"flowcollectors.flows.netobserv.io", flowCollectorName, "--ignore-not-found", "--timeout=2m",
+				).Execute()
+				o.Expect(err).NotTo(o.HaveOccurred())
+			}
+
+			for _, args := range [][]string{
+				{"subscription", netobservOperatorNamespace, "-n", netobservOperatorNamespace},
+				{"csv", "--all", "-n", netobservOperatorNamespace},
+				{"operatorgroup", netobservOperatorNamespace, "-n", netobservOperatorNamespace},
+				{"installplan", "--all", "-n", netobservOperatorNamespace},
+			} {
+				err = oc.AsAdmin().WithoutNamespace().Run("delete").WithContext(ctx).Args(append(args, "--timeout=2m")...).Execute()
+				o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete %s", args[0])
+			}
+
+			if strings.TrimSpace(crdOutput) != "" {
+				g.By("deleting the FlowCollector CRD")
+				err = oc.AsAdmin().WithoutNamespace().Run("delete").WithContext(ctx).Args(
+					"crd", "flowcollectors.flows.netobserv.io", "--timeout=2m",
+				).Execute()
+				o.Expect(err).NotTo(o.HaveOccurred())
+			}
+		} else {
+			framework.Logf("NetObserv not preinstalled (subscription not found) — proceeding directly to install timeout test")
+			o.Expect(netobservSetPolicy(ctx, oc, configv1.NetworkObservabilityNoAction)).To(o.Succeed())
+
+			// Clean up orphaned CSVs if any remain from an interrupted uninstall.
+			err = oc.AsAdmin().WithoutNamespace().Run("delete").WithContext(ctx).Args(
+				"csv", "--all", "-n", netobservOperatorNamespace, "--ignore-not-found", "--timeout=2m",
+			).Execute()
+			o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete orphaned CSVs: %v", err)
+
+			// Clean up orphaned FlowCollector CRD if present without a running operator.
+			crdOutput, crdErr := oc.AsAdmin().WithoutNamespace().Run("get").WithContext(ctx).Args(
+				"crd", "flowcollectors.flows.netobserv.io", "--ignore-not-found", "-o=name",
+			).Output()
+			o.Expect(crdErr).NotTo(o.HaveOccurred())
+			if strings.TrimSpace(crdOutput) != "" {
+				// No operator to handle finalizers — check if instance exists, patch out finalizers, then delete.
+				fcOutput, fcErr := oc.AsAdmin().WithoutNamespace().Run("get").WithContext(ctx).Args(
+					"flowcollectors.flows.netobserv.io", flowCollectorName, "--ignore-not-found", "-o=name",
+				).Output()
+				o.Expect(fcErr).NotTo(o.HaveOccurred())
+				if strings.TrimSpace(fcOutput) != "" {
+					err = oc.AsAdmin().WithoutNamespace().Run("patch").WithContext(ctx).Args(
+						"flowcollectors.flows.netobserv.io", flowCollectorName,
+						"--type=merge", "-p", `{"metadata":{"finalizers":null}}`,
+					).Execute()
+					o.Expect(err).NotTo(o.HaveOccurred(), "failed to patch FlowCollector finalizers: %v", err)
+					err = oc.AsAdmin().WithoutNamespace().Run("delete").WithContext(ctx).Args(
+						"flowcollectors.flows.netobserv.io", flowCollectorName, "--timeout=1m",
+					).Execute()
+					o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete FlowCollector instance: %v", err)
+				}
+				err = oc.AsAdmin().WithoutNamespace().Run("delete").WithContext(ctx).Args(
+					"crd", "flowcollectors.flows.netobserv.io", "--timeout=2m",
+				).Execute()
+				o.Expect(err).NotTo(o.HaveOccurred())
+			}
 		}
 
-		g.By("deleting the FlowCollector CRD and clearing NetworkObservabilityInstalledByCNO")
-		err = oc.AsAdmin().WithoutNamespace().Run("delete").Args("crd", "flowcollectors.flows.netobserv.io", "--timeout=2m").Execute()
-		o.Expect(err).NotTo(o.HaveOccurred())
 		o.Expect(netobservUpdateDeploymentCondition(ctx, oc, nil)).To(o.Succeed())
 
 		g.By("disabling default OperatorHub sources")
@@ -244,7 +314,7 @@ func netobservSetPolicy(ctx context.Context, oc *exutil.CLI, policy configv1.Net
 }
 
 func netobservSetDefaultSourcesDisabled(ctx context.Context, oc *exutil.CLI, disabled bool) error {
-	patch := []byte(fmt.Sprintf(`{"spec":{"disableAllDefaultSources":%t}}`, disabled))
+	patch := fmt.Appendf(nil, `{"spec":{"disableAllDefaultSources":%t}}`, disabled)
 	_, err := oc.AdminConfigClient().ConfigV1().OperatorHubs().Patch(ctx, clusterConfig, types.MergePatchType, patch, metav1.PatchOptions{})
 	return err
 }

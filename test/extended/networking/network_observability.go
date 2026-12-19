@@ -352,8 +352,10 @@ func verifyNetObservHealthy(ctx context.Context, client kubernetes.Interface) {
 }
 
 // This policy test requires NetObserv to be installed from the default operator catalog.
-var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Serial][Disruptive][Skipped:Disconnected]", g.Ordered, func() {
+var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Serial][Skipped:Disconnected]", g.Ordered, func() {
 	oc := exutil.NewCLIWithoutNamespace("netobserv-policy-e2e")
+
+	var originalPolicy configv1.NetworkObservabilityInstallationPolicy
 
 	g.BeforeAll(func(ctx context.Context) {
 		isSingleNode, err := exutil.IsSingleNode(ctx, oc.AdminConfigClient())
@@ -367,6 +369,27 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 		if isMicroShift {
 			g.Skip("FlowCollector API group should not be available on MicroShift clusters")
 		}
+
+		network, err := oc.AdminConfigClient().ConfigV1().Networks().Get(ctx, clusterConfig, metav1.GetOptions{})
+		o.Expect(err).NotTo(o.HaveOccurred())
+		originalPolicy = network.Spec.NetworkObservability.InstallationPolicy
+
+		// DeferCleanup runs LIFO: register policy restore first so it runs last.
+		g.DeferCleanup(func(cleanupCtx context.Context) {
+			g.By("restoring original installationPolicy")
+			err := netobservSetPolicy(cleanupCtx, oc, originalPolicy)
+			o.Expect(err).NotTo(o.HaveOccurred())
+		})
+		g.DeferCleanup(func(cleanupCtx context.Context) {
+			g.By("clearing installed condition and re-applying InstallAndEnable to trigger a fresh install")
+			o.Expect(netobservUpdateDeploymentCondition(cleanupCtx, oc, nil)).To(o.Succeed())
+			err := netobservSetPolicy(cleanupCtx, oc, "")
+			o.Expect(err).NotTo(o.HaveOccurred())
+			err = netobservSetPolicy(cleanupCtx, oc, configv1.NetworkObservabilityInstallAndEnable)
+			o.Expect(err).NotTo(o.HaveOccurred())
+
+			verifyNetObservHealthy(cleanupCtx, oc.AdminKubeClient())
+		})
 	})
 
 	g.It("Network Observability should have NetObserv installed and healthy with InstallAndEnable policy", func(ctx context.Context) {
