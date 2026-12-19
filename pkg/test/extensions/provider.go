@@ -177,20 +177,13 @@ func (provider *ExternalBinaryProvider) ExtractBinaryFromReleaseImage(tag, binar
 			"override": override,
 		}).Info("Found override for this extension")
 		return &TestBinary{
-			imageTag:   tag,
-			binaryPath: override,
+			imageTag:         tag,
+			binaryPath:       override,
+			sourceBinaryPath: binary,
 		}, nil
 	}
 
-	// Resolve the image tag from the image stream
-	image := ""
-	for _, t := range provider.imageStream.Spec.Tags {
-		if t.Name == tag {
-			image = t.From.Name
-			break
-		}
-	}
-
+	image := provider.imageForTag(tag)
 	if len(image) == 0 {
 		return nil, fmt.Errorf("%s not found", tag)
 	}
@@ -210,9 +203,24 @@ func (provider *ExternalBinaryProvider) ExtractBinaryFromReleaseImage(tag, binar
 	}
 
 	return &TestBinary{
-		imageTag:   tag,
-		binaryPath: extractedBinary,
+		imageTag:         tag,
+		binaryPath:       extractedBinary,
+		sourceBinaryPath: binary,
+		imagePullSpec:    image,
 	}, nil
+}
+
+// imageForTag resolves a payload image tag to its pull spec, or "" if the payload has no such tag.
+func (provider *ExternalBinaryProvider) imageForTag(tag string) string {
+	if provider.imageStream == nil {
+		return ""
+	}
+	for _, t := range provider.imageStream.Spec.Tags {
+		if t.Name == tag && t.From != nil {
+			return t.From.Name
+		}
+	}
+	return ""
 }
 
 // ExtractBinaryFromImage extracts a binary from an arbitrary image (e.g. from a non-payload ImageStreamTag).
@@ -231,8 +239,9 @@ func (provider *ExternalBinaryProvider) ExtractBinaryFromImage(imageRef, binaryP
 			"override": override,
 		}).Info("Found override for this extension")
 		return &TestBinary{
-			imageTag:   imageTag,
-			binaryPath: override,
+			imageTag:         imageTag,
+			binaryPath:       override,
+			sourceBinaryPath: binaryPath,
 		}, nil
 	}
 
@@ -254,8 +263,10 @@ func (provider *ExternalBinaryProvider) ExtractBinaryFromImage(imageRef, binaryP
 	}
 
 	return &TestBinary{
-		imageTag:   imageTag,
-		binaryPath: extractedBinary,
+		imageTag:         imageTag,
+		binaryPath:       extractedBinary,
+		sourceBinaryPath: binaryPath,
+		imagePullSpec:    imageRef,
 	}, nil
 }
 
