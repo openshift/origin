@@ -10,6 +10,7 @@ import (
 	"k8s.io/kubectl/pkg/util/templates"
 
 	"github.com/openshift/origin/pkg/test/extensions"
+	"github.com/openshift/origin/pkg/test/extensions/suitelabel"
 	"github.com/openshift/origin/pkg/test/ginkgo"
 
 	// these register framework.NewFrameworkExtensions responsible for
@@ -722,6 +723,72 @@ var staticSuites = []ginkgo.TestSuite{
 		Parallelism:                1,
 		TestTimeout:                90 * time.Minute,
 		ClusterStabilityDuringTest: ginkgo.Disruptive,
+	},
+
+	// ---------------------------------------------------------------------
+	// Next Generation Test Suites (openshift/enhancements#2080) -- PoC.
+	//
+	// These suites select their members purely by the reserved "suite:<name>"
+	// label emitted by suitelabel.Suites(...), rather than by "[Suite:...]"
+	// substrings in the test name. Each registered suite maps 1:1 to the label
+	// a test declares, so promoting a test between lifecycle stages (candidate
+	// -> active -> stable) or rebalancing shards is just a label change on the
+	// test -- no suite-definition edits required. "minimal" is the core,
+	// unsharded suite; candidate/active/stable are shardable (active shown here
+	// with two shards).
+	// ---------------------------------------------------------------------
+	{
+		Name: "openshift/conformance/parallel/minimal",
+		Description: templates.LongDesc(`
+		Next-gen minimal suite: core GA functionality essential for cluster
+		stability. Members opt in with suitelabel.Suites(...).
+		`),
+		Qualifiers: []string{
+			suitelabel.Qualifier("openshift/conformance/parallel/minimal"),
+		},
+		Parallelism: 30,
+	},
+	{
+		Name: "openshift/conformance/parallel/candidate-01",
+		Description: templates.LongDesc(`
+		Next-gen candidate suite (shard 01): new and informing tests. Runs only
+		in dedicated periodic jobs while a test proves out.
+		`),
+		Qualifiers: []string{
+			suitelabel.Qualifier("openshift/conformance/parallel/candidate-01"),
+		},
+		Parallelism: 30,
+	},
+	{
+		Name: "openshift/conformance/parallel/active-01",
+		Description: templates.LongDesc(`
+		Next-gen active suite (shard 01): tests graduated from candidate.
+		`),
+		Qualifiers: []string{
+			suitelabel.Qualifier("openshift/conformance/parallel/active-01"),
+		},
+		Parallelism: 30,
+	},
+	{
+		Name: "openshift/conformance/parallel/active-02",
+		Description: templates.LongDesc(`
+		Next-gen active suite (shard 02): tests graduated from candidate.
+		`),
+		Qualifiers: []string{
+			suitelabel.Qualifier("openshift/conformance/parallel/active-02"),
+		},
+		Parallelism: 30,
+	},
+	{
+		Name: "openshift/conformance/parallel/stable-01",
+		Description: templates.LongDesc(`
+		Next-gen stable suite (shard 01): proven tests that gate payloads and
+		periodics.
+		`),
+		Qualifiers: []string{
+			suitelabel.Qualifier("openshift/conformance/parallel/stable-01"),
+		},
+		Parallelism: 30,
 	},
 }
 
