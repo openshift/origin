@@ -115,7 +115,7 @@ func testRotationIsObservable(ctx context.Context, kubeClient kubernetes.Interfa
 	caBundleBefore, err := currentCABundle(ctx, pkiClient, chain.CABundle.Name)
 	o.Expect(err).NotTo(o.HaveOccurred(), "error reading current CABundle for %q", chain.CABundle.Name)
 	o.Expect(caBundleBefore).NotTo(o.BeNil(), "CABundleDefinition %q has no CABundle instance", chain.CABundle.Name)
-	o.Expect(caBundleThumbprints(caBundleBefore)).To(o.ContainElement(signerBefore.Spec.Thumbprint),
+	o.Expect(caBundleBefore.Spec.CertificateThumbprints).To(o.ContainElement(signerBefore.Spec.Thumbprint),
 		"CABundle %q should already contain the current signer thumbprint %s before rotation",
 		caBundleBefore.Name, signerBefore.Spec.Thumbprint)
 
@@ -130,7 +130,7 @@ func testRotationIsObservable(ctx context.Context, kubeClient kubernetes.Interfa
 	e2e.Logf("    CABundle           %q thumbprint %s (%d certificates)",
 		caBundleBefore.Name, caBundleBefore.Spec.Thumbprint, len(caBundleBefore.Spec.CertificateThumbprints))
 	e2e.Logf("    LeafCertificate    %q thumbprint %s issued by %s",
-		leafBefore.Name, leafBefore.Spec.Thumbprint, leafBefore.Spec.Issuer.Thumbprint)
+		leafBefore.Name, leafBefore.Spec.Thumbprint, leafBefore.Status.Issuer.Thumbprint)
 
 	// ---- Step 3: trigger a signer rotation -----------------------------------------
 	g.By("triggering a rotation of the signing certificate")
@@ -173,7 +173,7 @@ func testRotationIsObservable(ctx context.Context, kubeClient kubernetes.Interfa
 		ctx, pkiClient, chain.CABundle.Name, signerAfter.Spec.Thumbprint, caBundlePropagationTimeout)
 	o.Expect(err).NotTo(o.HaveOccurred(), "the rotated signer did not propagate into CABundleDefinition %q", chain.CABundle.Name)
 
-	o.Expect(caBundleThumbprints(caBundleAfter)).To(o.ContainElement(signerAfter.Spec.Thumbprint),
+	o.Expect(caBundleAfter.Spec.CertificateThumbprints).To(o.ContainElement(signerAfter.Spec.Thumbprint),
 		"CABundle %q must list the rotated signer thumbprint %s", caBundleAfter.Name, signerAfter.Spec.Thumbprint)
 	o.Expect(caBundleAfter.Spec.Thumbprint).NotTo(o.Equal(caBundleBefore.Spec.Thumbprint),
 		"the CABundle digest must change when its contents change")
@@ -191,7 +191,7 @@ func testRotationIsObservable(ctx context.Context, kubeClient kubernetes.Interfa
 	// once the reload lands, so that ConfigMap is the checkpoint.
 	g.By("waiting for the rotated signer to reach the aggregated apiservers' trust store")
 
-	err = waitForRequestHeaderCATrust(ctx, kubeClient, signerAfter.Spec.Thumbprint, trustPropagationTimeout)
+	err = waitForRequestHeaderCATrust(ctx, kubeClient, string(signerAfter.Spec.Thumbprint), trustPropagationTimeout)
 	o.Expect(err).NotTo(o.HaveOccurred(),
 		"the rotated signer did not reach %s/%s, so rotating the leaf now would break the front proxy",
 		extensionAPIServerAuthenticationNamespace, extensionAPIServerAuthenticationName)
@@ -215,22 +215,22 @@ func testRotationIsObservable(ctx context.Context, kubeClient kubernetes.Interfa
 
 	o.Expect(leafAfter.Spec.Thumbprint).NotTo(o.Equal(leafBefore.Spec.Thumbprint),
 		"the rotated LeafCertificate must carry a different thumbprint")
-	o.Expect(leafAfter.Spec.Issuer.Thumbprint).To(o.Equal(signerAfter.Spec.Thumbprint),
+	o.Expect(leafAfter.Status.Issuer.Thumbprint).To(o.Equal(signerAfter.Spec.Thumbprint),
 		"the rotated LeafCertificate %q must be issued by the rotated signer: issuer thumbprint %s should be %s",
-		leafAfter.Name, leafAfter.Spec.Issuer.Thumbprint, signerAfter.Spec.Thumbprint)
-	o.Expect(leafAfter.Spec.Issuer.Thumbprint).NotTo(o.Equal(leafBefore.Spec.Issuer.Thumbprint),
+		leafAfter.Name, leafAfter.Status.Issuer.Thumbprint, signerAfter.Spec.Thumbprint)
+	o.Expect(leafAfter.Status.Issuer.Thumbprint).NotTo(o.Equal(leafBefore.Status.Issuer.Thumbprint),
 		"the rotated LeafCertificate must no longer reference the pre-rotation signer thumbprint")
 
 	// issuer.signingCertificate is optional: it is set only when the controller can
 	// attribute the issuing certificate to an observed SigningCertificate instance.
 	// When it is set it must point at the instance created by this rotation.
-	if leafAfter.Spec.Issuer.SigningCertificate.Name != "" {
-		o.Expect(leafAfter.Spec.Issuer.SigningCertificate.Name).To(o.Equal(signerAfter.Name),
+	if leafAfter.Status.Issuer.SigningCertificate.Name != "" {
+		o.Expect(leafAfter.Status.Issuer.SigningCertificate.Name).To(o.Equal(signerAfter.Name),
 			"LeafCertificate %q issuer.signingCertificate should reference the rotated SigningCertificate %q",
 			leafAfter.Name, signerAfter.Name)
 	}
 
 	e2e.Logf("  observed new LeafCertificate %q thumbprint %s issued by %s (signingCertificate %q)",
-		leafAfter.Name, leafAfter.Spec.Thumbprint, leafAfter.Spec.Issuer.Thumbprint, leafAfter.Spec.Issuer.SigningCertificate.Name)
+		leafAfter.Name, leafAfter.Spec.Thumbprint, leafAfter.Status.Issuer.Thumbprint, leafAfter.Status.Issuer.SigningCertificate.Name)
 	e2e.Logf("rotation observation completed successfully")
 }

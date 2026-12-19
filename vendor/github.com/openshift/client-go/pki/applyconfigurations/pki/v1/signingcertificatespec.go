@@ -2,27 +2,26 @@
 
 package v1
 
+import (
+	pkiv1 "github.com/openshift/api/pki/v1"
+)
+
 // SigningCertificateSpecApplyConfiguration represents a declarative configuration of the SigningCertificateSpec type for use
 // with apply.
 //
-// SigningCertificateSpec defines the desired state of a signing certificate.
+// SigningCertificateSpec defines the observed state of a signing certificate.
 type SigningCertificateSpecApplyConfiguration struct {
 	// signingCertificateDefinition is the required reference to the SigningCertDefinition
 	// that defines this signing certificate in the cluster.
 	SigningCertificateDefinition *SigningCertificateDefinitionReferenceApplyConfiguration `json:"signingCertificateDefinition,omitempty"`
-	// algorithm specifies the desired algorithm for the signing certificate.
+	// algorithm specifies the observed algorithm for the signing certificate.
 	// It is optional. When omitted, no algorithm is specified.
 	// When set, must not be empty and must not exceed 256 characters in length.
 	Algorithm *string `json:"algorithm,omitempty"`
 	// thumbprint is the lowercase hexadecimal SHA-256 digest of the DER-encoded certificate.
 	// Must be exactly 64 characters drawn from 0-9 and a-f.
-	// When omitted, there is no certificate in the backing Secret.
-	Thumbprint *string `json:"thumbprint,omitempty"`
-	// issuer is reference to the signing certificate that issued this signing certificate.
-	// issuer is optional.
-	// When omitted, this signing certificate is a self-signed signing certificate.
-	// When present, this signing certificate is an intermediate signing certificate.
-	Issuer *IssuerThumbprintApplyConfiguration `json:"issuer,omitempty"`
+	// thumbprint is required.
+	Thumbprint *pkiv1.SHA256Digest `json:"thumbprint,omitempty"`
 }
 
 // SigningCertificateSpecApplyConfiguration constructs a declarative configuration of the SigningCertificateSpec type for use with
@@ -50,15 +49,7 @@ func (b *SigningCertificateSpecApplyConfiguration) WithAlgorithm(value string) *
 // WithThumbprint sets the Thumbprint field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Thumbprint field is set to the value of the last call.
-func (b *SigningCertificateSpecApplyConfiguration) WithThumbprint(value string) *SigningCertificateSpecApplyConfiguration {
+func (b *SigningCertificateSpecApplyConfiguration) WithThumbprint(value pkiv1.SHA256Digest) *SigningCertificateSpecApplyConfiguration {
 	b.Thumbprint = &value
-	return b
-}
-
-// WithIssuer sets the Issuer field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Issuer field is set to the value of the last call.
-func (b *SigningCertificateSpecApplyConfiguration) WithIssuer(value *IssuerThumbprintApplyConfiguration) *SigningCertificateSpecApplyConfiguration {
-	b.Issuer = value
 	return b
 }

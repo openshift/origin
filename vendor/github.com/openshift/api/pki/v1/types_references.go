@@ -123,3 +123,12 @@ type LeafCertificateDefinitionReference struct {
 	// +required
 	Name string `json:"name,omitempty"`
 }
+
+// SHA256Digest is a lowercase hexadecimal SHA-256 digest identifying PKI material.
+// Certificate thumbprints hash the DER-encoded certificate. Bundle thumbprints
+// use the canonical digest described by CABundleSpec. A thumbprint contains
+// exactly 64 characters drawn from 0-9 and a-f.
+// +kubebuilder:validation:MinLength=64
+// +kubebuilder:validation:MaxLength=64
+// +kubebuilder:validation:XValidation:rule="self.matches('^[0-9a-f]{64}$')",message="must be a lowercase hexadecimal SHA-256 digest: exactly 64 characters drawn from 0-9 and a-f"
+type SHA256Digest string

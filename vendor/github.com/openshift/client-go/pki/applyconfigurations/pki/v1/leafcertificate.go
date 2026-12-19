@@ -22,7 +22,7 @@ type LeafCertificateApplyConfiguration struct {
 	// metadata is the standard object's metadata.
 	// the name will always be LeafCertificateDefinition.name-<.status.nextOrdinal
 	*metav1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`
-	// spec is the required desired configuration of the certificate.
+	// spec is the required observed configuration of the certificate.
 	// spec is immutable.
 	Spec *LeafCertificateSpecApplyConfiguration `json:"spec,omitempty"`
 	// status is the observed state of the certificate.

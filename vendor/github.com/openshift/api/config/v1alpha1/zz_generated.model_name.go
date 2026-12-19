@@ -336,6 +336,11 @@ func (in PKIList) OpenAPIModelName() string {
 }
 
 // OpenAPIModelName returns the OpenAPI model name for this type.
+func (in PKIMLDSAKeyConfig) OpenAPIModelName() string {
+	return "com.github.openshift.api.config.v1alpha1.PKIMLDSAKeyConfig"
+}
+
+// OpenAPIModelName returns the OpenAPI model name for this type.
 func (in PKINamedCertificateConfig) OpenAPIModelName() string {
 	return "com.github.openshift.api.config.v1alpha1.PKINamedCertificateConfig"
 }

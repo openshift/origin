@@ -14,7 +14,7 @@ package v1
 var map_CABundle = map[string]string{
 	"":         "CABundle represents a snapshot of signing certificate references resolved from a CABundleDefinition. Its references identify concrete SigningCertificate objects, including those resolved transitively through other CABundleDefinitions. It can also include user-defined CA certificates from ConfigMaps.\n\nCompatibility level 1: Stable within a major release for a minimum of 12 months or 3 minor releases (whichever is longer).",
 	"metadata": "metadata is the standard object's metadata. the name will always be CABundleDefinition.name-<.status.nextOrdinal>",
-	"spec":     "spec is the required desired configuration of the certificate authority bundle. spec is immutable.",
+	"spec":     "spec is the required observed configuration of the certificate authority bundle. spec is immutable.",
 	"status":   "status is the observed state of the certificate authority bundle. It is optional and, when omitted, no state has been observed yet.",
 }
 
@@ -35,7 +35,7 @@ func (CABundleCertificateSource) SwaggerDoc() map[string]string {
 }
 
 var map_CABundleCertificateThumbprint = map[string]string{
-	"source":     "source is a reference to the canonical source of this certificate. source is optional. When omitted, we don't have a reference for where this thumbprint originated from.",
+	"references": "references is a list of references to the canonical sources of this certificate. references is required.",
 	"thumbprint": "thumbprint is the lowercase hexadecimal SHA-256 digest of the DER-encoded certificate. Must be exactly 64 characters drawn from 0-9 and a-f. thumbprint is required.",
 }
 
@@ -54,7 +54,7 @@ func (CABundleList) SwaggerDoc() map[string]string {
 }
 
 var map_CABundleSpec = map[string]string{
-	"":                       "CABundleSpec defines the desired state of a certificate authority bundle.",
+	"":                       "CABundleSpec defines the observed state of a certificate authority bundle.",
 	"caBundleDefinition":     "caBundleDefinition is the required reference to the CABundleDefinition that defines this ca bundle in the cluster.",
 	"certificateThumbprints": "certificateThumbprints is the set of thumbprints and, optionally, their source that are present within this CA bundle. When set, must have at least 1 entry and must not exceed 64 entries. certificateThumbprints is optional. When omitted, there are not certificates in the bundle.",
 	"thumbprint":             "thumbprint is the canonical lowercase hexadecimal SHA-256 digest of the bundle: the individual lowercase hexadecimal SHA-256 DER certificate thumbprints are deduplicated, sorted lexicographically, joined with \"\n\", and hashed again. This makes the digest insensitive to certificate order and duplicates within the bundle. Must be exactly 64 characters drawn from 0-9 and a-f. When omitted, the CABundle has no thumbprint (i.e no contents).",
@@ -67,6 +67,7 @@ func (CABundleSpec) SwaggerDoc() map[string]string {
 var map_CABundleStatus = map[string]string{
 	"":           "CABundleStatus defines the observed state of a certificate authority bundle.",
 	"conditions": "conditions describe the current state of the certificate authority bundle. It is optional and, when omitted, no conditions have been reported. Each condition type may appear at most once. When specified, must set at least 1 condition and must not exceed 8 conditions.",
+	"sources":    "sources is a mapping of certificateThumbprints to their canonical sources. sources is optional. When omitted, we have not mapped any certificateThumbprints to their canonical source. When a certificateThumbprints entry is missing from this list, that particular thumbprint does not yet have any identified canonical sources.",
 }
 
 func (CABundleStatus) SwaggerDoc() map[string]string {
@@ -119,7 +120,7 @@ func (CABundleDefinitionSpec) SwaggerDoc() map[string]string {
 var map_CABundleDefinitionStatus = map[string]string{
 	"":                    "CABundleDefinitionStatus defines the observed state of a certificate authority bundle definition.",
 	"conditions":          "conditions describe the current state of the certificate authority bundle definition. It is optional and, when omitted, no conditions have been reported. Each condition type may appear at most once. When specified, must set at least 1 condition and must not exceed 8 conditions.",
-	"nextCABundleOrdinal": "nextCABundleOrdinal is the ordinal to use for the next certificate authority bundle. It is optional and defaults to zero when omitted. When specified, must be at least 1.",
+	"nextCABundleOrdinal": "nextCABundleOrdinal is the ordinal to use for the next certificate authority bundle. It is optional and defaults to zero when omitted. When specified, must be at least 1. Must only increase in value.",
 }
 
 func (CABundleDefinitionStatus) SwaggerDoc() map[string]string {
@@ -128,7 +129,7 @@ func (CABundleDefinitionStatus) SwaggerDoc() map[string]string {
 
 var map_IssuerThumbprint = map[string]string{
 	"":                   "IssuerThumbprint is a representation of a signing certificate thumbprint with an optional reference linking the thumbprint to an observed instance of a SigningCertificate.",
-	"signingCertificate": "signingCertificate is a reference to the SigningCertificate that issued the certificate. signingCertificate is optional, and when omitted means that we do not know where the signing certificate that issued the certificate originated from.",
+	"signingCertificate": "signingCertificate is a reference to the SigningCertificate that issued the certificate. signingCertificate is optional. When omitted, there is not yet a SigningCertificate associated with the thumbprint.",
 	"thumbprint":         "thumbprint is the lowercase hexadecimal SHA-256 digest of the DER-encoded signing certificate. Must be exactly 64 characters drawn from 0-9 and a-f. thumbprint is required.",
 }
 
@@ -139,7 +140,7 @@ func (IssuerThumbprint) SwaggerDoc() map[string]string {
 var map_LeafCertificate = map[string]string{
 	"":         "LeafCertificate represents an instance of a leaf certificate.\n\nCompatibility level 1: Stable within a major release for a minimum of 12 months or 3 minor releases (whichever is longer).",
 	"metadata": "metadata is the standard object's metadata. the name will always be LeafCertificateDefinition.name-<.status.nextOrdinal",
-	"spec":     "spec is the required desired configuration of the certificate. spec is immutable.",
+	"spec":     "spec is the required observed configuration of the certificate. spec is immutable.",
 	"status":   "status is the observed state of the certificate. It is optional and, when omitted, no state has been observed yet.",
 }
 
@@ -158,11 +159,10 @@ func (LeafCertificateList) SwaggerDoc() map[string]string {
 }
 
 var map_LeafCertificateSpec = map[string]string{
-	"":                          "LeafCertificateSpec defines the desired state of a certificate.",
+	"":                          "LeafCertificateSpec defines the observed state of a certificate.",
 	"leafCertificateDefinition": "leafCertificateDefinition is the required reference to the LeafCertificateDefinition that defines this leaf certificate in the cluster.",
-	"algorithm":                 "algorithm specifies the desired algorithm for the certificate. It is optional. When omitted, no algorithm is specified. When set, must not be empty and must not exceed 256 characters in length.",
-	"thumbprint":                "thumbprint is the lowercase hexadecimal SHA-256 digest of the DER-encoded certificate. Must be exactly 64 characters drawn from 0-9 and a-f. When omitted, there is no certificate in the backing Secret.",
-	"issuer":                    "issuer is reference to the signing certificate that issued this leaf certificate. issuer is optional. When omitted, we could not determine the issuer for this leaf certificate.",
+	"algorithm":                 "algorithm specifies the observed algorithm for the certificate. It is optional. When omitted, no algorithm is specified. When set, must not be empty and must not exceed 256 characters in length.",
+	"thumbprint":                "thumbprint is the lowercase hexadecimal SHA-256 digest of the DER-encoded certificate. Must be exactly 64 characters drawn from 0-9 and a-f. thumbprint is required.",
 }
 
 func (LeafCertificateSpec) SwaggerDoc() map[string]string {
@@ -172,6 +172,7 @@ func (LeafCertificateSpec) SwaggerDoc() map[string]string {
 var map_LeafCertificateStatus = map[string]string{
 	"":           "LeafCertificateStatus defines the observed state of a certificate.",
 	"conditions": "conditions describe the current state of the certificate. It is optional and, when omitted, no conditions have been reported. Each condition type may appear at most once. When specified, must set at least 1 condition and must not exceed 8 conditions.",
+	"issuer":     "issuer is the verified issuer of this leaf certificate. issuer is optional.",
 }
 
 func (LeafCertificateStatus) SwaggerDoc() map[string]string {
@@ -287,7 +288,7 @@ func (SigningCertificateReference) SwaggerDoc() map[string]string {
 var map_SigningCertificate = map[string]string{
 	"":         "SigningCertificate represents a signing certificate, and the secret for it to be written to.\n\nCompatibility level 1: Stable within a major release for a minimum of 12 months or 3 minor releases (whichever is longer).",
 	"metadata": "metadata is the standard object's metadata. the name will always be SigningCertificateDefinition.name-<SigningCertificateDefinition.status.nextSigningCertificateOrdinal>",
-	"spec":     "spec is the required desired configuration of the signing certificate.",
+	"spec":     "spec is the observed configuration of the signing certificate.",
 	"status":   "status is the observed state of the signing certificate. It is optional and, when omitted, no state has been observed yet.",
 }
 
@@ -306,11 +307,10 @@ func (SigningCertificateList) SwaggerDoc() map[string]string {
 }
 
 var map_SigningCertificateSpec = map[string]string{
-	"":                             "SigningCertificateSpec defines the desired state of a signing certificate.",
+	"":                             "SigningCertificateSpec defines the observed state of a signing certificate.",
 	"signingCertificateDefinition": "signingCertificateDefinition is the required reference to the SigningCertDefinition that defines this signing certificate in the cluster.",
-	"algorithm":                    "algorithm specifies the desired algorithm for the signing certificate. It is optional. When omitted, no algorithm is specified. When set, must not be empty and must not exceed 256 characters in length.",
-	"thumbprint":                   "thumbprint is the lowercase hexadecimal SHA-256 digest of the DER-encoded certificate. Must be exactly 64 characters drawn from 0-9 and a-f. When omitted, there is no certificate in the backing Secret.",
-	"issuer":                       "issuer is reference to the signing certificate that issued this signing certificate. issuer is optional. When omitted, this signing certificate is a self-signed signing certificate. When present, this signing certificate is an intermediate signing certificate.",
+	"algorithm":                    "algorithm specifies the observed algorithm for the signing certificate. It is optional. When omitted, no algorithm is specified. When set, must not be empty and must not exceed 256 characters in length.",
+	"thumbprint":                   "thumbprint is the lowercase hexadecimal SHA-256 digest of the DER-encoded certificate. Must be exactly 64 characters drawn from 0-9 and a-f. thumbprint is required.",
 }
 
 func (SigningCertificateSpec) SwaggerDoc() map[string]string {
@@ -320,6 +320,7 @@ func (SigningCertificateSpec) SwaggerDoc() map[string]string {
 var map_SigningCertificateStatus = map[string]string{
 	"":           "SigningCertStatus defines the observed state of a signing certificate.",
 	"conditions": "conditions describe the current state of the signing certificate. It is optional and, when omitted, no conditions have been reported. Each condition type may appear at most once. When specified, must set at least 1 condition and must not exceed 8 conditions.",
+	"issuer":     "issuer is the verified issuer of this signing certificate. issuer is optional.\n\nSelf-signed signing certificates will never have this field set.",
 }
 
 func (SigningCertificateStatus) SwaggerDoc() map[string]string {
@@ -350,6 +351,7 @@ func (SigningCertificateDefinitionList) SwaggerDoc() map[string]string {
 var map_SigningCertificateDefinitionSpec = map[string]string{
 	"":       "SigningCertificateDefinitionSpec defines the desired state of a signing certificate definition.",
 	"secret": "secret is the required reference to the Secret containing the signing certificate. Both its name and namespace are required.",
+	"issuer": "issuer references the SigningCertificateDefinition whose live signing certificate is expected to issue this signer's certificate. It is optional; when omitted, this signer's certificate is expected to be self-signed, rooting a certificate chain. When present, this signer is an intermediate whose certificate is expected to be issued by the referenced definition's live material. Observed issuance is recorded on SigningCertificate.spec.issuer; controllers verify it matches this declared issuer before regenerating. Rotation orchestrators use these declared edges to resolve rotation scopes, stage rotation fan-out, and detect issuer cycles.",
 }
 
 func (SigningCertificateDefinitionSpec) SwaggerDoc() map[string]string {

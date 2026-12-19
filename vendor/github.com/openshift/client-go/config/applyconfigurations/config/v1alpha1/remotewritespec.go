@@ -72,7 +72,7 @@ type RemoteWriteSpecApplyConfiguration struct {
 	// writeRelabelConfigs is a list of relabeling rules to apply before sending data to the remote endpoint.
 	// When omitted, no relabeling is performed and all metrics are sent as-is.
 	// Minimum of 1 and maximum of 10 relabeling rules can be specified.
-	// Each rule must have a unique name.
+	// Rules are applied in the order they are listed.
 	WriteRelabelConfigs []RelabelConfigApplyConfiguration `json:"writeRelabelConfigs,omitempty"`
 }
 

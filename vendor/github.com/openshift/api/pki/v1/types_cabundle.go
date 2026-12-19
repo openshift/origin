@@ -26,12 +26,12 @@ type CABundle struct {
 	// +optional
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	// spec is the required desired configuration of the certificate authority bundle.
+	// spec is the required observed configuration of the certificate authority bundle.
 	// spec is immutable.
 	// +required
 	// +immutable
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec is immutable"
-	Spec CABundleSpec `json:"spec,omitzero"`
+	Spec *CABundleSpec `json:"spec,omitempty"`
 
 	// status is the observed state of the certificate authority bundle.
 	// It is optional and, when omitted, no state has been observed yet.
@@ -39,12 +39,12 @@ type CABundle struct {
 	Status *CABundleStatus `json:"status,omitempty"`
 }
 
-// CABundleSpec defines the desired state of a certificate authority bundle.
+// CABundleSpec defines the observed state of a certificate authority bundle.
 type CABundleSpec struct {
 	// caBundleDefinition is the required reference to the CABundleDefinition
 	// that defines this ca bundle in the cluster.
 	// +required
-	CABundleDefinition CABundleDefinitionReference `json:"caBundleDefinition,omitzero"`
+	CABundleDefinition *CABundleDefinitionReference `json:"caBundleDefinition,omitempty"`
 	
 	// certificateThumbprints is the set of thumbprints and, optionally,
 	// their source that are present within this CA bundle.
@@ -55,7 +55,7 @@ type CABundleSpec struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +optional
-	CertificateThumbprints []CABundleCertificateThumbprint `json:"certificateThumbprints,omitempty"`
+	CertificateThumbprints []SHA256Digest `json:"certificateThumbprints,omitempty"`
 
 	// thumbprint is the canonical lowercase hexadecimal SHA-256 digest of
 	// the bundle: the individual lowercase hexadecimal SHA-256 DER
@@ -64,29 +64,24 @@ type CABundleSpec struct {
 	// to certificate order and duplicates within the bundle.
 	// Must be exactly 64 characters drawn from 0-9 and a-f.
 	// When omitted, the CABundle has no thumbprint (i.e no contents).
-	// +kubebuilder:validation:MinLength=64
-	// +kubebuilder:validation:MaxLength=64
-	// +kubebuilder:validation:XValidation:rule="self.matches('^[0-9a-f]{64}$')",message="must be a lowercase hexadecimal SHA-256 digest: exactly 64 characters drawn from 0-9 and a-f"
 	// +optional
-	Thumbprint string `json:"thumbprint,omitempty"`
+	Thumbprint SHA256Digest `json:"thumbprint,omitempty"`
 }
 
 type CABundleCertificateThumbprint struct {
-	// source is a reference to the canonical source of this certificate.
-	// source is optional.
-	// When omitted, we don't have a reference for where this thumbprint
-	// originated from.
-	// +optional
-	Source CABundleCertificateSource `json:"source,omitzero"`
+	// references is a list of references to the canonical sources of this certificate.
+	// references is required.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +required
+	References []CABundleCertificateSource `json:"references,omitempty"`
 
 	// thumbprint is the lowercase hexadecimal SHA-256 digest of the DER-encoded certificate.
 	// Must be exactly 64 characters drawn from 0-9 and a-f.
 	// thumbprint is required.
-	// +kubebuilder:validation:MinLength=64
-	// +kubebuilder:validation:MaxLength=64
-	// +kubebuilder:validation:XValidation:rule="self.matches('^[0-9a-f]{64}$')",message="must be a lowercase hexadecimal SHA-256 digest: exactly 64 characters drawn from 0-9 and a-f"
 	// +required
-	Thumbprint string `json:"thumbprint,omitempty"`
+	Thumbprint SHA256Digest `json:"thumbprint,omitempty"`
 }
 
 // CABundleCertificateSource is a discriminated union declaring one upstream trust input
@@ -121,21 +116,21 @@ type CABundleCertificateSource struct {
 	// Required when type is "SigningCertificate", and forbidden otherwise.
 	// +optional
 	// +unionMember
-	SigningCertificate SigningCertificateReference `json:"signingCertificate,omitzero"`
+	SigningCertificate *SigningCertificateReference `json:"signingCertificate,omitempty"`
 
 	// caBundle references a nested, aggregated CABundle whose contents are
 	// coalesced into this bundle.
 	// Required when type is "CABundle", and forbidden otherwise.
 	// +optional
 	// +unionMember
-	CABundle CABundleReference `json:"caBundle,omitzero"`
+	CABundle *CABundleReference `json:"caBundle,omitempty"`
 
 	// configMap references a raw ConfigMap holding unmanaged, user-supplied
 	// CA material that is coalesced into this bundle.
 	// Required when type is "ConfigMap", and forbidden otherwise.
 	// +optional
 	// +unionMember
-	ConfigMap ConfigMapReference `json:"configMap,omitzero"`
+	ConfigMap *ConfigMapReference `json:"configMap,omitempty"`
 }
 
 // CABundleSourceType declares the kind of upstream trust input a CABundle
@@ -172,6 +167,19 @@ type CABundleStatus struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=8
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// sources is a mapping of certificateThumbprints to their canonical sources.
+	// sources is optional.
+	// When omitted, we have not mapped any certificateThumbprints to their
+	// canonical source. When a certificateThumbprints entry is missing from
+	// this list, that particular thumbprint does not yet have any identified
+	// canonical sources.
+	// +optional
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=map
+	// +listMapKey=thumbprint
+	Sources []CABundleCertificateThumbprint `json:"sources,omitempty"`
 }
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object

@@ -24,7 +24,7 @@ type CABundleApplyConfiguration struct {
 	// metadata is the standard object's metadata.
 	// the name will always be CABundleDefinition.name-<.status.nextOrdinal>
 	*metav1.ObjectMetaApplyConfiguration `json:"metadata,omitempty"`
-	// spec is the required desired configuration of the certificate authority bundle.
+	// spec is the required observed configuration of the certificate authority bundle.
 	// spec is immutable.
 	Spec *CABundleSpecApplyConfiguration `json:"spec,omitempty"`
 	// status is the observed state of the certificate authority bundle.

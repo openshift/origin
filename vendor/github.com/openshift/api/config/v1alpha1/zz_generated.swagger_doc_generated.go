@@ -607,7 +607,6 @@ func (RelabelActionConfig) SwaggerDoc() map[string]string {
 
 var map_RelabelConfig = map[string]string{
 	"":             "RelabelConfig represents a relabeling rule.",
-	"name":         "name is a unique identifier for this relabel configuration. Must contain only alphanumeric characters, hyphens, and underscores. Must be between 1 and 63 characters in length.",
 	"sourceLabels": "sourceLabels specifies which label names to extract from each series for this relabeling rule. The values of these labels are joined together using the configured separator, and the resulting string is then matched against the regular expression. If a referenced label does not exist on a series, Prometheus substitutes an empty string. When omitted, the rule operates without extracting source labels (useful for actions like labelmap). Minimum of 1 and maximum of 10 source labels can be specified, each between 1 and 128 characters. Each entry must be unique. Labels beginning with \"__\" (two underscores) are Prometheus internal/meta labels (e.g., __name__, __address__) and are valid in sourceLabels because relabeling reads from them before they are stripped. Using __name__ in sourceLabels is the standard way to filter metrics by name in writeRelabelConfigs. Label names SHOULD start with a letter (a-z, A-Z) or underscore (_), followed by zero or more letters, digits (0-9), or underscores for best compatibility. While Prometheus supports UTF-8 characters in label names (since v3.0.0), using the recommended character set ensures better compatibility with the wider ecosystem (tooling, third-party instrumentation, etc.).",
 	"separator":    "separator is the character sequence used to join source label values. Common examples: \";\", \",\", \"::\", \"|||\". When omitted, this means no opinion and the platform is left to choose a reasonable default, which is subject to change over time. The default value is \";\". Must be between 1 and 5 characters in length when specified.",
 	"regex":        "regex is the regular expression to match against the concatenated source label values. Must be a valid RE2 regular expression (https://github.com/google/re2/wiki/Syntax). When omitted, this means no opinion and the platform is left to choose a reasonable default, which is subject to change over time. The default value is \"(.*)\" to match everything. Must be between 1 and 8192 characters in length when specified.",
@@ -644,7 +643,7 @@ var map_RemoteWriteSpec = map[string]string{
 	"remoteTimeoutSeconds": "remoteTimeoutSeconds defines the timeout in seconds for requests to the remote write endpoint. When omitted, this means no opinion and the platform is left to choose a reasonable default, which is subject to change over time. Minimum value is 1 second. Maximum value is 600 seconds (10 minutes).",
 	"exemplarsMode":        "exemplarsMode controls whether exemplars are sent via remote write. Valid values are \"Send\", \"DoNotSend\" and omitted. When set to \"Send\", Prometheus is configured to store a maximum of 100,000 exemplars in memory and send them with remote write. Note that this setting only applies to user-defined monitoring. It is not applicable to default in-cluster monitoring. When omitted or set to \"DoNotSend\", exemplars are not sent.",
 	"tlsConfig":            "tlsConfig defines TLS authentication settings for the remote write endpoint. When omitted, this means no opinion and the platform is left to choose a reasonable default, which is subject to change over time.",
-	"writeRelabelConfigs":  "writeRelabelConfigs is a list of relabeling rules to apply before sending data to the remote endpoint. When omitted, no relabeling is performed and all metrics are sent as-is. Minimum of 1 and maximum of 10 relabeling rules can be specified. Each rule must have a unique name.",
+	"writeRelabelConfigs":  "writeRelabelConfigs is a list of relabeling rules to apply before sending data to the remote endpoint. When omitted, no relabeling is performed and all metrics are sent as-is. Minimum of 1 and maximum of 10 relabeling rules can be specified. Rules are applied in the order they are listed.",
 }
 
 func (RemoteWriteSpec) SwaggerDoc() map[string]string {
@@ -928,9 +927,10 @@ func (PKIECDSAKeyConfig) SwaggerDoc() map[string]string {
 
 var map_PKIKeyConfig = map[string]string{
 	"":          "PKIKeyConfig specifies cryptographic parameters for key generation.",
-	"algorithm": "algorithm specifies the key generation algorithm. Valid values are \"RSA\" and \"ECDSA\".\n\nWhen set to RSA, the rsa field must be specified and the generated key will be an RSA key with the configured key size.\n\nWhen set to ECDSA, the ecdsa field must be specified and the generated key will be an ECDSA key using the configured elliptic curve.",
+	"algorithm": "algorithm specifies the key generation algorithm. Valid values are \"RSA\" and \"ECDSA\". When the \"ConfigurablePKIWithMLDSA\" gate is enabled, \"MLDSA\" is a valid value as well.\n\nWhen set to RSA, the rsa field must be specified and the generated key will be an RSA key with the configured key size.\n\nWhen set to ECDSA, the ecdsa field must be specified and the generated key will be an ECDSA key using the configured elliptic curve.\n\nWhen set to MLDSA, the mldsa field must be specified. The generated key uses ML-DSA with the configured parameter set.",
 	"rsa":       "rsa specifies RSA key parameters. Required when algorithm is RSA, and forbidden otherwise.",
 	"ecdsa":     "ecdsa specifies ECDSA key parameters. Required when algorithm is ECDSA, and forbidden otherwise.",
+	"mldsa":     "mldsa specifies ML-DSA key parameters. Required when algorithm is MLDSA, and forbidden otherwise.",
 }
 
 func (PKIKeyConfig) SwaggerDoc() map[string]string {
@@ -954,6 +954,15 @@ var map_PKIList = map[string]string{
 
 func (PKIList) SwaggerDoc() map[string]string {
 	return map_PKIList
+}
+
+var map_PKIMLDSAKeyConfig = map[string]string{
+	"":             "PKIMLDSAKeyConfig specifies parameters for ML-DSA key generation.",
+	"parameterSet": "parameterSet selects the ML-DSA parameter set used to generate the key. This field is required. Valid values are \"MLDSA44\", \"MLDSA65\", and \"MLDSA87\".",
+}
+
+func (PKIMLDSAKeyConfig) SwaggerDoc() map[string]string {
+	return map_PKIMLDSAKeyConfig
 }
 
 var map_PKINamedCertificateConfig = map[string]string{

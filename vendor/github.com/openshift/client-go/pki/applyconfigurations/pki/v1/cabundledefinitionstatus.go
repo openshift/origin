@@ -19,6 +19,7 @@ type CABundleDefinitionStatusApplyConfiguration struct {
 	// nextCABundleOrdinal is the ordinal to use for the next certificate authority bundle.
 	// It is optional and defaults to zero when omitted.
 	// When specified, must be at least 1.
+	// Must only increase in value.
 	NextCABundleOrdinal *int64 `json:"nextCABundleOrdinal,omitempty"`
 }
 

@@ -7,10 +7,6 @@ package v1alpha1
 //
 // RelabelConfig represents a relabeling rule.
 type RelabelConfigApplyConfiguration struct {
-	// name is a unique identifier for this relabel configuration.
-	// Must contain only alphanumeric characters, hyphens, and underscores.
-	// Must be between 1 and 63 characters in length.
-	Name *string `json:"name,omitempty"`
 	// sourceLabels specifies which label names to extract from each series for this relabeling rule.
 	// The values of these labels are joined together using the configured separator,
 	// and the resulting string is then matched against the regular expression.
@@ -47,14 +43,6 @@ type RelabelConfigApplyConfiguration struct {
 // apply.
 func RelabelConfig() *RelabelConfigApplyConfiguration {
 	return &RelabelConfigApplyConfiguration{}
-}
-
-// WithName sets the Name field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Name field is set to the value of the last call.
-func (b *RelabelConfigApplyConfiguration) WithName(value string) *RelabelConfigApplyConfiguration {
-	b.Name = &value
-	return b
 }
 
 // WithSourceLabels adds the given value to the SourceLabels field in the declarative configuration

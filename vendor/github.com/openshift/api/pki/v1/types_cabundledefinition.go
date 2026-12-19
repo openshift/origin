@@ -30,7 +30,7 @@ type CABundleDefinition struct {
 
 	// spec is the required desired configuration of the certificate authority bundle definition.
 	// +required
-	Spec CABundleDefinitionSpec `json:"spec,omitzero"`
+	Spec *CABundleDefinitionSpec `json:"spec,omitempty"`
 
 	// status is the observed state of the certificate authority bundle definition.
 	// It is optional and, when omitted, no state has been observed yet.
@@ -43,7 +43,7 @@ type CABundleDefinitionSpec struct {
 	// configMap identifies the canonical backing ConfigMap holding the PEM-encoded CA certificate bundle.
 	// This field is required.
 	// +required
-	ConfigMap ConfigMapReference `json:"configMap,omitzero"`
+	ConfigMap *ConfigMapReference `json:"configMap,omitempty"`
 
 	// sources explicitly declares the upstream trust inputs coalesced into
 	// spec.configMap: SigningCertificateDefinition resources, nested CABundleDefinition
@@ -91,21 +91,21 @@ type CABundleDefinitionSource struct {
 	// Required when type is "SigningCertificateDefinition", and forbidden otherwise.
 	// +optional
 	// +unionMember
-	SigningCertificateDefinition SigningCertificateDefinitionReference `json:"signingCertificateDefinition,omitzero"`
+	SigningCertificateDefinition *SigningCertificateDefinitionReference `json:"signingCertificateDefinition,omitempty"`
 
 	// caBundleDefinition references a nested, aggregated CABundleDefinition whose contents are
 	// coalesced into this bundle.
 	// Required when type is "CABundleDefinition", and forbidden otherwise.
 	// +optional
 	// +unionMember
-	CABundleDefinition CABundleDefinitionReference `json:"caBundleDefinition,omitzero"`
+	CABundleDefinition *CABundleDefinitionReference `json:"caBundleDefinition,omitempty"`
 
 	// configMap references a raw ConfigMap holding unmanaged, user-supplied
 	// CA material that is coalesced into this bundle.
 	// Required when type is "ConfigMap", and forbidden otherwise.
 	// +optional
 	// +unionMember
-	ConfigMap ConfigMapReference `json:"configMap,omitzero"`
+	ConfigMap *ConfigMapReference `json:"configMap,omitempty"`
 }
 
 // CABundleDefinitionSourceType declares the kind of upstream trust input a CABundle
@@ -146,8 +146,10 @@ type CABundleDefinitionStatus struct {
 	// nextCABundleOrdinal is the ordinal to use for the next certificate authority bundle.
 	// It is optional and defaults to zero when omitted.
 	// When specified, must be at least 1.
+	// Must only increase in value.
 	// +optional
 	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:XValidation:rule="self >= oldSelf",message="nextCABundleOrdinal must only increase"
 	NextCABundleOrdinal int64 `json:"nextCABundleOrdinal,omitempty"`
 }
 
