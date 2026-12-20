@@ -14,6 +14,7 @@ type MachineSetStatusApplyConfiguration struct {
 	ReadyReplicas          *int32                                `json:"readyReplicas,omitempty"`
 	AvailableReplicas      *int32                                `json:"availableReplicas,omitempty"`
 	ObservedGeneration     *int64                                `json:"observedGeneration,omitempty"`
+	LabelSelector          *string                               `json:"labelSelector,omitempty"`
 	ErrorReason            *machinev1beta1.MachineSetStatusError `json:"errorReason,omitempty"`
 	ErrorMessage           *string                               `json:"errorMessage,omitempty"`
 	Conditions             []ConditionApplyConfiguration         `json:"conditions,omitempty"`
@@ -64,6 +65,14 @@ func (b *MachineSetStatusApplyConfiguration) WithAvailableReplicas(value int32) 
 // If called multiple times, the ObservedGeneration field is set to the value of the last call.
 func (b *MachineSetStatusApplyConfiguration) WithObservedGeneration(value int64) *MachineSetStatusApplyConfiguration {
 	b.ObservedGeneration = &value
+	return b
+}
+
+// WithLabelSelector sets the LabelSelector field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the LabelSelector field is set to the value of the last call.
+func (b *MachineSetStatusApplyConfiguration) WithLabelSelector(value string) *MachineSetStatusApplyConfiguration {
+	b.LabelSelector = &value
 	return b
 }
 
