@@ -25,10 +25,28 @@ linters:
                 preference: WhenRequired
                 policy: SuggestFix
               omitEmpty:
-                # Ignore missing omitempty so that we can omit the omitempty for discoverability.
-                # Discoverability is for configuration APIs, generally singletons.
-                # Refer to the API conventions for when to use discoverability (not our default stance).
-                policy: Ignore 
+                # This will force omitempty on optional fields.
+                # This is in line with upstream guidance where optional fields should be omitted
+                # from the serialized output unless they are non-zero.
+                policy: SuggestFix
+              omitzero:
+                # This will force omitzero on optional struct fields.
+                # This means they can be omitted correctly and prevents the need for pointers to structs.
+                policy: SuggestFix
+            requiredFields:
+              pointers:
+                # This will force pointers when the field is required, but only when the zero
+                # value is a valid user choice, and has a semantic difference to being omitted (e.g. replicas allows 0).
+                policy: SuggestFix
+              omitempty:
+                # This will force omitempty on required fields.
+                # We do this so that the behaviour of not setting a value for the field is the same between
+                # both structured and unstructured clients.
+                policy: SuggestFix
+              omitzero:
+                # This will force omitzero on required struct fields.
+                # This means they can be omitted correctly and prevents the need for pointers to structs.
+                policy: SuggestFix
             uniqueMarkers:
               customMarkers:
               - identifier: "openshift:validation:FeatureGateAwareEnum"
@@ -55,6 +73,27 @@ linters:
       - third_party$
       - builtin$
       - examples$
+    rules:
+      - linters:
+        - kubeapilinter
+        # ConsoleSpec.Ingress is a legacy optional value struct. Requiring properties would
+        # change the validation of the stable API, so preserve the existing wire behavior.
+        path: '^operator/v1/types_console\.go$'
+        text: '^minlength: field ConsoleSpec\.Ingress type ConsoleIngress must have a minimum properties, add kubebuilder:validation:MinProperties marker$'
+      - linters:
+        - kubeapilinter
+        # ConsoleSpec.Ingress is intentionally a value struct in the stable API; changing
+        # it to a pointer would break existing Go consumers.
+        # The ConsoleSpec. prefix is optional because the kube-api-linter version vendored on
+        # release-4.21 reports this field as "field Ingress" without the struct name.
+        path: '^operator/v1/types_console\.go$'
+        text: '^optionalfields: field (ConsoleSpec\.)?Ingress has a valid zero value \(\{"consoleURL": "", "clientDownloadsURL": ""\}\) and should be a pointer\.$'
+      - linters:
+        - kubeapilinter
+        # Preserve the legacy JSON serialization of ConsoleSpec.Ingress.
+        # The ConsoleSpec. prefix is optional for the same release-4.21 kube-api-linter reason as above.
+        path: '^operator/v1/types_console\.go$'
+        text: '^optionalfields: field (ConsoleSpec\.)?Ingress should have the omitempty tag\.$'
 issues:
   # We have a lot of existing issues.
   # Want to make sure that those adding new fields have an

@@ -436,6 +436,21 @@ spec:
     - testName: '[sig-network-edge][OCPFeatureGate:GatewayAPIController][Feature:Router][apigroup:gateway.networking.k8s.io]
         [OCPFeatureGate:GatewayAPIWithoutOLM] Ensure istiod Deployment contains the
         correct label'
+  - featureGate: GatewayAPIManagementMode
+    tests:
+    - testName: '[sig-network-edge][OCPFeatureGate:GatewayAPIManagementMode][Feature:Router][apigroup:operator.openshift.io][Serial]
+        should block takeover when non-compliant CRDs exist - bundle-version mismatch'
+    - testName: '[sig-network-edge][OCPFeatureGate:GatewayAPIManagementMode][Feature:Router][apigroup:operator.openshift.io][Serial]
+        should block takeover when unknown Gateway API CRDs exist'
+    - testName: '[sig-network-edge][OCPFeatureGate:GatewayAPIManagementMode][Feature:Router][apigroup:operator.openshift.io][Serial]
+        should have default Managed state with CRDs, VAP, and Istio installed'
+    - testName: '[sig-network-edge][OCPFeatureGate:GatewayAPIManagementMode][Feature:Router][apigroup:operator.openshift.io][Serial]
+        should report correct metrics for management mode'
+    - testName: '[sig-network-edge][OCPFeatureGate:GatewayAPIManagementMode][Feature:Router][apigroup:operator.openshift.io][Serial]
+        should transition from Managed to Unmanaged and preserve Gateway resources'
+    - testName: '[sig-network-edge][OCPFeatureGate:GatewayAPIManagementMode][Feature:Router][apigroup:operator.openshift.io][Serial]
+        should transition from Unmanaged to Managed and deploy working Gateway with
+        real workload'
   - featureGate: GatewayAPIWithoutOLM
     tests:
     - testName: '[sig-network-edge][OCPFeatureGate:GatewayAPIController][Feature:Router][apigroup:gateway.networking.k8s.io]
