@@ -15,7 +15,7 @@ type ConsoleSpecApplyConfiguration struct {
 	Providers                      *ConsoleProvidersApplyConfiguration     `json:"providers,omitempty"`
 	Route                          *ConsoleConfigRouteApplyConfiguration   `json:"route,omitempty"`
 	Plugins                        []string                                `json:"plugins,omitempty"`
-	Ingress                        *IngressApplyConfiguration              `json:"ingress,omitempty"`
+	Ingress                        *ConsoleIngressApplyConfiguration       `json:"ingress,omitempty"`
 }
 
 // ConsoleSpecApplyConfiguration constructs a declarative configuration of the ConsoleSpec type for use with
@@ -101,7 +101,7 @@ func (b *ConsoleSpecApplyConfiguration) WithPlugins(values ...string) *ConsoleSp
 // WithIngress sets the Ingress field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Ingress field is set to the value of the last call.
-func (b *ConsoleSpecApplyConfiguration) WithIngress(value *IngressApplyConfiguration) *ConsoleSpecApplyConfiguration {
+func (b *ConsoleSpecApplyConfiguration) WithIngress(value *ConsoleIngressApplyConfiguration) *ConsoleSpecApplyConfiguration {
 	b.Ingress = value
 	return b
 }

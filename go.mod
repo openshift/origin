@@ -59,7 +59,7 @@ require (
 	github.com/onsi/gomega v1.37.0
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/openshift-eng/openshift-tests-extension v0.0.0-20250711173707-dc2a20e5a5f8
-	github.com/openshift/api v0.0.0-20250710004639-926605d3338b
+	github.com/openshift/api v0.0.0-20250811150514-cc869c87a7f0
 	github.com/openshift/apiserver-library-go v0.0.0-20250710132015-f0d44ef6e53b
 	github.com/openshift/build-machinery-go v0.0.0-20250530140348-dc5b2804eeee
 	github.com/openshift/client-go v0.0.0-20250710075018-396b36f983ee
@@ -441,3 +441,11 @@ replace (
 	k8s.io/sample-cli-plugin => github.com/openshift/kubernetes/staging/src/k8s.io/sample-cli-plugin v0.0.0-20250908202209-72a1beec012d
 	k8s.io/sample-controller => github.com/openshift/kubernetes/staging/src/k8s.io/sample-controller v0.0.0-20250908202209-72a1beec012d
 )
+
+// TEMPORARY: Use openshift/api#3254 (release-4.20 operator Ingress v1 API
+// with the GatewayAPIManagementMode feature gate) until it merges. Remove
+// this replace and bump github.com/openshift/api to the merged release-4.20
+// revision before merging.
+replace github.com/openshift/api => github.com/gcs278/api v0.0.0-20261220031940-de1d93f36ba3
+
+replace github.com/openshift/client-go => github.com/gcs278/client-go v0.0.0-20261220033907-6949f3bd8773
