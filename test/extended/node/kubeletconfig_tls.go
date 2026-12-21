@@ -16,16 +16,21 @@ import (
 	"k8s.io/kubernetes/test/e2e/framework"
 )
 
-// This test suite validates that the kubelet TLS configuration can be upgraded
-// from TLS 1.2 to TLS 1.3 via a KubeletConfig resource applied to a custom
-// MachineConfigPool containing a single worker node. Using a custom pool
-// avoids rebooting all workers and makes the test significantly faster.
+// This test suite validates that the kubelet TLS configuration can be changed
+// via a KubeletConfig resource applied to a custom MachineConfigPool containing
+// a single worker node. Using a custom pool avoids rebooting all workers and
+// makes the test significantly faster.
+//
+// The cluster default TLS profile depends on how the cluster was installed
+// (the installer defaults to Modern since CNTRLPLANE-4177, older installs and
+// clusters with tlsProfileType=Intermediate use TLS 1.2), so the test applies
+// whichever profile differs from the node's current default.
 var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] Kubelet TLS configuration",
 	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=kubeletconfig_tls"),
 	func() {
 		var (
 			oc                = exutil.NewCLIWithoutNamespace("node-kubeletconfig-tls")
-			kubeletConfigName = "tls13-kubelet-config"
+			kubeletConfigName = "tls-kubelet-config"
 			testMCPName       = "kubelet-tls-test"
 		)
 
@@ -35,7 +40,7 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] Kubelet TLS confi
 			SkipOnHyperShift(ctx, oc)
 		}
 
-		g.It("should upgrade kubelet TLS from 1.2 to 1.3 on a custom pool [apigroup:machineconfiguration.openshift.io]", func(ctx context.Context) {
+		g.It("should change kubelet TLS min version via KubeletConfig on a custom pool [apigroup:machineconfiguration.openshift.io]", func(ctx context.Context) {
 			skipUnsupportedTopologies(ctx)
 			EnsureNodeResourceNodesReady(ctx, oc, "kubeletconfig_tls")
 
@@ -45,7 +50,7 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] Kubelet TLS confi
 			g.By("Selecting a worker node for testing")
 			testNode, err := GetNodeResource(ctx, oc, "kubeletconfig_tls")
 			o.Expect(err).NotTo(o.HaveOccurred(), "Error getting NodeResource node")
-			framework.Logf("Selected node %s for TLS upgrade test", testNode)
+			framework.Logf("Selected node %s for TLS configuration test", testNode)
 
 			g.By("Checking default TLS configuration")
 			nodeCfg, err := getKubeletConfigFromNode(ctx, oc, testNode)
@@ -53,11 +58,19 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] Kubelet TLS confi
 			defaultTLSVersion := nodeCfg.TLSMinVersion
 			framework.Logf("Default TLS version: %q", defaultTLSVersion)
 
-			if defaultTLSVersion == "VersionTLS13" {
-				framework.Failf("Worker kubelet default is already TLS 1.3; test needs to be updated to validate a different TLS configuration change")
-			}
-			if defaultTLSVersion != "" && defaultTLSVersion != "VersionTLS12" {
-				framework.Failf("Unexpected default TLS version %q, expected VersionTLS12 or empty (cluster default)", defaultTLSVersion)
+			var (
+				targetProfile      configv1.TLSProfileType
+				expectedTLSVersion string
+			)
+			switch defaultTLSVersion {
+			case "", "VersionTLS12":
+				targetProfile = configv1.TLSProfileModernType
+				expectedTLSVersion = "VersionTLS13"
+			case "VersionTLS13":
+				targetProfile = configv1.TLSProfileIntermediateType
+				expectedTLSVersion = "VersionTLS12"
+			default:
+				framework.Failf("Unexpected default TLS version %q, expected VersionTLS12, VersionTLS13, or empty (cluster default)", defaultTLSVersion)
 			}
 
 			// Register cleanup BEFORE MCP creation so it always runs
@@ -73,7 +86,7 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] Kubelet TLS confi
 			mcpConfig, err = CreateCustomMCPForNode(ctx, oc, mcClient, testMCPName, testNode)
 			o.Expect(err).NotTo(o.HaveOccurred(), "Should create custom MCP")
 
-			g.By(fmt.Sprintf("Creating KubeletConfig with Modern TLS profile (TLS 1.3) targeting pool %s", testMCPName))
+			g.By(fmt.Sprintf("Creating KubeletConfig with %s TLS profile (%s) targeting pool %s", targetProfile, expectedTLSVersion, testMCPName))
 			kubeletConfig := &mcfgv1.KubeletConfig{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: kubeletConfigName,
@@ -85,7 +98,7 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] Kubelet TLS confi
 						},
 					},
 					TLSSecurityProfile: &configv1.TLSSecurityProfile{
-						Type: configv1.TLSProfileModernType,
+						Type: targetProfile,
 					},
 				},
 			}
@@ -108,8 +121,7 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] Kubelet TLS confi
 			nodeState := updatedNode.Annotations["machineconfiguration.openshift.io/state"]
 			o.Expect(nodeState).To(o.Equal("Done"), "Node %s is in state %q, expected 'Done'", testNode, nodeState)
 
-			g.By("Verifying TLS version upgraded to 1.3")
-			expectedTLSVersion := "VersionTLS13"
+			g.By(fmt.Sprintf("Verifying TLS version changed to %s", expectedTLSVersion))
 			nodeCfg, err = getKubeletConfigFromNode(ctx, oc, testNode)
 			o.Expect(err).NotTo(o.HaveOccurred(), "Error reading kubelet config from node %s after rollout", testNode)
 			actualTLSVersion := nodeCfg.TLSMinVersion
@@ -117,7 +129,7 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] Kubelet TLS confi
 			o.Expect(actualTLSVersion).To(o.Equal(expectedTLSVersion),
 				"TLS version should be %q, but got %q", expectedTLSVersion, actualTLSVersion)
 
-			framework.Logf("Successfully verified kubelet TLS upgrade from %s to %s on node %s",
+			framework.Logf("Successfully verified kubelet TLS change from %s to %s on node %s",
 				defaultTLSVersion, actualTLSVersion, testNode)
 		})
 	})
