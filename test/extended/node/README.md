@@ -21,7 +21,7 @@ A 3-node worker pool is provisioned at suite start; tests run in parallel via th
 NodeResource scheduler (Parallelism: 3).
 
 - **kubeletconfig_features.go** - Tests applying KubeletConfig to custom machine config pools, requires node reboots
-- **kubeletconfig_tls.go** - Kubelet TLS configuration upgrade from 1.2 to 1.3 on a custom pool
+- **kubeletconfig_tls.go** - Kubelet TLS min version change (1.2 <-> 1.3, based on the cluster default) on a custom pool
 - **kubelet_secret_pulled_images.go** - Tests kubelet credential verification for image pulls (`KubeletEnsureSecretPulledImages` feature gate). Covers multi-tenancy isolation, credential rotation, ImagePullPolicy behavior, credential verification policy, and registry availability scenarios. Requires `TechPreviewNoUpgrade` or `CustomNoUpgrade` FeatureSet.
 - **node_e2e/container_runtime_config.go** - ContainerRuntimeConfig pidsLimit (OCP-45351) and overlaySize (OCP-46313) - Verifies CTRCFG settings are applied via MCO rollout and reflected on nodes \[Disruptive\]
 - **node_sizing.go** - Node sizing auto-sizing reserved CPU configuration
