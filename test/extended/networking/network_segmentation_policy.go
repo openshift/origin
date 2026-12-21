@@ -20,7 +20,7 @@ import (
 	admissionapi "k8s.io/pod-security-admission/api"
 )
 
-var _ = ginkgo.Describe("[sig-network][OCPFeatureGate:NetworkSegmentation][Feature:UserDefinedPrimaryNetworks] Network Policies", func() {
+var _ = ginkgo.Describe("[sig-network][OCPFeatureGate:NetworkSegmentation][Feature:UserDefinedPrimaryNetworks] Network Policies", ginkgo.Label("Feature:UserDefinedPrimaryNetworks", "OCPFeatureGate:NetworkSegmentation", "sig-network"), func() {
 	defer ginkgo.GinkgoRecover()
 
 	// disable automatic namespace creation, we need to add the required UDN label

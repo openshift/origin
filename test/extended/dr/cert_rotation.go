@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-var _ = g.Describe("[sig-etcd][Feature:CertRotation][Suite:openshift/etcd/certrotation] etcd", func() {
+var _ = g.Describe("[sig-etcd][Feature:CertRotation][Suite:openshift/etcd/certrotation] etcd", g.Label("Feature:CertRotation", "sig-etcd"), func() {
 	defer g.GinkgoRecover()
 
 	var deadline time.Time

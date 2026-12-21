@@ -23,7 +23,7 @@ const (
 	kubeletGracePeriod       = 30 * time.Second // Grace period for kubelet to start/stop
 )
 
-var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][OCPFeatureGate:DualReplica][Suite:openshift/two-node][Serial][Slow][Disruptive] Two Node with Fencing cluster", func() {
+var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][OCPFeatureGate:DualReplica][Suite:openshift/two-node][Serial][Slow][Disruptive] Two Node with Fencing cluster", g.Label("Disruptive", "OCPFeatureGate:DualReplica", "Serial", "Slow", "apigroup:config.openshift.io", "sig-etcd"), g.Serial, func() {
 	defer g.GinkgoRecover()
 
 	var (

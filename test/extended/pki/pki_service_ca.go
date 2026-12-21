@@ -26,7 +26,7 @@ import (
 	compat_otp "github.com/openshift/origin/test/extended/util/compat_otp"
 )
 
-var _ = g.Describe("[sig-service-ca][OCPFeatureGate:ConfigurablePKI][Serial][Disruptive][Suite:openshift/pkiconfig] PKI Configuration", g.Ordered, func() {
+var _ = g.Describe("[sig-service-ca][OCPFeatureGate:ConfigurablePKI][Serial][Disruptive][Suite:openshift/pkiconfig] PKI Configuration", g.Label("Disruptive", "OCPFeatureGate:ConfigurablePKI", "Serial", "sig-service-ca"), g.Serial, g.Ordered, func() {
 	oc := exutil.NewCLIWithoutNamespace("service-ca-pki")
 
 	var configClient configclient.Interface
@@ -42,16 +42,16 @@ var _ = g.Describe("[sig-service-ca][OCPFeatureGate:ConfigurablePKI][Serial][Dis
 		})
 	})
 
-	g.It("should validate PKI config and regenerate signing cert [apigroup:config.openshift.io][Skipped:MicroShift]", func(ctx context.Context) {
+	g.It("should validate PKI config and regenerate signing cert [apigroup:config.openshift.io][Skipped:MicroShift]", g.Label("Skipped:MicroShift", "apigroup:config.openshift.io"), func(ctx context.Context) {
 		testServiceCAPKIConfiguration(ctx, oc)
 	})
 })
 
-var _ = g.Describe("[sig-service-ca] Service CA serving certificate management", func() {
+var _ = g.Describe("[sig-service-ca] Service CA serving certificate management", g.Label("sig-service-ca"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLIWithoutNamespace("service-ca-serving-cert")
 
-	g.It("[OTP][OCP-10873] should access app through secure service and regenerate service serving certs when about to expire [APIServer_Disruptive][Slow][ConnectedOnly][Critical]", ote.Informing(), func() {
+	g.It("[OTP][OCP-10873] should access app through secure service and regenerate service serving certs when about to expire [APIServer_Disruptive][Slow][ConnectedOnly][Critical]", g.Label("Slow"), ote.Informing(), func() {
 		var (
 			filename     = "aosqe-pod-for-ping.json"
 			podName      = "hello-pod"
@@ -174,13 +174,13 @@ var _ = g.Describe("[sig-service-ca] Service CA serving certificate management",
 	})
 })
 
-var _ = g.Describe("[sig-service-ca] Service CA certificate validation", func() {
+var _ = g.Describe("[sig-service-ca] Service CA certificate validation", g.Label("sig-service-ca"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLIWithoutNamespace("service-ca-validation")
 
 	// OCP-56934 Post-upgrade: verify the service CA rotation during upgrade did not
 	// issue duplicate CA serials. Run via the openshift/upgrade-validation/post suite.
-	g.It("[OTP][OCP-56934] should verify no duplicate CA serial number errors in openshift-apiserver metrics [PstChkUpgrade][apigroup:config.openshift.io][Suite:openshift/upgrade-validation]", ote.Informing(), func() {
+	g.It("[OTP][OCP-56934] should verify no duplicate CA serial number errors in openshift-apiserver metrics [PstChkUpgrade][apigroup:config.openshift.io][Suite:openshift/upgrade-validation]", g.Label("apigroup:config.openshift.io"), ote.Informing(), func() {
 		g.By("1) Check if it's a MicroShift cluster")
 		isMicroShift, err := exutil.IsMicroShiftCluster(oc.AdminKubeClient())
 		o.Expect(err).NotTo(o.HaveOccurred())

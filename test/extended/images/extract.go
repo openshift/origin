@@ -23,7 +23,7 @@ import (
 	"github.com/openshift/origin/test/extended/util/image"
 )
 
-var _ = g.Describe("[sig-imageregistry][Feature:ImageExtract] Image extract", func() {
+var _ = g.Describe("[sig-imageregistry][Feature:ImageExtract] Image extract", g.Label("Feature:ImageExtract", "sig-imageregistry"), func() {
 	defer g.GinkgoRecover()
 
 	var oc *exutil.CLI
@@ -37,7 +37,7 @@ var _ = g.Describe("[sig-imageregistry][Feature:ImageExtract] Image extract", fu
 
 	oc = exutil.NewCLIWithPodSecurityLevel("image-extract", admissionapi.LevelBaseline)
 
-	g.It("should extract content from an image [apigroup:image.openshift.io]", func() {
+	g.It("should extract content from an image [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 		hasImageRegistry, err := exutil.IsCapabilityEnabled(oc, configv1.ClusterVersionCapabilityImageRegistry)
 		o.Expect(err).NotTo(o.HaveOccurred())
 		is, err := oc.ImageClient().ImageV1().ImageStreams("openshift").Get(context.Background(), "tools", metav1.GetOptions{})

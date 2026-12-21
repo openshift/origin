@@ -119,7 +119,7 @@ type response struct {
 	Responses []string `json:"responses"`
 }
 
-var _ = g.Describe("[sig-network][OCPFeatureGate:RouteAdvertisements][Feature:RouteAdvertisements][apigroup:operator.openshift.io]", func() {
+var _ = g.Describe("[sig-network][OCPFeatureGate:RouteAdvertisements][Feature:RouteAdvertisements][apigroup:operator.openshift.io]", g.Label("Feature:RouteAdvertisements", "OCPFeatureGate:RouteAdvertisements", "apigroup:operator.openshift.io", "sig-network"), func() {
 	oc := exutil.NewCLIWithPodSecurityLevel(bgpNamespacePrefix, admissionapi.LevelPrivileged)
 	InOVNKubernetesContext(func() {
 		var (
@@ -224,7 +224,7 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:RouteAdvertisements][Feature:Ro
 			}
 		})
 
-		g.Context("[PodNetwork] Advertising the default network [apigroup:user.openshift.io][apigroup:security.openshift.io]", func() {
+		g.Context("[PodNetwork] Advertising the default network [apigroup:user.openshift.io][apigroup:security.openshift.io]", g.Label("apigroup:security.openshift.io", "apigroup:user.openshift.io"), func() {
 			g.BeforeEach(func() {
 				g.By("Setup packet sniffer at nodes")
 				var err error
@@ -288,7 +288,7 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:RouteAdvertisements][Feature:Ro
 			})
 		})
 
-		g.Describe("[PodNetwork] Advertising a cluster user defined network [apigroup:user.openshift.io][apigroup:security.openshift.io]", func() {
+		g.Describe("[PodNetwork] Advertising a cluster user defined network [apigroup:user.openshift.io][apigroup:security.openshift.io]", g.Label("apigroup:security.openshift.io", "apigroup:user.openshift.io"), func() {
 			var testCUDNName, testTargetVRF, testCUDNTopology, testSnifferInterface string
 			var userDefinedNetworkIPv4Subnet, userDefinedNetworkIPv6Subnet string
 			var cleanup func()
@@ -556,7 +556,7 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:RouteAdvertisements][Feature:Ro
 			})
 		})
 
-		g.Describe("[EgressIP] Advertising EgressIP [apigroup:user.openshift.io][apigroup:security.openshift.io]", func() {
+		g.Describe("[EgressIP] Advertising EgressIP [apigroup:user.openshift.io][apigroup:security.openshift.io]", g.Label("apigroup:security.openshift.io", "apigroup:user.openshift.io"), func() {
 			var err error
 			var egressIPYamlPath, egressIPObjectName string
 			var egressIPSet, newEgressIPSet map[string]string
@@ -601,7 +601,7 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:RouteAdvertisements][Feature:Ro
 					waitForGeneratedFrrConfigurations(oc, "default", workerNodesOrderedNames)
 				})
 
-				g.DescribeTable("Pods should have the assigned EgressIPs and EgressIPs can be created, updated and deleted [apigroup:route.openshift.io]",
+				g.DescribeTable("Pods should have the assigned EgressIPs and EgressIPs can be created, updated and deleted [apigroup:route.openshift.io]", g.Label("apigroup:route.openshift.io"),
 					func(ipFamily IPFamily, externalIP string) {
 						if clusterIPFamily != ipFamily && clusterIPFamily != DualStack {
 							skipper.Skipf("Skipping test for IPFamily: %s", ipFamily)
@@ -741,7 +741,7 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:RouteAdvertisements][Feature:Ro
 						cleanup()
 					})
 
-					g.DescribeTable("UDN pods should have the assigned EgressIPs and EgressIPs can be created, updated and deleted [apigroup:route.openshift.io]",
+					g.DescribeTable("UDN pods should have the assigned EgressIPs and EgressIPs can be created, updated and deleted [apigroup:route.openshift.io]", g.Label("apigroup:route.openshift.io"),
 						func(ipFamily IPFamily, externalIP string) {
 							if clusterIPFamily != ipFamily && clusterIPFamily != DualStack {
 								skipper.Skipf("Skipping test for IPFamily: %s", ipFamily)

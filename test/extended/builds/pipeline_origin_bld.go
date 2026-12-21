@@ -16,7 +16,7 @@ import (
 
 // TODO: Remove this test if/when the JenkinsPipeline build strategy is removed.
 // JenkinsPipeline builds have been deprecated since OCP 4.3.
-var _ = g.Describe("[sig-builds][Feature:JenkinsRHELImagesOnly][Feature:Jenkins][Feature:Builds][sig-devex][Slow] openshift pipeline build", func() {
+var _ = g.Describe("[sig-builds][Feature:JenkinsRHELImagesOnly][Feature:Jenkins][Feature:Builds][sig-devex][Slow] openshift pipeline build", g.Label("Feature:Builds", "Feature:Jenkins", "Feature:JenkinsRHELImagesOnly", "Slow", "sig-builds", "sig-devex"), func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -119,7 +119,7 @@ var _ = g.Describe("[sig-builds][Feature:JenkinsRHELImagesOnly][Feature:Jenkins]
 				o.Expect(err).NotTo(o.HaveOccurred(), "error creating the imagestream for Jenkins")
 			})
 
-			g.It("using a jenkins instance launched with the ephemeral template [apigroup:build.openshift.io]", func() {
+			g.It("using a jenkins instance launched with the ephemeral template [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 				defer cleanup()
 				setupJenkins()
 

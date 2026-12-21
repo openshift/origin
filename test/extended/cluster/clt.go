@@ -16,7 +16,7 @@ const (
 	channelSize        int = 1024
 )
 
-var _ = g.Describe("[sig-scalability][Feature:Performance][Serial][Slow] Load cluster", func() {
+var _ = g.Describe("[sig-scalability][Feature:Performance][Serial][Slow] Load cluster", g.Label("Feature:Performance", "Serial", "Slow", "sig-scalability"), g.Serial, func() {
 	defer g.GinkgoRecover()
 	var oc = exutil.NewCLIWithoutNamespace("cl")
 

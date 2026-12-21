@@ -20,12 +20,12 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-auth][Feature:SecurityPenetration] ", func() {
+var _ = g.Describe("[sig-auth][Feature:SecurityPenetration] ", g.Label("Feature:SecurityPenetration", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLIWithoutNamespace("security-penetration")
 
 	// CNF-18378: Check For Plain Text Passwords
-	g.It("TestNoPasswordExposedInLogFiles [apigroup:config.openshift.io]", ote.Informing(), func() {
+	g.It("TestNoPasswordExposedInLogFiles [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), ote.Informing(), func() {
 		skipIfNotBaremetal(oc)
 		ctx := context.Background()
 
@@ -83,7 +83,7 @@ var _ = g.Describe("[sig-auth][Feature:SecurityPenetration] ", func() {
 
 	// CNF-22599: Combined NRHO Security Penetration Tests
 	g.Describe("Security Penetration Tests", func() {
-		g.It("TestNoSSHKeysInUnexpectedSecrets [apigroup:security.openshift.io]", ote.Informing(), func() {
+		g.It("TestNoSSHKeysInUnexpectedSecrets [apigroup:security.openshift.io]", g.Label("apigroup:security.openshift.io"), ote.Informing(), func() {
 			skipIfNotBaremetal(oc)
 			ctx := context.Background()
 			unexpectedSecretCount := countSecretsContainingSSHKeys(ctx, oc)
@@ -110,7 +110,7 @@ var _ = g.Describe("[sig-auth][Feature:SecurityPenetration] ", func() {
 				fmt.Sprintf("Unexpected sudoers files found: %v", unexpectedSudoers))
 		})
 
-		g.It("TestEtcdBackupEncryptionAndRestriction [apigroup:config.openshift.io][apigroup:operator.openshift.io]", ote.Informing(), func() {
+		g.It("TestEtcdBackupEncryptionAndRestriction [apigroup:config.openshift.io][apigroup:operator.openshift.io]", g.Label("apigroup:config.openshift.io", "apigroup:operator.openshift.io"), ote.Informing(), func() {
 			skipIfNotBaremetal(oc)
 			ctx := context.Background()
 			verifyEtcdEncryptionAtRest(ctx, oc)
@@ -142,7 +142,7 @@ var _ = g.Describe("[sig-auth][Feature:SecurityPenetration] ", func() {
 			o.Expect(allCriticalFiles).To(o.BeEmpty(),
 				fmt.Sprintf("Critical etcd files are world-readable: %v", allCriticalFiles))
 		})
-		g.It("TestAllRoutesUseTLS [apigroup:route.openshift.io]", ote.Informing(), func() {
+		g.It("TestAllRoutesUseTLS [apigroup:route.openshift.io]", g.Label("apigroup:route.openshift.io"), ote.Informing(), func() {
 			skipIfNotBaremetal(oc)
 			ctx := context.Background()
 			routesWithoutTLSCount := countRoutesWithoutTLS(ctx, oc)
@@ -150,7 +150,7 @@ var _ = g.Describe("[sig-auth][Feature:SecurityPenetration] ", func() {
 				fmt.Sprintf("Found %d route(s) without TLS (details redacted for security)", routesWithoutTLSCount))
 		})
 
-		g.It("TestEtcdDirectoryPermissions [apigroup:operator.openshift.io]", ote.Informing(), func() {
+		g.It("TestEtcdDirectoryPermissions [apigroup:operator.openshift.io]", g.Label("apigroup:operator.openshift.io"), ote.Informing(), func() {
 			skipIfNotBaremetal(oc)
 			ctx := context.Background()
 
@@ -182,7 +182,7 @@ var _ = g.Describe("[sig-auth][Feature:SecurityPenetration] ", func() {
 				fmt.Sprintf("Etcd data directory permission issues: %v", allProblems))
 		})
 
-		g.It("TestSecurityToolingInstalled [apigroup:operators.coreos.com]", ote.Informing(), func() {
+		g.It("TestSecurityToolingInstalled [apigroup:operators.coreos.com]", g.Label("apigroup:operators.coreos.com"), ote.Informing(), func() {
 			skipIfNotBaremetal(oc)
 			ctx := context.Background()
 			foundOperators := checkSecurityOperators(ctx, oc)
@@ -208,7 +208,7 @@ var _ = g.Describe("[sig-auth][Feature:SecurityPenetration] ", func() {
 			o.Expect(rulesCount).To(o.BeNumerically(">", 0), "No Prometheus rules found")
 		})
 
-		g.It("TestNetworkTrafficEncrypted [apigroup:operator.openshift.io]", ote.Informing(), func() {
+		g.It("TestNetworkTrafficEncrypted [apigroup:operator.openshift.io]", g.Label("apigroup:operator.openshift.io"), ote.Informing(), func() {
 			skipIfNotBaremetal(oc)
 			ctx := context.Background()
 			etcdUsesTLS, err := verifyEtcdUsesTLS(ctx, oc)
@@ -225,7 +225,7 @@ var _ = g.Describe("[sig-auth][Feature:SecurityPenetration] ", func() {
 				fmt.Sprintf("Found %d database pod(s) - verify credentials use Secrets (details redacted for security)", dbPodCount))
 		})
 
-		g.It("TestNoUnexpectedClusterAdminServiceAccounts [apigroup:rbac.authorization.k8s.io]", ote.Informing(), func() {
+		g.It("TestNoUnexpectedClusterAdminServiceAccounts [apigroup:rbac.authorization.k8s.io]", g.Label("apigroup:rbac.authorization.k8s.io"), ote.Informing(), func() {
 			skipIfNotBaremetal(oc)
 			ctx := context.Background()
 			bindingCount := countClusterAdminServiceAccountBindings(ctx, oc)
@@ -243,7 +243,7 @@ var _ = g.Describe("[sig-auth][Feature:SecurityPenetration] ", func() {
 				fmt.Sprintf("Found %d NFS PersistentVolume(s) - verify root_squash is enabled on NFS servers (details redacted for security)", nfsPVCount))
 		})
 
-		g.It("TestContainerRegistryAuthentication [apigroup:config.openshift.io]", ote.Informing(), func() {
+		g.It("TestContainerRegistryAuthentication [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), ote.Informing(), func() {
 			skipIfNotBaremetal(oc)
 			ctx := context.Background()
 			insecureRegistryCount, err := countInsecureRegistries(ctx, oc)

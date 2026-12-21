@@ -21,7 +21,7 @@ import (
 	"github.com/openshift/origin/test/extended/util/image"
 )
 
-var _ = g.Describe("[sig-builds][Feature:Builds] Multi-stage image builds", func() {
+var _ = g.Describe("[sig-builds][Feature:Builds] Multi-stage image builds", g.Label("Feature:Builds", "sig-builds"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc             = exutil.NewCLIWithPodSecurityLevel("build-multistage", admissionapi.LevelBaseline)
@@ -43,7 +43,7 @@ COPY --from=%[2]s /bin/wget /test/
 		}
 	})
 
-	g.It("should succeed [apigroup:build.openshift.io]", func() {
+	g.It("should succeed [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 		g.By("creating a build directly")
 		registryURL, err := eximages.GetDockerRegistryURL(oc)
 		o.Expect(err).NotTo(o.HaveOccurred())

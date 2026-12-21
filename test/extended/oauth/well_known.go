@@ -18,7 +18,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-auth][Feature:OAuthServer] well-known endpoint", func() {
+var _ = g.Describe("[sig-auth][Feature:OAuthServer] well-known endpoint", g.Label("Feature:OAuthServer", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc             = exutil.NewCLI("oauth-well-known")
@@ -26,7 +26,7 @@ var _ = g.Describe("[sig-auth][Feature:OAuthServer] well-known endpoint", func()
 		oauthNamespace = "openshift-authentication"
 	)
 
-	g.It("should be reachable [apigroup:route.openshift.io] [apigroup:oauth.openshift.io]", func() {
+	g.It("should be reachable [apigroup:route.openshift.io] [apigroup:oauth.openshift.io]", g.Label("apigroup:oauth.openshift.io", "apigroup:route.openshift.io"), func() {
 		metadataJSON, err := oc.Run("get").Args("--raw", "/.well-known/oauth-authorization-server").Output()
 		o.Expect(err).NotTo(o.HaveOccurred())
 

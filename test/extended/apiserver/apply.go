@@ -31,7 +31,7 @@ import (
 
 const NamespaceReplaceHereTag = "{REPLACE_WITH_NAMESPACE_HERE}"
 
-var _ = g.Describe("[sig-api-machinery][Feature:ServerSideApply] Server-Side Apply", func() {
+var _ = g.Describe("[sig-api-machinery][Feature:ServerSideApply] Server-Side Apply", g.Label("Feature:ServerSideApply", "sig-api-machinery"), func() {
 	var (
 		// mapper is used to translate the gvr provided by etcd
 		// storage data to the gvk required to create correct resource
@@ -66,7 +66,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:ServerSideApply] Server-Side App
 			continue
 		}
 
-		g.It(fmt.Sprintf("should work for %s [apigroup:%s]", gvr, gvr.Group), func() {
+		g.It(fmt.Sprintf("should work for %s [apigroup:%s]", gvr, gvr.Group), g.Label("apigroup:"+gvr.Group), func() {
 			// create the testing namespace
 			testNamespace := oc.SetupProject()
 

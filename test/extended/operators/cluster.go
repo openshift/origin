@@ -19,7 +19,7 @@ import (
 	e2e "k8s.io/kubernetes/test/e2e/framework"
 )
 
-var _ = g.Describe("[sig-storage] Managed cluster should", func() {
+var _ = g.Describe("[sig-storage] Managed cluster should", g.Label("sig-storage"), func() {
 	defer g.GinkgoRecover()
 
 	g.It("have no crashlooping recycler pods over four minutes", func() {

@@ -34,8 +34,8 @@ func init() {
 		err = fmt.Errorf("no supported target matches control-plane=%s infrastructure=%s node counts=%+v", target.Topology.ControlPlaneTopology, target.Topology.InfrastructureTopology, target.nodeCounts)
 	}
 	if err != nil {
-		registerTargetError("openshift/topology-transitions/preflight", "45m", "", err)
-		registerTargetError("openshift/topology-transitions", "195m", "[Disruptive]", err)
+		registerTargetError("openshift/topology-transitions/preflight", "45m", "", nil, err)
+		registerTargetError("openshift/topology-transitions", "195m", "[Disruptive]", []string{"Disruptive"}, err)
 		return
 	}
 
@@ -43,8 +43,8 @@ func init() {
 	registerTransitionTest(target)
 }
 
-func registerTargetError(suite, timeout, extraTags string, err error) {
-	g.Describe(suiteTags+"[Suite:"+suite+"]"+extraTags+" transition target configuration", func() {
+func registerTargetError(suite, timeout, extraTags string, extraLabels []string, err error) {
+	g.Describe(suiteTags+"[Suite:"+suite+"]"+extraTags+" transition target configuration", g.Label("OCPFeatureGate:MutableTopology", "Serial", "sig-etcd", "sig-node"), g.Label(extraLabels...), g.Serial, func() {
 		g.It("requires valid configuration [Timeout:"+timeout+"]", func() {
 			o.Expect(err).NotTo(o.HaveOccurred(), "transition target configuration is invalid: %v", err)
 		})
@@ -83,10 +83,10 @@ func waitForEvaluation(ctx context.Context, oc *exutil.CLI, definition *transiti
 }
 
 func registerPreflightTest(target transitionTarget) {
-	g.Describe(suiteTags+"[Suite:openshift/topology-transitions/preflight] Topology transition preflight", func() {
+	g.Describe(suiteTags+"[Suite:openshift/topology-transitions/preflight] Topology transition preflight", g.Label("OCPFeatureGate:MutableTopology", "Serial", "sig-etcd", "sig-node"), g.Serial, func() {
 		oc := exutil.NewCLIWithoutNamespace("topology-transitions-preflight").AsAdmin()
 
-		g.It("reports the expected preflight checks [Timeout:45m][apigroup:config.openshift.io][apigroup:operator.openshift.io]", func(ctx context.Context) {
+		g.It("reports the expected preflight checks [Timeout:45m][apigroup:config.openshift.io][apigroup:operator.openshift.io]", g.Label("apigroup:config.openshift.io", "apigroup:operator.openshift.io"), func(ctx context.Context) {
 			definition, before := selectTransitionForCluster(ctx, oc, target)
 
 			g.By("checking the source node counts for " + definition.Name)
@@ -106,10 +106,10 @@ func registerPreflightTest(target transitionTarget) {
 }
 
 func registerTransitionTest(target transitionTarget) {
-	g.Describe(suiteTags+"[Suite:openshift/topology-transitions][Disruptive] Topology transition", func() {
+	g.Describe(suiteTags+"[Suite:openshift/topology-transitions][Disruptive] Topology transition", g.Label("Disruptive", "OCPFeatureGate:MutableTopology", "Serial", "sig-etcd", "sig-node"), g.Serial, func() {
 		oc := exutil.NewCLI("topology-transitions").AsAdmin()
 
-		g.It("completes the configured topology transition [Timeout:195m][apigroup:config.openshift.io][apigroup:operator.openshift.io]", func(ctx context.Context) {
+		g.It("completes the configured topology transition [Timeout:195m][apigroup:config.openshift.io][apigroup:operator.openshift.io]", g.Label("apigroup:config.openshift.io", "apigroup:operator.openshift.io"), func(ctx context.Context) {
 			definition, _ := selectTransitionForCluster(ctx, oc, target)
 
 			g.By("checking the exact target node counts before the transition")

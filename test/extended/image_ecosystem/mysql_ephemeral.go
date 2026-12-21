@@ -9,7 +9,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-devex][Feature:ImageEcosystem][mysql][Slow] openshift mysql image", func() {
+var _ = g.Describe("[sig-devex][Feature:ImageEcosystem][mysql][Slow] openshift mysql image", g.Label("Feature:ImageEcosystem", "Slow", "sig-devex"), func() {
 	defer g.GinkgoRecover()
 	var (
 		templatePath = "mysql-ephemeral"
@@ -29,7 +29,7 @@ var _ = g.Describe("[sig-devex][Feature:ImageEcosystem][mysql][Slow] openshift m
 		})
 
 		g.Describe("Creating from a template", func() {
-			g.It(fmt.Sprintf("should instantiate the template [apigroup:apps.openshift.io]"), func() {
+			g.It(fmt.Sprintf("should instantiate the template [apigroup:apps.openshift.io]"), g.Label("apigroup:apps.openshift.io"), func() {
 
 				g.By(fmt.Sprintf("calling oc process %q", templatePath))
 				configFile, err := oc.Run("process").Args("openshift//" + templatePath).OutputToFile("config.json")

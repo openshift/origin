@@ -7,13 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
-	"github.com/onsi/ginkgo/v2/types"
 	exutil "github.com/openshift/origin/test/extended/util"
 
 	kapiv1 "k8s.io/api/core/v1"
@@ -139,11 +136,6 @@ func AnnotateTestSuite() {
 		os.Exit(1)
 	}
 
-	// currently no need them for qe. if it is needed, need to take different method to implement it in pkg/test/ginkgo/test.go
-	// testRenamer := newGinkgoTestRenamerFromGlobals(e2e.TestContext.Provider, getNetworkSkips())
-
-	// ginkgo.GetSuite().BuildTree()
-	// ginkgo.GetSuite().WalkTests(testRenamer.maybeRenameTest)
 }
 
 // PreDetermineExternalOIDCCluster checks if the cluster is using external OIDC preflight to avoid to check it everytime.
@@ -284,131 +276,6 @@ func kubectlCmd(args ...string) *exec.Cmd {
 
 	//caller will invoke this and wait on it.
 	return cmd
-}
-
-func getNetworkSkips() []string {
-	out, err := kubectlCmd("get", "network.operator.openshift.io", "cluster", "--template", "{{.spec.defaultNetwork.type}}{{if .spec.defaultNetwork.openshiftSDNConfig}} {{.spec.defaultNetwork.type}}/{{.spec.defaultNetwork.openshiftSDNConfig.mode}}{{end}}").CombinedOutput()
-	if err != nil {
-		e2e.Logf("Could not get network operator configuration: not adding any plugin-specific skips.")
-		return nil
-	}
-	return strings.Split(string(out), " ")
-}
-
-func newGinkgoTestRenamerFromGlobals(provider string, networkSkips []string) *ginkgoTestRenamer {
-	var allLabels []string
-	matches := make(map[string]*regexp.Regexp)
-	stringMatches := make(map[string][]string)
-	excludes := make(map[string]*regexp.Regexp)
-
-	for label, items := range testMaps {
-		sort.Strings(items)
-		allLabels = append(allLabels, label)
-		var remain []string
-		for _, item := range items {
-			re := regexp.MustCompile(item)
-			if p, ok := re.LiteralPrefix(); ok {
-				stringMatches[label] = append(stringMatches[label], p)
-			} else {
-				remain = append(remain, item)
-			}
-		}
-		if len(remain) > 0 {
-			matches[label] = regexp.MustCompile(strings.Join(remain, `|`))
-		}
-	}
-	for label, items := range labelExcludes {
-		sort.Strings(items)
-		excludes[label] = regexp.MustCompile(strings.Join(items, `|`))
-	}
-	sort.Strings(allLabels)
-
-	if provider != "" {
-		excludedTests = append(excludedTests, fmt.Sprintf(`\[Skipped:%s\]`, provider))
-	}
-	for _, network := range networkSkips {
-		excludedTests = append(excludedTests, fmt.Sprintf(`\[Skipped:Network/%s\]`, network))
-	}
-	klog.V(4).Infof("openshift-tests-private excluded test regex is %q", strings.Join(excludedTests, `|`))
-	excludedTestsFilter := regexp.MustCompile(strings.Join(excludedTests, `|`))
-
-	return &ginkgoTestRenamer{
-		allLabels:     allLabels,
-		stringMatches: stringMatches,
-		matches:       matches,
-		excludes:      excludes,
-
-		excludedTestsFilter: excludedTestsFilter,
-	}
-}
-
-type ginkgoTestRenamer struct {
-	allLabels     []string
-	stringMatches map[string][]string
-	matches       map[string]*regexp.Regexp
-	excludes      map[string]*regexp.Regexp
-
-	excludedTestsFilter *regexp.Regexp
-}
-
-func (r *ginkgoTestRenamer) maybeRenameTest(name string, node types.TestSpec) {
-	labels := ""
-	for {
-		count := 0
-		for _, label := range r.allLabels {
-			if strings.Contains(name, label) {
-				continue
-			}
-
-			var hasLabel bool
-			for _, segment := range r.stringMatches[label] {
-				hasLabel = strings.Contains(name, segment)
-				if hasLabel {
-					break
-				}
-			}
-			if !hasLabel {
-				if re := r.matches[label]; re != nil {
-					hasLabel = r.matches[label].MatchString(name)
-				}
-			}
-
-			if hasLabel {
-				// TODO: remove when we no longer need it
-				if re, ok := r.excludes[label]; ok && re.MatchString(name) {
-					continue
-				}
-				count++
-				labels += " " + label
-				name += " " + label
-			}
-		}
-		if count == 0 {
-			break
-		}
-	}
-
-	// if !r.excludedTestsFilter.MatchString(name) {
-	// 	isSerial := strings.Contains(name, "[Serial]")
-	// 	isConformance := strings.Contains(name, "[Conformance]")
-	// 	switch {
-	// 	case isSerial && isConformance:
-	// 		node.SetText(node.Text() + " [Suite:openshift/conformance/serial/minimal]")
-	// 	case isSerial:
-	// 		node.SetText(node.Text() + " [Suite:openshift/conformance/serial]")
-	// 	case isConformance:
-	// 		node.SetText(node.Text() + " [Suite:openshift/conformance/parallel/minimal]")
-	// 	default:
-	// 		node.SetText(node.Text() + " [Suite:openshift/conformance/parallel]")
-	// 	}
-	// }
-	// if strings.Contains(node.CodeLocation().FileName, "/origin/test/") && !strings.Contains(node.Text(), "[Suite:openshift") {
-	// 	node.SetText(node.Text() + " [Suite:openshift]")
-	// }
-	// if strings.Contains(node.CodeLocation().FileName, "/kubernetes/test/e2e/") {
-	// 	node.SetText(node.Text() + " [Suite:k8s]")
-	// }
-	// node.SetText(node.Text() + labels)
 }
 
 // ProwGCPSetup makes sure certain required env vars are available in the case

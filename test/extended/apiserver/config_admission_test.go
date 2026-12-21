@@ -16,7 +16,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-api-machinery][Feature:APIServer]", func() {
+var _ = g.Describe("[sig-api-machinery][Feature:APIServer]", g.Label("Feature:APIServer", "sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLI("apiserver")

@@ -20,7 +20,7 @@ const (
 	expectedAttachTimeSeconds = 120
 )
 
-var _ = g.Describe("[sig-storage][Late] Metrics", func() {
+var _ = g.Describe("[sig-storage][Late] Metrics", g.Label("Late", "sig-storage"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc = exutil.NewCLIWithoutNamespace("prometheus")

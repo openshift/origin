@@ -14,7 +14,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-builds][Feature:Builds] remove all builds when build configuration is removed", func() {
+var _ = g.Describe("[sig-builds][Feature:Builds] remove all builds when build configuration is removed", g.Label("Feature:Builds", "sig-builds"), func() {
 	defer g.GinkgoRecover()
 	var (
 		buildFixture = exutil.FixturePath("testdata", "builds", "test-build.yaml")
@@ -40,7 +40,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds] remove all builds when build co
 		})
 
 		g.Describe("oc delete buildconfig", func() {
-			g.It("should start builds and delete the buildconfig [apigroup:build.openshift.io]", func() {
+			g.It("should start builds and delete the buildconfig [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 				var (
 					err    error
 					builds [4]string

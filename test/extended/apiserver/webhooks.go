@@ -24,7 +24,7 @@ import (
 	e2e "k8s.io/kubernetes/test/e2e/framework"
 )
 
-var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:Webhooks]", func() {
+var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:Webhooks]", g.Label("Feature:APIServer", "Feature:Webhooks", "sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("apiserver-webhooks")
@@ -145,7 +145,7 @@ EOF`, serverconf)
 		compat_otp.AssertWaitPollNoErr(opaPodsReadyErr, "OPA deployment not ready")
 	}
 
-	g.It("[OTP][OCP-55494] When using webhooks fails to rollout latest deploymentconfig [APIServer_Disruptive][Disruptive][apigroup:apps.openshift.io]",
+	g.It("[OTP][OCP-55494] When using webhooks fails to rollout latest deploymentconfig [APIServer_Disruptive][Disruptive][apigroup:apps.openshift.io]", g.Label("Disruptive", "apigroup:apps.openshift.io"),
 		ote.Informing(), func() {
 			randomStr := compat_otp.GetRandomString()
 			dcpolicyrepo := tmpdir + "/dc-policy.repo"
@@ -201,7 +201,7 @@ EOF`, dcpolicyrepo)
 			compat_otp.AssertWaitPollNoErr(waiterrRollout, "deploymentconfig not rolled out with new policy")
 		})
 
-	g.It("[OTP][OCP-77919] HPA/oc scale and DeploymentConfig should be working with OPA webhooks [APIServer_Disruptive][Disruptive][apigroup:apps.openshift.io]",
+	g.It("[OTP][OCP-77919] HPA/oc scale and DeploymentConfig should be working with OPA webhooks [APIServer_Disruptive][Disruptive][apigroup:apps.openshift.io]", g.Label("Disruptive", "apigroup:apps.openshift.io"),
 		ote.Informing(), func() {
 			randomStr := compat_otp.GetRandomString()
 
@@ -243,7 +243,7 @@ EOF`, dcpolicyrepo)
 			compat_otp.AssertWaitPollNoErr(waitScaleErr, "deploymentconfig.apps.openshift.io/mydc not scaled out")
 		})
 
-	g.It("[OTP][OCP-53230] Kubernetes validating admission webhook bypass [Serial][apigroup:admissionregistration.k8s.io]",
+	g.It("[OTP][OCP-53230] Kubernetes validating admission webhook bypass [Serial][apigroup:admissionregistration.k8s.io]", g.Label("Serial", "apigroup:admissionregistration.k8s.io"), g.Serial,
 		ote.Informing(), func() {
 			skipIfProxyCluster(oc)
 
@@ -289,12 +289,12 @@ EOF`, dcpolicyrepo)
 		})
 })
 
-var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:UpgradeWebhooks]", func() {
+var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:UpgradeWebhooks]", g.Label("Feature:APIServer", "Feature:UpgradeWebhooks", "sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("apiserver-upgrade-webhooks")
 
-	g.It("[OTP][OCP-50362] Verify cluster handles bad admission webhooks correctly [APIServer_Disruptive][Serial][apigroup:config.openshift.io][apigroup:admissionregistration.k8s.io][apigroup:apiextensions.k8s.io]",
+	g.It("[OTP][OCP-50362] Verify cluster handles bad admission webhooks correctly [APIServer_Disruptive][Serial][apigroup:config.openshift.io][apigroup:admissionregistration.k8s.io][apigroup:apiextensions.k8s.io]", g.Label("Serial", "apigroup:admissionregistration.k8s.io", "apigroup:apiextensions.k8s.io", "apigroup:config.openshift.io"), g.Serial,
 		ote.Informing(), func() {
 			var (
 				namespace                    = "ocp-50362-" + compat_otp.GetRandomString()
@@ -380,7 +380,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:UpgradeWebhoo
 			}
 		})
 
-	g.It("[OTP][OCP-50223] Checks on different bad admission webhook errors and kube-apiserver status [APIServer_Disruptive][Serial][apigroup:admissionregistration.k8s.io][apigroup:apiextensions.k8s.io][Timeout:15m]",
+	g.It("[OTP][OCP-50223] Checks on different bad admission webhook errors and kube-apiserver status [APIServer_Disruptive][Serial][apigroup:admissionregistration.k8s.io][apigroup:apiextensions.k8s.io][Timeout:15m]", g.Label("Serial", "apigroup:admissionregistration.k8s.io", "apigroup:apiextensions.k8s.io"), g.Serial,
 		ote.Informing(), func() {
 			var (
 				validatingWebhookNameNotFound     = "test-validating-notfound-cfg"
@@ -504,7 +504,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:UpgradeWebhoo
 			compareAPIServerWebhookConditions(oc, "", "False", webhookConditionErrors, ownedWebhookNames...)
 		})
 
-	g.It("[OTP][OCP-50188] Prepare upgrade cluster under APF stress [APIServer_Disruptive][Slow][Disruptive][apigroup:config.openshift.io][Timeout:40m]",
+	g.It("[OTP][OCP-50188] Prepare upgrade cluster under APF stress [APIServer_Disruptive][Slow][Disruptive][apigroup:config.openshift.io][Timeout:40m]", g.Label("Disruptive", "Slow", "apigroup:config.openshift.io"),
 		ote.Informing(), func() {
 			dirname := "/tmp/-OCP-40667/"
 			exceptions := "panicked: false"
@@ -575,7 +575,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:UpgradeWebhoo
 			}
 		})
 
-	g.It("[OTP] ClusterResourceQuota objects validation [apigroup:quota.openshift.io][apigroup:monitoring.coreos.com]",
+	g.It("[OTP] ClusterResourceQuota objects validation [apigroup:quota.openshift.io][apigroup:monitoring.coreos.com]", g.Label("apigroup:monitoring.coreos.com", "apigroup:quota.openshift.io"),
 		ote.Informing(), func() {
 			const caseID = "ocp-54745"
 			namespace := caseID + "-quota-test-" + compat_otp.GetRandomString()
@@ -832,7 +832,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:UpgradeWebhoo
 
 	// OCP-50362 Pre-upgrade: create bad webhooks and leave them for post-upgrade
 	// validation. Run via the openshift/upgrade-validation/pre suite.
-	g.It("[OTP][OCP-50362][PreChkUpgrade] should create bad admission webhooks before upgrade [Serial][apigroup:config.openshift.io][apigroup:admissionregistration.k8s.io][apigroup:apiextensions.k8s.io][Suite:openshift/upgrade-validation]",
+	g.It("[OTP][OCP-50362][PreChkUpgrade] should create bad admission webhooks before upgrade [Serial][apigroup:config.openshift.io][apigroup:admissionregistration.k8s.io][apigroup:apiextensions.k8s.io][Suite:openshift/upgrade-validation]", g.Label("Serial", "apigroup:admissionregistration.k8s.io", "apigroup:apiextensions.k8s.io", "apigroup:config.openshift.io"), g.Serial,
 		ote.Informing(), func() {
 			var (
 				namespace                    = "ocp-50362-upgrade"
@@ -912,7 +912,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:UpgradeWebhoo
 
 	// OCP-50362 Post-upgrade: verify bad webhooks survived the upgrade. Run via
 	// the openshift/upgrade-validation/post suite.
-	g.It("[OTP][OCP-50362][PstChkUpgrade] should verify bad admission webhooks persisted through upgrade [Serial][apigroup:config.openshift.io][apigroup:admissionregistration.k8s.io][apigroup:apiextensions.k8s.io][Suite:openshift/upgrade-validation]",
+	g.It("[OTP][OCP-50362][PstChkUpgrade] should verify bad admission webhooks persisted through upgrade [Serial][apigroup:config.openshift.io][apigroup:admissionregistration.k8s.io][apigroup:apiextensions.k8s.io][Suite:openshift/upgrade-validation]", g.Label("Serial", "apigroup:admissionregistration.k8s.io", "apigroup:apiextensions.k8s.io", "apigroup:config.openshift.io"), g.Serial,
 		ote.Informing(), func() {
 			var (
 				namespace                  = "ocp-50362-upgrade"
@@ -985,7 +985,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:UpgradeWebhoo
 
 	// OCP-54745 Pre-upgrade: create a ClusterResourceQuota for post-upgrade
 	// validation. Run via the openshift/upgrade-validation/pre suite.
-	g.It("[OTP][OCP-54745][PreChkUpgrade] should create ClusterResourceQuota before upgrade [apigroup:quota.openshift.io][apigroup:monitoring.coreos.com][Suite:openshift/upgrade-validation]",
+	g.It("[OTP][OCP-54745][PreChkUpgrade] should create ClusterResourceQuota before upgrade [apigroup:quota.openshift.io][apigroup:monitoring.coreos.com][Suite:openshift/upgrade-validation]", g.Label("apigroup:monitoring.coreos.com", "apigroup:quota.openshift.io"),
 		ote.Informing(), func() {
 			const caseID = "ocp-54745"
 			namespace := caseID + "-quota-upgrade-test"
@@ -1037,7 +1037,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:UpgradeWebhoo
 
 	// OCP-54745 Post-upgrade: verify the ClusterResourceQuota survived the upgrade.
 	// Run via the openshift/upgrade-validation/post suite.
-	g.It("[OTP][OCP-54745][PstChkUpgrade] should verify ClusterResourceQuota persisted through upgrade [apigroup:quota.openshift.io][apigroup:monitoring.coreos.com][Suite:openshift/upgrade-validation]",
+	g.It("[OTP][OCP-54745][PstChkUpgrade] should verify ClusterResourceQuota persisted through upgrade [apigroup:quota.openshift.io][apigroup:monitoring.coreos.com][Suite:openshift/upgrade-validation]", g.Label("apigroup:monitoring.coreos.com", "apigroup:quota.openshift.io"),
 		ote.Informing(), func() {
 			const caseID = "ocp-54745"
 			namespace := caseID + "-quota-upgrade-test"
@@ -1095,7 +1095,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:UpgradeWebhoo
 		})
 
 	// OCP-50188: An informational error on kube-apiserver in case an admission webhook is installed for a virtual resource
-	g.It("[OTP][OCP-50188] should show informational error when admission webhook is installed for a virtual resource [Serial]", ote.Informing(), func() {
+	g.It("[OTP][OCP-50188] should show informational error when admission webhook is installed for a virtual resource [Serial]", g.Label("Serial"), g.Serial, ote.Informing(), func() {
 		var (
 			validatingWebhookName = "test-validating-cfg"
 			mutatingWebhookName   = "test-mutating-cfg"
@@ -1187,7 +1187,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Feature:UpgradeWebhoo
 	})
 
 	// OCP-53095: RapiDAST API Security Scan for OpenShift and Kubernetes API endpoints
-	g.It("[OTP][OCP-53095] should perform RapiDAST API security scan for OpenShift and Kubernetes API endpoints [APIServer_Disruptive][Slow]", ote.Informing(), func() {
+	g.It("[OTP][OCP-53095] should perform RapiDAST API security scan for OpenShift and Kubernetes API endpoints [APIServer_Disruptive][Slow]", g.Label("Slow"), ote.Informing(), func() {
 		tmpdir := filepath.Join(os.TempDir(), "rapidast-"+compat_otp.GetRandomString())
 		defer os.RemoveAll(tmpdir)
 		o.Expect(os.MkdirAll(tmpdir, 0755)).To(o.Succeed())

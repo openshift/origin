@@ -28,7 +28,7 @@ import (
 
 // Check that objects created through the TemplateInstance mechanism are done
 // impersonating the requester, and that privilege escalation is not possible.
-var _ = g.Describe("[sig-devex][Feature:Templates] templateinstance security tests", func() {
+var _ = g.Describe("[sig-devex][Feature:Templates] templateinstance security tests", g.Label("Feature:Templates", "sig-devex"), func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -79,7 +79,7 @@ var _ = g.Describe("[sig-devex][Feature:Templates] templateinstance security tes
 		}
 	)
 
-	g.Context("[apigroup:authorization.openshift.io][apigroup:template.openshift.io]", func() {
+	g.Context("[apigroup:authorization.openshift.io][apigroup:template.openshift.io]", g.Label("apigroup:authorization.openshift.io", "apigroup:template.openshift.io"), func() {
 		g.BeforeEach(func() {
 			adminuser = createUser(cli, "adminuser", "admin")
 			edituser = createUser(cli, "edituser", "edit")
@@ -127,7 +127,7 @@ var _ = g.Describe("[sig-devex][Feature:Templates] templateinstance security tes
 			deleteGroup(cli, editgroup)
 		})
 
-		g.It("should pass security tests [apigroup:route.openshift.io]", func() {
+		g.It("should pass security tests [apigroup:route.openshift.io]", g.Label("apigroup:route.openshift.io"), func() {
 			tests := []struct {
 				by              string
 				user            *userv1.User

@@ -8,12 +8,12 @@ import (
 	k8simage "k8s.io/kubernetes/test/utils/image"
 )
 
-var _ = g.Describe("[sig-cli] oc --request-timeout", func() {
+var _ = g.Describe("[sig-cli] oc --request-timeout", g.Label("sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLI("oc-request-timeout")
 
-	g.It("works as expected [apigroup:apps.openshift.io]", func() {
+	g.It("works as expected [apigroup:apps.openshift.io]", g.Label("apigroup:apps.openshift.io"), func() {
 		busyBoxImage := k8simage.GetE2EImage(k8simage.BusyBox)
 		err := oc.Run("create").Args("deploymentconfig", "testdc", "--image="+busyBoxImage).Execute()
 		o.Expect(err).NotTo(o.HaveOccurred())

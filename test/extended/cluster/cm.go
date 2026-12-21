@@ -18,7 +18,7 @@ import (
 	"gopkg.in/yaml.v2"
 )
 
-var _ = g.Describe("[sig-scalability][Feature:Performance][Serial][Slow] Mirror cluster", func() {
+var _ = g.Describe("[sig-scalability][Feature:Performance][Serial][Slow] Mirror cluster", g.Label("Feature:Performance", "Serial", "Slow", "sig-scalability"), g.Serial, func() {
 	defer g.GinkgoRecover()
 	const filename string = "cm.yml"
 	var oc = exutil.NewCLI("cl")
@@ -45,7 +45,7 @@ var _ = g.Describe("[sig-scalability][Feature:Performance][Serial][Slow] Mirror 
 		e2e.Logf("We have %v\n", nodeinfo)
 	})
 
-	g.It("it should read the cluster apps [apigroup:apps.openshift.io]", func() {
+	g.It("it should read the cluster apps [apigroup:apps.openshift.io]", g.Label("apigroup:apps.openshift.io"), func() {
 		var pods *v1.PodList
 		config := ContextType{}
 		config.ClusterLoader.Cleanup = true

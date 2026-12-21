@@ -41,13 +41,13 @@ func init() {
 	flakeOnConnection = time.Now().After(whenToStartFailingAgain)
 }
 
-var _ = ginkgo.Describe("[Conformance][Suite:openshift/kube-apiserver/rollout][Jira:kube-apiserver][sig-kube-apiserver] kube-apiserver", func() {
+var _ = ginkgo.Describe("[Conformance][Suite:openshift/kube-apiserver/rollout][Jira:kube-apiserver][sig-kube-apiserver] kube-apiserver", ginkgo.Label("Conformance", "sig-kube-apiserver"), func() {
 	f := framework.NewDefaultFramework("rollout-resiliency")
 	f.SkipNamespaceCreation = true
 
 	oc := exutil.NewCLIWithoutNamespace("rollout-resiliency")
 
-	ginkgo.It("should roll out new revisions without disruption [apigroup:config.openshift.io][apigroup:operator.openshift.io]", func() {
+	ginkgo.It("should roll out new revisions without disruption [apigroup:config.openshift.io][apigroup:operator.openshift.io]", ginkgo.Label("apigroup:config.openshift.io", "apigroup:operator.openshift.io"), func() {
 		ctx := context.Background()
 
 		// separate context so we exit our loop, but it is still possible to use the main context for client calls
@@ -148,7 +148,7 @@ var _ = ginkgo.Describe("[Conformance][Suite:openshift/kube-apiserver/rollout][J
 	})
 
 	// OCP-44738: The installer pod fall-backoff should not happen if latestAvailableRevision > targetRevision
-	ginkgo.It("[OTP][OCP-44738] should handle installer pod fall-backoff correctly when latestAvailableRevision greater than targetRevision [APIServer_Disruptive][Disruptive]", ote.Informing(), func() {
+	ginkgo.It("[OTP][OCP-44738] should handle installer pod fall-backoff correctly when latestAvailableRevision greater than targetRevision [APIServer_Disruptive][Disruptive]", ginkgo.Label("Disruptive"), ote.Informing(), func() {
 		if !isSNOCluster(oc) {
 			ginkgo.Skip("This is not a SNO cluster, skip.")
 		}
@@ -232,7 +232,7 @@ var _ = ginkgo.Describe("[Conformance][Suite:openshift/kube-apiserver/rollout][J
 	})
 
 	// OCP-56693: Make SAR traffic from oauth and openshift apiserver exempt with API Priority and Fairness feature
-	ginkgo.It("[OTP][OCP-56693] should make SAR traffic from oauth and openshift apiserver exempt with API Priority and Fairness [APIServer_Disruptive][Slow][Disruptive]", ote.Informing(), func() {
+	ginkgo.It("[OTP][OCP-56693] should make SAR traffic from oauth and openshift apiserver exempt with API Priority and Fairness [APIServer_Disruptive][Slow][Disruptive]", ginkgo.Label("Disruptive", "Slow"), ote.Informing(), func() {
 		var (
 			patchJSON             = `[{"op": "replace", "path": "/spec/logLevel", "value": "TraceAll"}]`
 			restorePatchJSON      = `[{"op": "replace", "path": "/spec/logLevel", "value": "Normal"}]`
@@ -315,7 +315,7 @@ var _ = ginkgo.Describe("[Conformance][Suite:openshift/kube-apiserver/rollout][J
 	})
 
 	// OCP-78850: SNO kube-apiserver can fall back to last good revision well when failing to roll out
-	ginkgo.It("[OTP][OCP-78850] should fall back to last good revision when SNO kube-apiserver fails to roll out [APIServer_Disruptive][Disruptive]", ote.Informing(), func() {
+	ginkgo.It("[OTP][OCP-78850] should fall back to last good revision when SNO kube-apiserver fails to roll out [APIServer_Disruptive][Disruptive]", ginkgo.Label("Disruptive"), ote.Informing(), func() {
 		if !isSNOCluster(oc) {
 			ginkgo.Skip("This is not a SNO cluster, skip.")
 		}

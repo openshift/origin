@@ -14,7 +14,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-builds][Feature:Builds][Slow] can use build secrets", func() {
+var _ = g.Describe("[sig-builds][Feature:Builds][Slow] can use build secrets", g.Label("Feature:Builds", "Slow", "sig-builds"), func() {
 	defer g.GinkgoRecover()
 	var (
 		buildSecretBaseDir     = exutil.FixturePath("testdata", "builds", "build-secrets")
@@ -61,7 +61,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds][Slow] can use build secrets", f
 				o.Expect(err).NotTo(o.HaveOccurred())
 			})
 
-			g.It("should contain secrets during the source strategy build [apigroup:build.openshift.io][apigroup:image.openshift.io]", func() {
+			g.It("should contain secrets during the source strategy build [apigroup:build.openshift.io][apigroup:image.openshift.io]", g.Label("apigroup:build.openshift.io", "apigroup:image.openshift.io"), func() {
 				g.By("creating test build config")
 				err := oc.Run("create").Args("-f", sourceBuildFixture).Execute()
 				o.Expect(err).NotTo(o.HaveOccurred())

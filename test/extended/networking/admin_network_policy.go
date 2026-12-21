@@ -84,7 +84,7 @@ var (
 // Server-Side Apply status condition owned by a fake zone field manager, restart
 // ovnkube-control-plane, and assert startup cleanup drops that condition while
 // real node conditions remain.
-var _ = g.Describe("[sig-network][Feature:AdminNetworkPolicy][Serial][apigroup:policy.networking.k8s.io]", func() {
+var _ = g.Describe("[sig-network][Feature:AdminNetworkPolicy][Serial][apigroup:policy.networking.k8s.io]", g.Label("Feature:AdminNetworkPolicy", "Serial", "apigroup:policy.networking.k8s.io", "sig-network"), g.Serial, func() {
 	oc := exutil.NewCLIWithoutNamespace("anp-status-cleanup")
 
 	InOVNKubernetesContext(func() {

@@ -40,14 +40,14 @@ const (
 	tlsCrtKey         = "tls.crt"
 )
 
-var _ = g.Describe("[sig-apps][OCPFeatureGate:DualReplica][Suite:openshift/two-node] [Degraded] Two Node Fencing behavior in degraded mode", func() {
+var _ = g.Describe("[sig-apps][OCPFeatureGate:DualReplica][Suite:openshift/two-node] [Degraded] Two Node Fencing behavior in degraded mode", g.Label("OCPFeatureGate:DualReplica", "sig-apps"), func() {
 	oc := exutil.NewCLI("tnf-degraded").AsAdmin()
 
 	g.BeforeEach(func() {
 		utils.EnsureTNFDegradedOrSkip(oc)
 	})
 
-	g.It("should allow a single eviction and block the second when PDB minAvailable=1 [apigroup:policy]", func() {
+	g.It("should allow a single eviction and block the second when PDB minAvailable=1 [apigroup:policy]", g.Label("apigroup:policy"), func() {
 		ctx := context.Background()
 		kubeClient := oc.AdminKubeClient()
 
@@ -100,7 +100,7 @@ var _ = g.Describe("[sig-apps][OCPFeatureGate:DualReplica][Suite:openshift/two-n
 		o.Expect(currentPDB.Status.DisruptionsAllowed).To(o.Equal(int32(0)), "expected disruptionsAllowed=0 after second eviction attempt")
 	})
 
-	g.It("should block a reboot-required MachineConfig rollout on the remaining master [Serial] [apigroup:machineconfiguration.openshift.io]", func() {
+	g.It("should block a reboot-required MachineConfig rollout on the remaining master [Serial] [apigroup:machineconfiguration.openshift.io]", g.Label("Serial", "apigroup:machineconfiguration.openshift.io"), g.Serial, func() {
 		ctx := context.Background()
 		kubeClient := oc.AdminKubeClient()
 		ns := oc.Namespace()
@@ -159,14 +159,14 @@ var _ = g.Describe("[sig-apps][OCPFeatureGate:DualReplica][Suite:openshift/two-n
 },
 )
 
-var _ = g.Describe("[sig-apps][Suite:openshift/two-node] [Degraded] Two Node Fencing behavior in degraded mode", func() {
+var _ = g.Describe("[sig-apps][Suite:openshift/two-node] [Degraded] Two Node Fencing behavior in degraded mode", g.Label("sig-apps"), func() {
 	oc := exutil.NewCLI("tnf-degraded").AsAdmin()
 
 	g.BeforeEach(func() {
 		utils.EnsureTNFDegradedOrSkip(oc)
 	})
 
-	g.It("should rotate etcd serving certs for the remaining master [Serial] [apigroup:operator.openshift.io]", func() {
+	g.It("should rotate etcd serving certs for the remaining master [Serial] [apigroup:operator.openshift.io]", g.Label("Serial", "apigroup:operator.openshift.io"), g.Serial, func() {
 		ctx := context.Background()
 		kubeClient := oc.AdminKubeClient()
 

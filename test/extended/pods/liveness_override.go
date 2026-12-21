@@ -18,7 +18,7 @@ import (
 	"github.com/openshift/library-go/pkg/build/naming"
 )
 
-var _ = g.Describe("[sig-node]", func() {
+var _ = g.Describe("[sig-node]", g.Label("sig-node"), func() {
 	defer g.GinkgoRecover()
 
 	f := framework.NewDefaultFramework("liveness-probe-override")

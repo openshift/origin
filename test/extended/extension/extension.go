@@ -6,7 +6,7 @@ import (
 	e2e "k8s.io/kubernetes/test/e2e/framework"
 )
 
-var _ = g.Describe("[sig-ci] [OTE] OpenShift Tests Extension [Suite:openshift/ote]", func() {
+var _ = g.Describe("[sig-ci] [OTE] OpenShift Tests Extension [Suite:openshift/ote]", g.Label("sig-ci"), func() {
 	defer g.GinkgoRecover()
 
 	_ = g.It("should support tests that succeed", func() {})

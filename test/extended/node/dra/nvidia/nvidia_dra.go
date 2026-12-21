@@ -50,7 +50,7 @@ var (
 	prerequisitesError     error
 )
 
-var _ = g.Describe("[sig-scheduling][Feature:NVIDIA-DRA][Suite:openshift/nvidia-dra][Serial]", func() {
+var _ = g.Describe("[sig-scheduling][Feature:NVIDIA-DRA][Suite:openshift/nvidia-dra][Serial]", g.Label("Feature:NVIDIA-DRA", "Serial", "sig-scheduling"), g.Serial, func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithPodSecurityLevel("nvidia-dra", admissionapi.LevelPrivileged)

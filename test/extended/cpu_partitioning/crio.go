@@ -123,7 +123,7 @@ func (c *crioContainerData) getAnnotationCPUResources() (crioCPUResource, error)
 	return annotationCPUResource, nil
 }
 
-var _ = g.Describe("[sig-node][apigroup:config.openshift.io] CPU Partitioning node validation", func() {
+var _ = g.Describe("[sig-node][apigroup:config.openshift.io] CPU Partitioning node validation", g.Label("apigroup:config.openshift.io", "sig-node"), func() {
 
 	var (
 		oc                      = exutil.NewCLIWithoutNamespace("cpu-partitioning").AsAdmin()

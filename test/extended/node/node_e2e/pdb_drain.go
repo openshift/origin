@@ -24,7 +24,7 @@ import (
 )
 
 var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] PodDisruptionBudget",
-	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=pdb_drain"),
+	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=pdb_drain", "sig-node"),
 	func() {
 		var (
 			oc = exutil.NewCLIWithoutNamespace("pdb-drain")

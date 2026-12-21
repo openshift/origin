@@ -73,7 +73,7 @@ func checkSubresourceStatus(crdItemList []apiextensionsv1.CustomResourceDefiniti
 	return failures
 }
 
-var _ = g.Describe("[sig-arch][Early]", func() {
+var _ = g.Describe("[sig-arch][Early]", g.Label("Early", "sig-arch"), func() {
 
 	defer g.GinkgoRecover()
 

@@ -22,7 +22,7 @@ import (
 // Admission control tests: exercise API server admission behavior (patch semantics,
 // namespace/project admission latency, SubjectAccessReview enforcement, CRD/CR watch
 // lifecycle across admission changes, and APIServer CRD field validation).
-var _ = g.Describe("[sig-api-machinery] API_Server", func() {
+var _ = g.Describe("[sig-api-machinery] API_Server", g.Label("sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("default")
@@ -119,7 +119,7 @@ var _ = g.Describe("[sig-api-machinery] API_Server", func() {
 	// Longduration/Disruptive: Tests that CR watches terminate gracefully when the CRD is modified or deleted.
 	// Upstream crd_watch.go covers CR lifecycle events (Added/Modified/Deleted).
 	// This test focuses on watch behavior when the CRD itself changes.
-	g.It("[OTP][OCP-24219] Custom resource watchers should terminate instead of hang when its CRD is deleted or modified [Serial]", ote.Informing(), func() {
+	g.It("[OTP][OCP-24219] Custom resource watchers should terminate instead of hang when its CRD is deleted or modified [Serial]", g.Label("Serial"), g.Serial, ote.Informing(), func() {
 		g.By("1) Create a new project")
 		projectName := fmt.Sprintf("ocp24219-%d", time.Now().UnixNano())
 		err := oc.AsAdmin().Run("new-project").Args(projectName).Execute()
@@ -191,7 +191,7 @@ var _ = g.Describe("[sig-api-machinery] API_Server", func() {
 	})
 
 	// Longduration/Disruptive: applies an invalid apiserver CR config, then patches to a valid one and waits for kube-apiserver to roll out.
-	g.It("[OTP][OCP-24389] Verify the CR admission of the APIServer CRD [APIServer_Disruptive][Slow][Disruptive]", ote.Informing(), func() {
+	g.It("[OTP][OCP-24389] Verify the CR admission of the APIServer CRD [APIServer_Disruptive][Slow][Disruptive]", g.Label("Disruptive", "Slow"), ote.Informing(), func() {
 		var (
 			patchOut        string
 			patchJsonRevert = `{"spec": {"additionalCORSAllowedOrigins": null}}`

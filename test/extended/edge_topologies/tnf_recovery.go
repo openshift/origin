@@ -187,7 +187,7 @@ type hypervisorExtendedConfig struct {
 	HypervisorKnownHostsPath string
 }
 
-var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][OCPFeatureGate:DualReplica][Suite:openshift/two-node][Serial][Disruptive] Two Node with Fencing etcd recovery", func() {
+var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][OCPFeatureGate:DualReplica][Suite:openshift/two-node][Serial][Disruptive] Two Node with Fencing etcd recovery", g.Label("Disruptive", "OCPFeatureGate:DualReplica", "Serial", "apigroup:config.openshift.io", "sig-etcd"), g.Serial, func() {
 	defer g.GinkgoRecover()
 
 	var (

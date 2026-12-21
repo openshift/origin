@@ -9,12 +9,12 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-cli] oc run", func() {
+var _ = g.Describe("[sig-cli] oc run", g.Label("sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	var oc = exutil.NewCLIWithPodSecurityLevel("oc-run", admissionapi.LevelBaseline)
 
-	g.It("can use --image flag correctly [apigroup:apps.openshift.io]", func() {
+	g.It("can use --image flag correctly [apigroup:apps.openshift.io]", g.Label("apigroup:apps.openshift.io"), func() {
 		_, err := oc.Run("create").Args("deploymentconfig", "newdcforimage", "--image=validimagevalue").Output()
 		o.Expect(err).NotTo(o.HaveOccurred())
 

@@ -32,7 +32,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-network-edge][Feature:Router][apigroup:route.openshift.io][OCPFeatureGate:IngressControllerMultipleHAProxyVersions]", func() {
+var _ = g.Describe("[sig-network-edge][Feature:Router][apigroup:route.openshift.io][OCPFeatureGate:IngressControllerMultipleHAProxyVersions]", g.Label("Feature:Router", "OCPFeatureGate:IngressControllerMultipleHAProxyVersions", "apigroup:route.openshift.io", "sig-network-edge"), func() {
 	defer g.GinkgoRecover()
 
 	// testsTimeout defines the maximum amount of time to wait for test operations to complete.
@@ -49,7 +49,11 @@ var _ = g.Describe("[sig-network-edge][Feature:Router][apigroup:route.openshift.
 
 	ctx := context.Background()
 	oc := exutil.NewCLI("router-select-haproxy-version").AsAdmin()
-	operatorClient := oc.AdminOperatorClient()
+	// The client needs a cluster, so it is created when specs run rather than while the spec tree is built.
+	var operatorClient operatorv1client.Interface
+	g.BeforeEach(func() {
+		operatorClient = oc.AdminOperatorClient()
+	})
 
 	g.AfterEach(func() {
 		if g.CurrentSpecReport().Failed() {

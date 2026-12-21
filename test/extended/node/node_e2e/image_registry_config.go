@@ -19,7 +19,7 @@ import (
 	operator "github.com/openshift/origin/test/extended/util/operator"
 )
 
-var _ = g.Describe("[Suite:openshift/disruptive-longrunning][sig-node][Disruptive] Image registry config", func() {
+var _ = g.Describe("[Suite:openshift/disruptive-longrunning][sig-node][Disruptive] Image registry config", g.Label("Disruptive", "sig-node"), func() {
 	var (
 		oc = exutil.NewCLIWithoutNamespace("imgcfg")
 	)

@@ -32,7 +32,7 @@ var (
 	vmxPattern = regexp.MustCompile(`VMwareVSphereControllerUpgradeable.+vmx-13`)
 )
 
-var _ = g.Describe("[sig-arch][Early] Managed cluster should [apigroup:config.openshift.io]", func() {
+var _ = g.Describe("[sig-arch][Early] Managed cluster should [apigroup:config.openshift.io]", g.Label("Early", "apigroup:config.openshift.io", "sig-arch"), func() {
 	defer g.GinkgoRecover()
 
 	g.It("start all core operators", func() {
@@ -152,10 +152,10 @@ var _ = g.Describe("[sig-arch][Early] Managed cluster should [apigroup:config.op
 	})
 })
 
-var _ = g.Describe("[sig-arch] Managed cluster should", func() {
+var _ = g.Describe("[sig-arch] Managed cluster should", g.Label("sig-arch"), func() {
 	defer g.GinkgoRecover()
 
-	g.It("have operators on the cluster version [apigroup:config.openshift.io]", func() {
+	g.It("have operators on the cluster version [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 		cfg, err := e2e.LoadConfig()
 		o.Expect(err).NotTo(o.HaveOccurred())
 		c := configclient.NewForConfigOrDie(cfg)
@@ -193,12 +193,12 @@ var _ = g.Describe("[sig-arch] Managed cluster should", func() {
 
 })
 
-var _ = g.Describe("[sig-arch] kube-storage-version-migrator", func() {
+var _ = g.Describe("[sig-arch] kube-storage-version-migrator", g.Label("sig-arch"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("storage-version-migrator")
 
-	g.It("[OTP][OCP-27665] have kube-storage-version-migrator operator manifests loaded [apigroup:config.openshift.io][apigroup:operator.openshift.io]", ote.Informing(), func() {
+	g.It("[OTP][OCP-27665] have kube-storage-version-migrator operator manifests loaded [apigroup:config.openshift.io][apigroup:operator.openshift.io]", g.Label("apigroup:config.openshift.io", "apigroup:operator.openshift.io"), ote.Informing(), func() {
 
 		g.By("1) Check if CRDs are available: storagestates.migration.k8s.io, storageversionmigrations.migration.k8s.io, kubestorageversionmigrators.operator.openshift.io")
 		resource := "customresourcedefinition"

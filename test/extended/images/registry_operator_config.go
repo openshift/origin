@@ -34,13 +34,13 @@ const (
 // Phase 1: 34991, 22056, 43664, 50925, 27613, 46069/49886, 24878, 22945, 72014, 76854, 77160.
 // Phase 2: 27576, 27577, 23651, 32329, 43717, 82650, 65979.
 // Phase 3: 43731, 41414, 44113, 35292, 22032/50219, 10862, 46083 (SNO).
-var _ = g.Describe("[sig-imageregistry][OTP][apigroup:imageregistry.operator.openshift.io] Image registry operator config", func() {
+var _ = g.Describe("[sig-imageregistry][OTP][apigroup:imageregistry.operator.openshift.io] Image registry operator config", g.Label("apigroup:imageregistry.operator.openshift.io", "sig-imageregistry"), func() {
 	var (
 		ctx = context.Background()
 		oc  = exutil.NewCLI("image-registry-operator-config")
 	)
 
-	g.It("[OTP][OCP-34991] should apply logLevel to REGISTRY_LOG_LEVEL [Serial]", ote.Informing(), func() {
+	g.It("[OTP][OCP-34991] should apply logLevel to REGISTRY_LOG_LEVEL [Serial]", g.Label("Serial"), g.Serial, ote.Informing(), func() {
 		client := imageregistryClient(oc)
 		cr, err := client.ImageregistryV1().Configs().Get(ctx, imageRegistryConfig, metav1.GetOptions{})
 		o.Expect(err).NotTo(o.HaveOccurred())
@@ -105,7 +105,7 @@ var _ = g.Describe("[sig-imageregistry][OTP][apigroup:imageregistry.operator.ope
 		o.Expect(opsRules).To(o.ContainSubstring("imageregistry:operations_count:sum"))
 	})
 
-	g.It("[OTP][OCP-27613] should suspend image-pruner CronJob when ImagePruner suspend=true [Serial]", ote.Informing(), func() {
+	g.It("[OTP][OCP-27613] should suspend image-pruner CronJob when ImagePruner suspend=true [Serial]", g.Label("Serial"), g.Serial, ote.Informing(), func() {
 		originalSuspend, getErr := oc.AsAdmin().WithoutNamespace().Run("get").Args(
 			"imagepruner/cluster", "-o=jsonpath={.spec.suspend}",
 		).Output()
@@ -131,7 +131,7 @@ var _ = g.Describe("[sig-imageregistry][OTP][apigroup:imageregistry.operator.ope
 				"cronjob/image-pruner", "-n", imageRegistryNS, "-o=jsonpath={.spec.suspend}")
 		}, 2*time.Minute, 2*time.Second).Should(o.Equal("true"))
 	})
-	g.It("[OTP][OCP-46069][OCP-49886] should override topologySpreadConstraints on the registry deployment [Serial]", ote.Informing(), func() {
+	g.It("[OTP][OCP-46069][OCP-49886] should override topologySpreadConstraints on the registry deployment [Serial]", g.Label("Serial"), g.Serial, ote.Informing(), func() {
 		client := imageregistryClient(oc)
 		cr, err := client.ImageregistryV1().Configs().Get(ctx, imageRegistryConfig, metav1.GetOptions{})
 		o.Expect(err).NotTo(o.HaveOccurred())
@@ -210,7 +210,7 @@ var _ = g.Describe("[sig-imageregistry][OTP][apigroup:imageregistry.operator.ope
 		o.Expect(mount).To(o.Equal("trusted-ca"))
 	})
 
-	g.It("[OTP][OCP-22945] should autoconfigure storage secret and fail storage sync on invalid S3 bucket [Serial]", ote.Informing(), func() {
+	g.It("[OTP][OCP-22945] should autoconfigure storage secret and fail storage sync on invalid S3 bucket [Serial]", g.Label("Serial"), g.Serial, ote.Informing(), func() {
 		infra, err := oc.AdminConfigClient().ConfigV1().Infrastructures().Get(ctx, "cluster", metav1.GetOptions{})
 		o.Expect(err).NotTo(o.HaveOccurred())
 		if infra.Status.PlatformStatus == nil || string(infra.Status.PlatformStatus.Type) != "AWS" {
@@ -284,7 +284,7 @@ var _ = g.Describe("[sig-imageregistry][OTP][apigroup:imageregistry.operator.ope
 		))
 	})
 
-	g.It("[OTP][OCP-72014] should acquire leader lease quickly after operator redeploy [Serial]", ote.Informing(), func() {
+	g.It("[OTP][OCP-72014] should acquire leader lease quickly after operator redeploy [Serial]", g.Label("Serial"), g.Serial, ote.Informing(), func() {
 		g.By("checking Recreate strategy")
 		strategy, err := oc.AsAdmin().WithoutNamespace().Run("get").Args(
 			"deployment/cluster-image-registry-operator", "-n", imageRegistryNS,
@@ -339,7 +339,7 @@ var _ = g.Describe("[sig-imageregistry][OTP][apigroup:imageregistry.operator.ope
 	})
 	// --- Phase 2: more important operator/pruner day-2 (important assertions only) ---
 
-	g.It("[OTP][OCP-27576] should expose ImagePruner defaults and allow field updates [Serial]", ote.Informing(), func() {
+	g.It("[OTP][OCP-27576] should expose ImagePruner defaults and allow field updates [Serial]", g.Label("Serial"), g.Serial, ote.Informing(), func() {
 		g.By("checking ImagePruner default fields")
 		out, err := oc.AsAdmin().WithoutNamespace().Run("get").Args("imagepruner/cluster", "-o=yaml").Output()
 		o.Expect(err).NotTo(o.HaveOccurred())
@@ -401,7 +401,7 @@ var _ = g.Describe("[sig-imageregistry][OTP][apigroup:imageregistry.operator.ope
 		o.Expect(result).To(o.ContainSubstring("ImageRegistryStatus"))
 	})
 
-	g.It("[OTP][OCP-32329] should honor keepYoungerThanDuration on image-pruner CronJob [Serial]", ote.Informing(), func() {
+	g.It("[OTP][OCP-32329] should honor keepYoungerThanDuration on image-pruner CronJob [Serial]", g.Label("Serial"), g.Serial, ote.Informing(), func() {
 		prunerClient := imageregistryClient(oc)
 		originalPrunerSpec := imagePrunerSpec(ctx, prunerClient)
 		defer restoreImagePrunerSpec(ctx, prunerClient, originalPrunerSpec)
@@ -535,7 +535,7 @@ var _ = g.Describe("[sig-imageregistry][OTP][apigroup:imageregistry.operator.ope
 		}, 3*time.Minute, 5*time.Second).Should(o.Succeed())
 	})
 
-	g.It("[OTP][OCP-44113] should apply custom tolerations to image-pruner CronJob [Serial]", ote.Informing(), func() {
+	g.It("[OTP][OCP-44113] should apply custom tolerations to image-pruner CronJob [Serial]", g.Label("Serial"), g.Serial, ote.Informing(), func() {
 		prunerClient := imageregistryClient(oc)
 		originalPrunerSpec := imagePrunerSpec(ctx, prunerClient)
 		defer restoreImagePrunerSpec(ctx, prunerClient, originalPrunerSpec)
@@ -556,7 +556,7 @@ var _ = g.Describe("[sig-imageregistry][OTP][apigroup:imageregistry.operator.ope
 		))
 	})
 
-	g.It("[OTP][OCP-35292] should map ImagePruner logLevel into CronJob --loglevel [Serial]", ote.Informing(), func() {
+	g.It("[OTP][OCP-35292] should map ImagePruner logLevel into CronJob --loglevel [Serial]", g.Label("Serial"), g.Serial, ote.Informing(), func() {
 		prunerClient := imageregistryClient(oc)
 		originalPrunerSpec := imagePrunerSpec(ctx, prunerClient)
 		defer restoreImagePrunerSpec(ctx, prunerClient, originalPrunerSpec)
@@ -585,7 +585,7 @@ var _ = g.Describe("[sig-imageregistry][OTP][apigroup:imageregistry.operator.ope
 		}
 	})
 
-	g.It("[OTP][OCP-22032][OCP-50219] should honor nodeSelector and tolerations and clear topology constraints [Serial]", ote.Informing(), func() {
+	g.It("[OTP][OCP-22032][OCP-50219] should honor nodeSelector and tolerations and clear topology constraints [Serial]", g.Label("Serial"), g.Serial, ote.Informing(), func() {
 		client := imageregistryClient(oc)
 		cr, err := client.ImageregistryV1().Configs().Get(ctx, imageRegistryConfig, metav1.GetOptions{})
 		o.Expect(err).NotTo(o.HaveOccurred())
@@ -630,7 +630,7 @@ var _ = g.Describe("[sig-imageregistry][OTP][apigroup:imageregistry.operator.ope
 		o.Expect(topo).NotTo(o.ContainSubstring("kubernetes.io/hostname"))
 	})
 
-	g.It("[OTP][OCP-10862] should delete ImageStream spec tags with oc tag --delete [Skipped:Disconnected]", ote.Informing(), func() {
+	g.It("[OTP][OCP-10862] should delete ImageStream spec tags with oc tag --delete [Skipped:Disconnected]", g.Label("Skipped:Disconnected"), ote.Informing(), func() {
 		ns := oc.Namespace()
 		err := oc.AsAdmin().WithoutNamespace().Run("tag").Args(
 			"quay.io/openshifttest/base-alpine@sha256:3126e4eed4a3ebd8bf972b2453fa838200988ee07c01b2251e3ea47e4b1f245c",

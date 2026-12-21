@@ -34,7 +34,7 @@ func hasConditionState(build *buildv1.Build, condition buildv1.BuildPhase, expec
 	return false
 }
 
-var _ = g.Describe("[sig-builds][Feature:Builds][Slow] using build configuration runPolicy", func() {
+var _ = g.Describe("[sig-builds][Feature:Builds][Slow] using build configuration runPolicy", g.Label("Feature:Builds", "Slow", "sig-builds"), func() {
 	defer g.GinkgoRecover()
 	var (
 		// Use invalid source here as we don't care about the result
@@ -60,7 +60,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds][Slow] using build configuration
 		})
 
 		g.Describe("build configuration with Parallel build run policy", func() {
-			g.It("runs the builds in parallel [apigroup:build.openshift.io]", func() {
+			g.It("runs the builds in parallel [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 				g.By("starting multiple builds")
 				var (
 					startedBuilds []string
@@ -155,7 +155,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds][Slow] using build configuration
 		})
 
 		g.Describe("build configuration with Serial build run policy", func() {
-			g.It("runs the builds in serial order [apigroup:build.openshift.io]", func() {
+			g.It("runs the builds in serial order [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 				g.By("starting multiple builds")
 				var (
 					startedBuilds []string
@@ -242,7 +242,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds][Slow] using build configuration
 		})
 
 		g.Describe("build configuration with Serial build run policy handling cancellation", func() {
-			g.It("starts the next build immediately after one is canceled [apigroup:build.openshift.io]", func() {
+			g.It("starts the next build immediately after one is canceled [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 				g.By("starting multiple builds")
 				bcName := "sample-serial-build"
 
@@ -299,7 +299,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds][Slow] using build configuration
 		})
 
 		g.Describe("build configuration with Serial build run policy handling failure", func() {
-			g.It("starts the next build immediately after one fails [apigroup:build.openshift.io]", func() {
+			g.It("starts the next build immediately after one fails [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 				g.By("starting multiple builds")
 				bcName := "sample-serial-build-fail"
 
@@ -387,7 +387,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds][Slow] using build configuration
 		})
 
 		g.Describe("build configuration with Serial build run policy handling deletion", func() {
-			g.It("starts the next build immediately after running one is deleted [apigroup:build.openshift.io]", func() {
+			g.It("starts the next build immediately after running one is deleted [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 				g.By("starting multiple builds")
 
 				bcName := "sample-serial-build"
@@ -453,7 +453,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds][Slow] using build configuration
 		})
 
 		g.Describe("build configuration with SerialLatestOnly build run policy", func() {
-			g.It("runs the builds in serial order but cancel previous builds [apigroup:build.openshift.io]", func() {
+			g.It("runs the builds in serial order but cancel previous builds [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 				g.By("starting multiple builds")
 				var (
 					startedBuilds        []string

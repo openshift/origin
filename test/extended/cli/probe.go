@@ -11,7 +11,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-cli] oc probe", func() {
+var _ = g.Describe("[sig-cli] oc probe", g.Label("sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -88,7 +88,7 @@ var _ = g.Describe("[sig-cli] oc probe", func() {
 		oc.Run("delete").Args("-f", file).Execute()
 	})
 
-	g.It("can ensure the probe command is functioning as expected on deploymentconfigs [apigroup:apps.openshift.io]", func() {
+	g.It("can ensure the probe command is functioning as expected on deploymentconfigs [apigroup:apps.openshift.io]", g.Label("apigroup:apps.openshift.io"), func() {
 		g.By("creating a test-deployment-config deploymentconfig")
 		err := oc.Run("create").Args("-f", deploymentConfig).Execute()
 		o.Expect(err).NotTo(o.HaveOccurred())

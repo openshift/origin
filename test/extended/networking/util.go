@@ -426,7 +426,7 @@ func findAppropriateNodes(f *e2e.Framework, nodeType NodeType) (*corev1.Node, *c
 }
 
 func InBareMetalIPv4ClusterContext(oc *exutil.CLI, body func()) {
-	Context("when running openshift ipv4 cluster on bare metal [apigroup:config.openshift.io]",
+	Context("when running openshift ipv4 cluster on bare metal [apigroup:config.openshift.io]", Label("apigroup:config.openshift.io"),
 		func() {
 			BeforeEach(func() {
 				pType, err := platformType(oc.AdminConfigClient())

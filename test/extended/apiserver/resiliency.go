@@ -28,13 +28,13 @@ import (
 	e2eskipper "k8s.io/kubernetes/test/e2e/framework/skipper"
 )
 
-var _ = ginkgo.Describe("[Conformance][sig-sno][Serial] Cluster", func() {
+var _ = ginkgo.Describe("[Conformance][sig-sno][Serial] Cluster", ginkgo.Label("Conformance", "Serial", "sig-sno"), ginkgo.Serial, func() {
 	f := framework.NewDefaultFramework("cluster-resiliency")
 	f.SkipNamespaceCreation = true
 
 	oc := exutil.NewCLIWithoutNamespace("cluster-resiliency")
 
-	ginkgo.It("should allow a fast rollout of kube-apiserver with no pods restarts during API disruption [apigroup:config.openshift.io][apigroup:operator.openshift.io]", func() {
+	ginkgo.It("should allow a fast rollout of kube-apiserver with no pods restarts during API disruption [apigroup:config.openshift.io][apigroup:operator.openshift.io]", ginkgo.Label("apigroup:config.openshift.io", "apigroup:operator.openshift.io"), func() {
 		ctx := context.Background()
 
 		controlPlaneTopology, _ := single_node.GetTopologies(f)

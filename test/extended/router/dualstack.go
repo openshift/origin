@@ -28,7 +28,7 @@ import (
 	"github.com/openshift/origin/test/extended/util/image"
 )
 
-var _ = g.Describe("[sig-network-edge][OCPFeatureGate:AWSDualStackInstall][Feature:Router][apigroup:route.openshift.io][apigroup:operator.openshift.io][apigroup:config.openshift.io]", func() {
+var _ = g.Describe("[sig-network-edge][OCPFeatureGate:AWSDualStackInstall][Feature:Router][apigroup:route.openshift.io][apigroup:operator.openshift.io][apigroup:config.openshift.io]", g.Label("Feature:Router", "OCPFeatureGate:AWSDualStackInstall", "apigroup:config.openshift.io", "apigroup:operator.openshift.io", "apigroup:route.openshift.io", "sig-network-edge"), func() {
 	defer g.GinkgoRecover()
 
 	var oc = exutil.NewCLIWithPodSecurityLevel("router-dualstack", admissionapi.LevelBaseline)

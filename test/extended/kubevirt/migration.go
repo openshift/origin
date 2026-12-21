@@ -16,7 +16,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = Describe("[sig-kubevirt] migration", func() {
+var _ = Describe("[sig-kubevirt] migration", Label("sig-kubevirt"), func() {
 	oc := exutil.NewCLIWithPodSecurityLevel("ns-global", admissionapi.LevelBaseline)
 	InKubeVirtClusterContext(oc, func() {
 		mgmtFramework := e2e.NewDefaultFramework("mgmt-framework")
@@ -41,7 +41,7 @@ var _ = Describe("[sig-kubevirt] migration", func() {
 				return numberOfReadyNodes, nil
 			}
 		)
-		Context("and live migrate hosted control plane workers [Early]", func() {
+		Context("and live migrate hosted control plane workers [Early]", Label("Early"), func() {
 			var (
 				numberOfNodes = 0
 			)

@@ -14,7 +14,7 @@ import (
 	e2e "k8s.io/kubernetes/test/e2e/framework"
 )
 
-var _ = g.Describe("[sig-node-tuning] NTO should", func() {
+var _ = g.Describe("[sig-node-tuning] NTO should", g.Label("sig-node-tuning"), func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -29,7 +29,7 @@ var _ = g.Describe("[sig-node-tuning] NTO should", func() {
 	// author: liqcui@redhat.com
 	// OCP Bugs: https://issues.redhat.com/browse/OCPBUGS-11150
 
-	g.It("OCP-66086 NTO Prevent from stalld continually restarting [Slow]", func() {
+	g.It("OCP-66086 NTO Prevent from stalld continually restarting [Slow]", g.Label("Slow"), func() {
 		e2e.Logf("get the first rhcos worker nodes as label node")
 		firstCoreOSWorkerNodes, err := exutil.GetFirstCoreOsWorkerNode(oc)
 		o.Expect(err).NotTo(o.HaveOccurred())

@@ -20,7 +20,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-cli][Slow] can use rsync to upload files to pods [apigroup:template.openshift.io]", func() {
+var _ = g.Describe("[sig-cli][Slow] can use rsync to upload files to pods [apigroup:template.openshift.io]", g.Label("Slow", "apigroup:template.openshift.io", "sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	var (

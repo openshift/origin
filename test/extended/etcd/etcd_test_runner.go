@@ -26,13 +26,13 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 )
 
-var _ = g.Describe("[sig-api-machinery] API data in etcd", func() {
+var _ = g.Describe("[sig-api-machinery] API data in etcd", g.Label("sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 
 	cli := exutil.NewCLIWithPodSecurityLevel("etcd-storage-path", psapi.LevelBaseline)
 	adminCLI := cli.AsAdmin()
 
-	g.It("should be stored at the correct location and version for all resources [Serial]", func() {
+	g.It("should be stored at the correct location and version for all resources [Serial]", g.Label("Serial"), g.Serial, func() {
 		controlPlaneTopology, err := exutil.GetControlPlaneTopology(adminCLI)
 		o.Expect(err).NotTo(o.HaveOccurred())
 

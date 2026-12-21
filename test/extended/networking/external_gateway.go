@@ -14,7 +14,7 @@ import (
 	admissionapi "k8s.io/pod-security-admission/api"
 )
 
-var _ = g.Describe("[sig-network] external gateway address", func() {
+var _ = g.Describe("[sig-network] external gateway address", g.Label("sig-network"), func() {
 	oc := exutil.NewCLIWithoutNamespace("ns-global")
 
 	InOVNKubernetesContext(func() {

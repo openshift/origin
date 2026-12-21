@@ -134,7 +134,7 @@ func validateDeploymentReplicas(deployment appsv1.Deployment,
 	validateReplicas(deployment.Name, deployment.Namespace, int(*deployment.Spec.Replicas))
 }
 
-var _ = ginkgo.Describe("[sig-arch] Cluster topology single node tests", func() {
+var _ = ginkgo.Describe("[sig-arch] Cluster topology single node tests", ginkgo.Label("sig-arch"), func() {
 	f := framework.NewDefaultFramework("single-node")
 
 	ginkgo.It("Verify that OpenShift components deploy one replica in SingleReplica topology mode", func() {
@@ -156,14 +156,14 @@ var _ = ginkgo.Describe("[sig-arch] Cluster topology single node tests", func() 
 	})
 })
 
-var _ = ginkgo.Describe("[sig-arch] Single node upgrade tests", func() {
+var _ = ginkgo.Describe("[sig-arch] Single node upgrade tests", ginkgo.Label("sig-arch"), func() {
 	defer ginkgo.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("sno-upgrade")
 
 	// OCP-44597 Post-upgrade: verify the kube-apiserver startup-monitor mechanism
 	// after an SNO upgrade. Run via the openshift/upgrade-validation/post suite.
-	ginkgo.It("[OTP][OCP-44597] should verify kube-apiserver startup-monitor mechanism on SNO upgrade [PstChkUpgrade][apigroup:config.openshift.io][apigroup:operator.openshift.io][Suite:openshift/upgrade-validation]", ote.Informing(), func() {
+	ginkgo.It("[OTP][OCP-44597] should verify kube-apiserver startup-monitor mechanism on SNO upgrade [PstChkUpgrade][apigroup:config.openshift.io][apigroup:operator.openshift.io][Suite:openshift/upgrade-validation]", ginkgo.Label("apigroup:config.openshift.io", "apigroup:operator.openshift.io"), ote.Informing(), func() {
 		ginkgo.By("1) Check if cluster is SNO")
 		controlPlaneTopology, err := exutil.GetControlPlaneTopology(oc)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())

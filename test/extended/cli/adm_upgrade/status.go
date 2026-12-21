@@ -9,7 +9,7 @@ import (
 	"k8s.io/kubernetes/test/e2e/framework"
 )
 
-var _ = g.Describe("[sig-cli][OCPFeatureGate:UpgradeStatus] oc adm upgrade status", func() {
+var _ = g.Describe("[sig-cli][OCPFeatureGate:UpgradeStatus] oc adm upgrade status", g.Label("OCPFeatureGate:UpgradeStatus", "sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	f := framework.NewDefaultFramework("oc-adm-upgrade-status")

@@ -18,7 +18,7 @@ import (
 
 // ensure that we can instantiate Kubernetes and OpenShift objects, legacy and
 // non-legacy, from a range of API groups.
-var _ = g.Describe("[sig-devex][Feature:Templates] templateinstance object kinds test", func() {
+var _ = g.Describe("[sig-devex][Feature:Templates] templateinstance object kinds test", g.Label("Feature:Templates", "sig-devex"), func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -26,7 +26,7 @@ var _ = g.Describe("[sig-devex][Feature:Templates] templateinstance object kinds
 		cli     = exutil.NewCLI("templates")
 	)
 
-	g.It("should create and delete objects from varying API groups [apigroup:template.openshift.io][apigroup:route.openshift.io]", func() {
+	g.It("should create and delete objects from varying API groups [apigroup:template.openshift.io][apigroup:route.openshift.io]", g.Label("apigroup:route.openshift.io", "apigroup:template.openshift.io"), func() {
 		g.By("creating a template instance")
 		err := cli.Run("create").Args("-f", fixture).Execute()
 		o.Expect(err).NotTo(o.HaveOccurred())

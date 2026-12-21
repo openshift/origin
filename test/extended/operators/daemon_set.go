@@ -18,7 +18,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-arch] Managed cluster", func() {
+var _ = g.Describe("[sig-arch] Managed cluster", g.Label("sig-arch"), func() {
 	oc := exutil.NewCLIWithoutNamespace("operator-daemonsets")
 
 	// Daemonsets shipped with the platform must be able to upgrade without disruption to workloads.

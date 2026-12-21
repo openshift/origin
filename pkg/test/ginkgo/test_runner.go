@@ -267,6 +267,11 @@ func recordTestResultInLog(testRunResult *testRunResultHandle, out io.Writer, in
 }
 
 func recordTestResultInMonitor(testRunResult *testRunResultHandle, monitorRecorder monitorapi.Recorder) {
+	recordTestResultInMonitorAt(testRunResult, monitorRecorder, time.Time{})
+}
+
+// recordTestResultInMonitorAt records the finished interval at the given time, or now if it is zero.
+func recordTestResultInMonitorAt(testRunResult *testRunResultHandle, monitorRecorder monitorapi.Recorder, at time.Time) {
 	if testRunResult == nil {
 		fmt.Fprintln(os.Stderr, "testRunResult is nil")
 		return
@@ -305,9 +310,14 @@ func recordTestResultInMonitor(testRunResult *testRunResultHandle, monitorRecord
 
 	// Record an interval indicating that the test finished. Another interval will be created that
 	// links the start/stop intervals and has the duration for the test run in e2etest.go.
-	monitorRecorder.AddIntervals(monitorapi.NewInterval(monitorapi.SourceE2ETest, eventLevel).
+	builder := monitorapi.NewInterval(monitorapi.SourceE2ETest, eventLevel).
 		Locator(monitorapi.NewLocator().E2ETest(testRunResult.name)).
-		Message(msg.HumanMessage("finished").Reason(monitorapi.E2ETestFinished)).BuildNow())
+		Message(msg.HumanMessage("finished").Reason(monitorapi.E2ETestFinished))
+	if at.IsZero() {
+		monitorRecorder.AddIntervals(builder.BuildNow())
+	} else {
+		monitorRecorder.AddIntervals(builder.Build(at, at))
+	}
 }
 
 // RunTestInNewProcess runs a test case in a different process and returns a result
@@ -348,28 +358,32 @@ func (c *commandContext) RunTestInNewProcess(ctx context.Context, test *testCase
 		return ret
 	}
 
-	switch results[0].Result {
+	applyExtensionResult(ret, results[0])
+	return ret
+}
+
+func applyExtensionResult(ret *testRunResult, result *extensions.ExtensionTestResult) {
+	switch result.Result {
 	case extensiontests.ResultFailed:
 		ret.testState = TestFailed
-		ret.testOutputBytes = []byte(fmt.Sprintf("%s\n%s", results[0].Output, results[0].Error))
+		ret.testOutputBytes = []byte(fmt.Sprintf("%s\n%s", result.Output, result.Error))
 	case extensiontests.ResultPassed:
 		ret.testState = TestSucceeded
 	case extensiontests.ResultSkipped:
 		ret.testState = TestSkipped
-		ret.testOutputBytes = []byte(results[0].Output)
+		ret.testOutputBytes = []byte(result.Output)
 	}
 	// Use extension-reported timestamps only when they form a complete,
 	// valid, forward-running interval. Otherwise keep the orchestrator
 	// wall-clock times so that test.duration always reflects real elapsed
 	// time and the retry duration policy cannot be bypassed.
-	extStart := extensions.Time(results[0].StartTime)
-	extEnd := extensions.Time(results[0].EndTime)
+	extStart := extensions.Time(result.StartTime)
+	extEnd := extensions.Time(result.EndTime)
 	if !extStart.IsZero() && !extEnd.IsZero() && !extEnd.Before(extStart) {
 		ret.start = extStart
 		ret.end = extEnd
 	}
-	ret.extensionTestResult = results[0]
-	return ret
+	ret.extensionTestResult = result
 }
 
 func updateEnvVars(envs []string) []string {

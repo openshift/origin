@@ -22,7 +22,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] ContainerRuntimeConfig", func() {
+var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] ContainerRuntimeConfig", g.Label("sig-node"), func() {
 	var (
 		oc = exutil.NewCLIWithoutNamespace("ctrcfg")
 	)

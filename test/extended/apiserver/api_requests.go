@@ -31,12 +31,12 @@ var (
 	allowedUsersRE = regexp.MustCompile(`test-etcd-storage-path\w+`)
 )
 
-var _ = g.Describe("[sig-arch][Late]", func() {
+var _ = g.Describe("[sig-arch][Late]", g.Label("Late", "sig-arch"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("api-requests")
 
-	g.It("clients should not use APIs that are removed in upcoming releases [apigroup:apiserver.openshift.io]", func() {
+	g.It("clients should not use APIs that are removed in upcoming releases [apigroup:apiserver.openshift.io]", g.Label("apigroup:apiserver.openshift.io"), func() {
 		ctx := context.Background()
 		adminConfig := oc.AdminConfig()
 

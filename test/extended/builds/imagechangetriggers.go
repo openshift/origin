@@ -14,7 +14,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-builds][Feature:Builds] imagechangetriggers", func() {
+var _ = g.Describe("[sig-builds][Feature:Builds] imagechangetriggers", g.Label("Feature:Builds", "sig-builds"), func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -37,7 +37,7 @@ var _ = g.Describe("[sig-builds][Feature:Builds] imagechangetriggers", func() {
 			}
 		})
 
-		g.It("imagechangetriggers should trigger builds of all types [apigroup:build.openshift.io]", func() {
+		g.It("imagechangetriggers should trigger builds of all types [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 			err := oc.AsAdmin().Run("create").Args("-f", buildFixture).Execute()
 			o.Expect(err).NotTo(o.HaveOccurred())
 

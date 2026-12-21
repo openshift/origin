@@ -36,7 +36,7 @@ var kubeApiserverLocations = map[string]string{
 	"control-plane-node.kubeconfig": "/etc/kubernetes/static-pod-certs/configmaps/control-plane-node-kubeconfig/kubeconfig",
 }
 
-var _ = g.Describe("[Conformance][sig-api-machinery][Feature:APIServer] local kubeconfig", func() {
+var _ = g.Describe("[Conformance][sig-api-machinery][Feature:APIServer] local kubeconfig", g.Label("Conformance", "Feature:APIServer", "sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLIWithPodSecurityLevel("apiserver", admissionapi.LevelPrivileged)
 
@@ -143,11 +143,11 @@ curl -Ssf --connect-timeout 10 --max-time 45 --cert "$cert" --key "$key" --cacer
 	return nil
 }
 
-var _ = g.Describe("[Conformance][sig-api-machinery][Feature:APIServer] admin kubeconfig replacement", func() {
+var _ = g.Describe("[Conformance][sig-api-machinery][Feature:APIServer] admin kubeconfig replacement", g.Label("Conformance", "Feature:APIServer", "sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLIWithPodSecurityLevel("kubeconfig-replace", admissionapi.LevelPrivileged)
 
-	g.It("[OTP][OCP-41899] should support replacing the admin kubeconfig generated at install time [APIServer_Disruptive][Disruptive][Slow][apigroup:config.openshift.io]", ote.Informing(), func() {
+	g.It("[OTP][OCP-41899] should support replacing the admin kubeconfig generated at install time [APIServer_Disruptive][Disruptive][Slow][apigroup:config.openshift.io]", g.Label("Disruptive", "Slow", "apigroup:config.openshift.io"), ote.Informing(), func() {
 		var (
 			dirname        = "/tmp/-OCP-41899-ca/"
 			name           = dirname + "custom"

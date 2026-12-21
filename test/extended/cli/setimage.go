@@ -32,7 +32,7 @@ func expectResolvedCLIImage(image, cliDigest string) {
 	o.Expect(image).To(o.ContainSubstring("@sha256:" + cliDigest))
 }
 
-var _ = g.Describe("[sig-cli] oc set image", func() {
+var _ = g.Describe("[sig-cli] oc set image", g.Label("sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	var (
@@ -42,7 +42,7 @@ var _ = g.Describe("[sig-cli] oc set image", func() {
 		oc               = exutil.NewCLIWithPodSecurityLevel("oc-set-image", admissionapi.LevelBaseline)
 	)
 
-	g.It("can set images for pods and deployments [apigroup:image.openshift.io][apigroup:apps.openshift.io]", func() {
+	g.It("can set images for pods and deployments [apigroup:image.openshift.io][apigroup:apps.openshift.io]", g.Label("apigroup:apps.openshift.io", "apigroup:image.openshift.io"), func() {
 		payloadCLI, err := exutil.SearchLatestImage(oc, "cli")
 		o.Expect(err).NotTo(o.HaveOccurred())
 		cliDigest := ""
@@ -145,7 +145,7 @@ var _ = g.Describe("[sig-cli] oc set image", func() {
 		expectResolvedCLIImage(image, cliDigest)
 	})
 
-	g.It("can set images for pods and deployments [apigroup:image.openshift.io]", func() {
+	g.It("can set images for pods and deployments [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 		payloadCLI, err := exutil.SearchLatestImage(oc, "cli")
 		o.Expect(err).NotTo(o.HaveOccurred())
 		cliDigest := ""

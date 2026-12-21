@@ -24,7 +24,7 @@ const (
 	retryInterval = 1 * time.Second
 )
 
-var _ = Describe("[sig-network][Feature:Network Policy Audit logging]", func() {
+var _ = Describe("[sig-network][Feature:Network Policy Audit logging]", Label("Feature:Network Policy Audit logging", "sig-network"), func() {
 	var oc *exutil.CLI
 	var ns []string
 	// this hook must be registered before the framework namespace teardown
@@ -44,7 +44,7 @@ var _ = Describe("[sig-network][Feature:Network Policy Audit logging]", func() {
 	InOVNKubernetesContext(
 		func() {
 			f := oc.KubeFramework()
-			It("should ensure acl logs are created and correct [apigroup:project.openshift.io][apigroup:network.openshift.io]", func() {
+			It("should ensure acl logs are created and correct [apigroup:project.openshift.io][apigroup:network.openshift.io]", Label("apigroup:network.openshift.io", "apigroup:project.openshift.io"), func() {
 				ns = append(ns, f.Namespace.Name)
 				makeNamespaceScheduleToAllNodes(f)
 				makeNamespaceACLLoggingEnabled(oc)

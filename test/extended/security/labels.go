@@ -58,7 +58,7 @@ func testOpenshiftNodeLabeling(oc *exutil.CLI, node *corev1.Node, forbiddenLabel
 	return matched
 }
 
-var _ = g.Describe("[sig-node] [Conformance] Prevent openshift node labeling on update by the node", func() {
+var _ = g.Describe("[sig-node] [Conformance] Prevent openshift node labeling on update by the node", g.Label("Conformance", "sig-node"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLIWithPodSecurityLevel("node-label-e2e", admissionapi.LevelPrivileged)
 

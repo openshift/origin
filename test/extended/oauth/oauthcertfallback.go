@@ -37,11 +37,11 @@ const (
 	anonymousError    = `users.user.openshift.io "~" is forbidden: User "system:anonymous" cannot get resource "users" in API group "user.openshift.io" at the cluster scope`
 )
 
-var _ = g.Describe("[sig-auth][Feature:OAuthServer] OAuth server", func() {
+var _ = g.Describe("[sig-auth][Feature:OAuthServer] OAuth server", g.Label("Feature:OAuthServer", "sig-auth"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("oauth")
 
-	g.It("has the correct token and certificate fallback semantics [apigroup:user.openshift.io]", func() {
+	g.It("has the correct token and certificate fallback semantics [apigroup:user.openshift.io]", g.Label("apigroup:user.openshift.io"), func() {
 		controlPlaneTopology, err := exutil.GetControlPlaneTopology(oc)
 		o.Expect(err).NotTo(o.HaveOccurred())
 
@@ -219,7 +219,7 @@ var _ = g.Describe("[sig-auth][Feature:OAuthServer] OAuth server", func() {
 		}
 	})
 
-	g.It("[OTP][OCP-70396] should support multiple users with different client certificates accessing API Server [APIServer_Disruptive][Serial][Disruptive][apigroup:user.openshift.io][apigroup:config.openshift.io]", ote.Informing(), func() {
+	g.It("[OTP][OCP-70396] should support multiple users with different client certificates accessing API Server [APIServer_Disruptive][Serial][Disruptive][apigroup:user.openshift.io][apigroup:config.openshift.io]", g.Label("Disruptive", "Serial", "apigroup:config.openshift.io", "apigroup:user.openshift.io"), g.Serial, ote.Informing(), func() {
 		controlPlaneTopology, err := exutil.GetControlPlaneTopology(oc)
 		o.Expect(err).NotTo(o.HaveOccurred())
 		if *controlPlaneTopology == configv1.ExternalTopologyMode {

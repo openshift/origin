@@ -17,7 +17,7 @@ import (
 	helper "github.com/openshift/origin/test/extended/util/prometheus"
 )
 
-var _ = g.Describe("[sig-instrumentation][sig-builds][Feature:Builds] Prometheus", func() {
+var _ = g.Describe("[sig-instrumentation][sig-builds][Feature:Builds] Prometheus", g.Label("Feature:Builds", "sig-builds", "sig-instrumentation"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc = exutil.NewCLIWithPodSecurityLevel("prometheus", admissionapi.LevelBaseline)
@@ -31,7 +31,7 @@ var _ = g.Describe("[sig-instrumentation][sig-builds][Feature:Builds] Prometheus
 	})
 
 	g.Describe("when installed on the cluster", func() {
-		g.It("should start and expose a secured proxy and verify build metrics [apigroup:build.openshift.io]", func() {
+		g.It("should start and expose a secured proxy and verify build metrics [apigroup:build.openshift.io]", g.Label("apigroup:build.openshift.io"), func() {
 			controlPlaneTopology, infra_err := exutil.GetControlPlaneTopology(oc)
 			o.Expect(infra_err).NotTo(o.HaveOccurred())
 

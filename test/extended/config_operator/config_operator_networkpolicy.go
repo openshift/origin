@@ -35,7 +35,7 @@ const (
 	defaultDenyAllPolicyName = "default-deny-all"
 )
 
-var _ = g.Describe("[sig-api-machinery][Feature:NetworkPolicy] Config Operator NetworkPolicy", func() {
+var _ = g.Describe("[sig-api-machinery][Feature:NetworkPolicy] Config Operator NetworkPolicy", g.Label("Feature:NetworkPolicy", "sig-api-machinery"), func() {
 	oc := exutil.NewCLI("config-operator-networkpolicy-e2e")
 	f := oc.KubeFramework()
 	f.NamespacePodSecurityLevel = admissionapi.LevelPrivileged
@@ -58,7 +58,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:NetworkPolicy] Config Operator N
 		}
 	})
 
-	g.It("should enforce basic NetworkPolicy rules [apigroup:networking.k8s.io]", func() {
+	g.It("should enforce basic NetworkPolicy rules [apigroup:networking.k8s.io]", g.Label("apigroup:networking.k8s.io"), func() {
 		ctx := context.Background()
 		nsName := f.Namespace.Name
 
@@ -97,7 +97,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:NetworkPolicy] Config Operator N
 		expectConnectivity(ctx, cs, nsName, clientLabels, serverIPs, 8080, true)
 	})
 
-	g.It("should verify config operator NetworkPolicy enforcement [Serial][apigroup:config.openshift.io]", func() {
+	g.It("should verify config operator NetworkPolicy enforcement [Serial][apigroup:config.openshift.io]", g.Label("Serial", "apigroup:config.openshift.io"), g.Serial, func() {
 		ctx := context.Background()
 		operatorLabels := map[string]string{"app": "openshift-config-operator"}
 
@@ -173,7 +173,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:NetworkPolicy] Config Operator N
 		}
 	})
 
-	g.It("should verify config namespace NetworkPolicies exist [apigroup:config.openshift.io]", func() {
+	g.It("should verify config namespace NetworkPolicies exist [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 		ctx := context.Background()
 		namespacesToTest := []string{configOperatorNamespace, configNamespace, configManagedNamespace}
 
@@ -213,7 +213,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:NetworkPolicy] Config Operator N
 		}
 	})
 
-	g.It("should restore config operator NetworkPolicies after delete or mutation [Serial][apigroup:config.openshift.io]", func() {
+	g.It("should restore config operator NetworkPolicies after delete or mutation [Serial][apigroup:config.openshift.io]", g.Label("Serial", "apigroup:config.openshift.io"), g.Serial, func() {
 		ctx := context.Background()
 
 		g.By("Capturing expected NetworkPolicy specs across all namespaces")
@@ -255,7 +255,7 @@ var _ = g.Describe("[sig-api-machinery][Feature:NetworkPolicy] Config Operator N
 		mutateAndWaitForAllReconciled(ctx, cs, policiesToMutate)
 	})
 
-	g.It("should verify config namespace NetworkPolicy enforcement [apigroup:config.openshift.io]", func() {
+	g.It("should verify config namespace NetworkPolicy enforcement [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 		ctx := context.Background()
 		namespacesToTest := []struct {
 			namespace string

@@ -21,17 +21,17 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-imageregistry][Feature:ImageTriggers][Serial] ImageStream API", func() {
+var _ = g.Describe("[sig-imageregistry][Feature:ImageTriggers][Serial] ImageStream API", g.Label("Feature:ImageTriggers", "Serial", "sig-imageregistry"), g.Serial, func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("imagestream-api")
 
-	g.It("TestImageStreamMappingCreate [apigroup:image.openshift.io]", func() {
+	g.It("TestImageStreamMappingCreate [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 		TestImageStreamMappingCreate(g.GinkgoT(), oc)
 	})
-	g.It("TestImageStreamWithoutDockerImageConfig [apigroup:image.openshift.io]", func() {
+	g.It("TestImageStreamWithoutDockerImageConfig [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 		TestImageStreamWithoutDockerImageConfig(g.GinkgoT(), oc)
 	})
-	g.It("TestImageStreamTagLifecycleHook [apigroup:image.openshift.io]", func() {
+	g.It("TestImageStreamTagLifecycleHook [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 		TestImageStreamTagLifecycleHook(g.GinkgoT(), oc)
 	})
 })

@@ -56,7 +56,7 @@ type TelemeterClientConfig struct {
 	Enabled *bool `json:"enabled"`
 }
 
-var _ = g.Describe("[sig-instrumentation][Late] Platform Prometheus targets", func() {
+var _ = g.Describe("[sig-instrumentation][Late] Platform Prometheus targets", g.Label("Late", "sig-instrumentation"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc                         = exutil.NewCLIWithPodSecurityLevel("prometheus", admissionapi.LevelBaseline)
@@ -80,7 +80,7 @@ var _ = g.Describe("[sig-instrumentation][Late] Platform Prometheus targets", fu
 		o.Expect(err).NotTo(o.HaveOccurred(), "Request prometheus service account API token")
 	})
 
-	g.It("should not be accessible without auth [Serial]", func(ctx g.SpecContext) {
+	g.It("should not be accessible without auth [Serial]", g.Label("Serial"), g.Serial, func(ctx g.SpecContext) {
 		// TODO: remove the namespace when the bug is fixed.
 		namespacesToSkip := []string{
 			"openshift-image-registry",           // https://issues.redhat.com/browse/OCPBUGS-59767
@@ -279,7 +279,7 @@ var _ = g.Describe("[sig-instrumentation][Late] Platform Prometheus targets", fu
 
 })
 
-var _ = g.Describe("[sig-instrumentation][Late] OpenShift alerting rules [apigroup:image.openshift.io]", func() {
+var _ = g.Describe("[sig-instrumentation][Late] OpenShift alerting rules [apigroup:image.openshift.io]", g.Label("Late", "apigroup:image.openshift.io", "sig-instrumentation"), func() {
 	defer g.GinkgoRecover()
 
 	criticalAlertsMissingRunbookURLExceptions := sets.NewString(
@@ -592,7 +592,7 @@ var _ = g.Describe("[sig-instrumentation][Late] OpenShift alerting rules [apigro
 	})
 })
 
-var _ = g.Describe("[sig-instrumentation][Late] Alerts", func() {
+var _ = g.Describe("[sig-instrumentation][Late] Alerts", g.Label("Late", "sig-instrumentation"), func() {
 	defer g.GinkgoRecover()
 	ctx := context.TODO()
 	oc := exutil.NewCLIWithoutNamespace("prometheus")
@@ -645,7 +645,7 @@ var _ = g.Describe("[sig-instrumentation][Late] Alerts", func() {
 	})
 })
 
-var _ = g.Describe("[Jira:\"Test Framework\"] Prometheus [apigroup:config.openshift.io]", func() {
+var _ = g.Describe("[Jira:\"Test Framework\"] Prometheus [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc = exutil.NewCLIWithPodSecurityLevel("prometheus", admissionapi.LevelBaseline)
@@ -670,7 +670,7 @@ var _ = g.Describe("[Jira:\"Test Framework\"] Prometheus [apigroup:config.opensh
 			o.Expect(err).NotTo(o.HaveOccurred())
 		})
 
-		g.It("should have no unexpected alerts in firing state [Early][apigroup:config.openshift.io]", func(ctx g.SpecContext) {
+		g.It("should have no unexpected alerts in firing state [Early][apigroup:config.openshift.io]", g.Label("Early", "apigroup:config.openshift.io"), func(ctx g.SpecContext) {
 			allowedAlertNames := sets.New[string](allowedalerts.AllowedAlertNames...)
 
 			// Checking Watchdog alert state is done in "should have a Watchdog alert in firing state".
@@ -728,7 +728,7 @@ var _ = g.Describe("[Jira:\"Test Framework\"] Prometheus [apigroup:config.opensh
 	})
 })
 
-var _ = g.Describe("[sig-instrumentation] Prometheus [apigroup:image.openshift.io]", func() {
+var _ = g.Describe("[sig-instrumentation] Prometheus [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io", "sig-instrumentation"), func() {
 	defer g.GinkgoRecover()
 	ctx := context.TODO()
 	var (
@@ -755,7 +755,7 @@ var _ = g.Describe("[sig-instrumentation] Prometheus [apigroup:image.openshift.i
 	})
 
 	g.Describe("when installed on the cluster", func() {
-		g.It("should report telemetry [Serial] [Late]", func() {
+		g.It("should report telemetry [Serial] [Late]", g.Label("Late", "Serial"), g.Serial, func() {
 			if enabledErr, err := telemetryIsEnabled(ctx, oc.AdminKubeClient()); err != nil {
 				e2e.Failf("could not determine if Telemetry is enabled: %v", err)
 			} else if enabledErr != nil {
@@ -790,7 +790,7 @@ var _ = g.Describe("[sig-instrumentation] Prometheus [apigroup:image.openshift.i
 			}
 		})
 
-		g.It("should start and expose a secured proxy and unsecured metrics [apigroup:config.openshift.io]", func() {
+		g.It("should start and expose a secured proxy and unsecured metrics [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 			ns := oc.Namespace()
 			execPod := exutil.CreateExecPodOrFail(oc.AdminKubeClient(), ns, "execpod")
 			defer func() {
@@ -947,7 +947,7 @@ var _ = g.Describe("[sig-instrumentation] Prometheus [apigroup:image.openshift.i
 			e2e.Logf("AlertmanagerReceiversNotConfigured alert is firing")
 		})
 
-		g.It("should have important platform topology metrics [apigroup:config.openshift.io]", func() {
+		g.It("should have important platform topology metrics [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 			exutil.SkipIfExternalControlplaneTopology(oc, "topology metrics are not available for clusters with external controlPlaneTopology")
 
 			tests := map[string]bool{
@@ -1008,7 +1008,7 @@ var _ = g.Describe("[sig-instrumentation] Prometheus [apigroup:image.openshift.i
 			o.Expect(err).NotTo(o.HaveOccurred())
 		})
 
-		g.It("should provide named network metrics [apigroup:project.openshift.io]", func() {
+		g.It("should provide named network metrics [apigroup:project.openshift.io]", g.Label("apigroup:project.openshift.io"), func() {
 			ns := oc.SetupProject()
 
 			cs, err := newDynClientSet()
@@ -1290,7 +1290,7 @@ func SkipOperatorHubMetricsCheck(oc *exutil.CLI) bool {
 
 // Verify that specific kube-apiserver and audit alert rules are present
 // in the cluster's Prometheus instance and are correctly configured.
-var _ = g.Describe("[sig-instrumentation] [Jira:apiserver-auth] Prometheus Alerts", func() {
+var _ = g.Describe("[sig-instrumentation] [Jira:apiserver-auth] Prometheus Alerts", g.Label("sig-instrumentation"), func() {
 	oc := exutil.NewCLIWithoutNamespace("apiserver-alerts")
 
 	g.BeforeEach(func() {
@@ -1305,7 +1305,7 @@ var _ = g.Describe("[sig-instrumentation] [Jira:apiserver-auth] Prometheus Alert
 
 	// ExtremelyHighIndividualControlPlaneCPU alert rule must be defined
 	// and contain the mandatory summary and description annotations.
-	g.It("[OTP][OCP-41899] should have ExtremelyHighIndividualControlPlaneCPU alert rule defined with required annotations [apigroup:config.openshift.io]",
+	g.It("[OTP][OCP-41899] should have ExtremelyHighIndividualControlPlaneCPU alert rule defined with required annotations [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"),
 		ote.Informing(), func(ctx g.SpecContext) {
 			prometheusURL, bearerToken := mustGetPrometheusURLAndToken(ctx, oc)
 
@@ -1324,7 +1324,7 @@ var _ = g.Describe("[sig-instrumentation] [Jira:apiserver-auth] Prometheus Alert
 
 	// KubeAPIErrorBudgetBurn alert rule must be defined and
 	// carry a non-empty severity label.
-	g.It("[OTP][OCP-25926] should have KubeAPIErrorBudgetBurn alert rule defined with a severity label [apigroup:config.openshift.io]",
+	g.It("[OTP][OCP-25926] should have KubeAPIErrorBudgetBurn alert rule defined with a severity label [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"),
 		ote.Informing(), func(ctx g.SpecContext) {
 			prometheusURL, bearerToken := mustGetPrometheusURLAndToken(ctx, oc)
 
@@ -1344,7 +1344,7 @@ var _ = g.Describe("[sig-instrumentation] [Jira:apiserver-auth] Prometheus Alert
 
 	// AuditLogError alert rule must be defined, its PromQL
 	// expression must reference audit-related metrics, and it must carry a summary annotation.
-	g.It("[OTP][OCP-33831] should have AuditLogError alert rule defined and referencing audit metrics [apigroup:config.openshift.io]",
+	g.It("[OTP][OCP-33831] should have AuditLogError alert rule defined and referencing audit metrics [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"),
 		ote.Informing(), func(ctx g.SpecContext) {
 			prometheusURL, bearerToken := mustGetPrometheusURLAndToken(ctx, oc)
 
@@ -1365,7 +1365,7 @@ var _ = g.Describe("[sig-instrumentation] [Jira:apiserver-auth] Prometheus Alert
 
 	// KubeAggregatedAPIErrors alert rule must be defined and
 	// carry a severity label.
-	g.It("[OTP][OCP-41900] should have KubeAggregatedAPIErrors alert rule defined with severity label [apigroup:config.openshift.io]",
+	g.It("[OTP][OCP-41900] should have KubeAggregatedAPIErrors alert rule defined with severity label [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"),
 		ote.Informing(), func(ctx g.SpecContext) {
 			prometheusURL, bearerToken := mustGetPrometheusURLAndToken(ctx, oc)
 
@@ -1383,7 +1383,7 @@ var _ = g.Describe("[sig-instrumentation] [Jira:apiserver-auth] Prometheus Alert
 
 	// KubeAPIDown alert must be defined with severity=critical
 	// and must not be currently in a firing state.
-	g.It("[OTP][OCP-41901] should have KubeAPIDown alert rule defined and not currently firing [Serial][apigroup:config.openshift.io]",
+	g.It("[OTP][OCP-41901] should have KubeAPIDown alert rule defined and not currently firing [Serial][apigroup:config.openshift.io]", g.Label("Serial", "apigroup:config.openshift.io"), g.Serial,
 		ote.Informing(), func(ctx g.SpecContext) {
 			prometheusURL, bearerToken := mustGetPrometheusURLAndToken(ctx, oc)
 

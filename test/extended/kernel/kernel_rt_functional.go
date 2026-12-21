@@ -6,7 +6,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-node][Suite:openshift/nodes/realtime][Disruptive] Real time kernel should allow", g.Ordered, func() {
+var _ = g.Describe("[sig-node][Suite:openshift/nodes/realtime][Disruptive] Real time kernel should allow", g.Label("Disruptive", "sig-node"), g.Ordered, func() {
 	defer g.GinkgoRecover()
 	var (
 		oc = exutil.NewCLI(rtNamespace).AsAdmin()

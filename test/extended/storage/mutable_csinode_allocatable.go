@@ -43,7 +43,7 @@ const (
 )
 
 // This is [Serial] because it scales down operators and attaches/detaches ENIs to worker nodes.
-var _ = g.Describe(`[sig-storage][FeatureGate:MutableCSINodeAllocatableCount][Jira:"Storage"][Serial][Driver: ebs.csi.aws.com]`, func() {
+var _ = g.Describe(`[sig-storage][FeatureGate:MutableCSINodeAllocatableCount][Jira:"Storage"][Serial][Driver: ebs.csi.aws.com]`, g.Label("FeatureGate:MutableCSINodeAllocatableCount", "Serial", "sig-storage"), g.Serial, func() {
 	defer g.GinkgoRecover()
 	var (
 		ctx                                 = context.Background()

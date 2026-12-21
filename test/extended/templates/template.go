@@ -23,11 +23,11 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-devex][Feature:Templates] template-api", func() {
+var _ = g.Describe("[sig-devex][Feature:Templates] template-api", g.Label("Feature:Templates", "sig-devex"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("templates")
 
-	g.It("TestTemplate [apigroup:template.openshift.io]", func() {
+	g.It("TestTemplate [apigroup:template.openshift.io]", g.Label("apigroup:template.openshift.io"), func() {
 		t := g.GinkgoT()
 
 		for _, version := range []schema.GroupVersion{v1.SchemeGroupVersion} {
@@ -95,11 +95,11 @@ var _ = g.Describe("[sig-devex][Feature:Templates] template-api", func() {
 	})
 })
 
-var _ = g.Describe("[sig-devex][Feature:Templates] template-api", func() {
+var _ = g.Describe("[sig-devex][Feature:Templates] template-api", g.Label("Feature:Templates", "sig-devex"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("templates")
 
-	g.It("TestTemplateTransformationFromConfig [apigroup:template.openshift.io]", func() {
+	g.It("TestTemplateTransformationFromConfig [apigroup:template.openshift.io]", g.Label("apigroup:template.openshift.io"), func() {
 		t := g.GinkgoT()
 
 		clusterAdminClientConfig := oc.AdminConfig()

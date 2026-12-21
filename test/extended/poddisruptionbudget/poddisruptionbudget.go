@@ -25,7 +25,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-apps] poddisruptionbudgets", func() {
+var _ = g.Describe("[sig-apps] poddisruptionbudgets", g.Label("sig-apps"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLIWithPodSecurityLevel("poddisruptionbudgets", admissionapi.LevelRestricted)
 

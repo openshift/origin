@@ -11,13 +11,13 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-api-machinery] APIServer CR fields validation", func() {
+var _ = g.Describe("[sig-api-machinery] APIServer CR fields validation", g.Label("sig-api-machinery"), func() {
 	var (
 		oc = exutil.NewCLI("cluster-basic-auth")
 	)
 	defer g.GinkgoRecover()
 
-	g.It("additionalCORSAllowedOrigins [apigroup:config.openshift.io]", func() {
+	g.It("additionalCORSAllowedOrigins [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 		apiServerClient := oc.AdminConfigClient().ConfigV1().APIServers()
 
 		apiServer, err := apiServerClient.Get(context.Background(), "cluster", metav1.GetOptions{})

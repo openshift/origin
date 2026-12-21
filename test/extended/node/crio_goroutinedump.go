@@ -67,7 +67,7 @@ func findStuckImagePulls(dump string) []string {
 	return stuck
 }
 
-var _ = g.Describe("[sig-node][Late]", func() {
+var _ = g.Describe("[sig-node][Late]", g.Label("Late", "sig-node"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLIWithoutNamespace("crio-goroutine-dump")
 

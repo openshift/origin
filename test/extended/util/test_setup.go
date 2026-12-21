@@ -22,7 +22,6 @@ import (
 	rbacv1client "k8s.io/client-go/kubernetes/typed/rbac/v1"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/util/retry"
-	"k8s.io/kubernetes/openshift-hack/e2e"
 	conformancetestdata "k8s.io/kubernetes/test/conformance/testdata"
 	"k8s.io/kubernetes/test/e2e/framework"
 	"k8s.io/kubernetes/test/e2e/framework/testfiles"
@@ -119,7 +118,7 @@ func InitTest(dryRun bool) error {
 		// 2. all k8s tests (based on testfile location), which don't have specific wording in their name (see skipTestNamespaceCustomization)
 		isKubeNamespace := upgradeFilter.MatchString(baseName) || // 1.
 			(isGoModulePath(ginkgo.CurrentSpecReport().FileName(), "k8s.io/kubernetes", "test/e2e") && !skipTestNamespaceCustomization()) // 2.
-		return e2e.CreateTestingNS(ctx, baseName, c, labels, isKubeNamespace)
+		return createKubeTestingNS(ctx, baseName, c, labels, isKubeNamespace)
 	}
 
 	klog.V(2).Infof("Extended test version %s", version.Get().String())

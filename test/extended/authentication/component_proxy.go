@@ -33,7 +33,7 @@ import (
 	operator "github.com/openshift/origin/test/extended/util/operator"
 )
 
-var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authentication\"][OCPFeatureGate:AuthenticationComponentProxy][Serial]", func() {
+var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authentication\"][OCPFeatureGate:AuthenticationComponentProxy][Serial]", g.Label("OCPFeatureGate:AuthenticationComponentProxy", "Serial", "sig-auth"), g.Serial, func() {
 	oc := exutil.NewCLIWithoutNamespace("component-proxy")
 
 	var (

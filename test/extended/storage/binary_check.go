@@ -16,7 +16,7 @@ import (
 	admissionapi "k8s.io/pod-security-admission/api"
 )
 
-var _ = g.Describe("[sig-storage][Feature:StorageBinaries][Jira:Storage]", func() {
+var _ = g.Describe("[sig-storage][Feature:StorageBinaries][Jira:Storage]", g.Label("Feature:StorageBinaries", "sig-storage"), func() {
 	defer g.GinkgoRecover()
 	var (
 		oc = exutil.NewCLIWithPodSecurityLevel("storage-binaries-test", admissionapi.LevelPrivileged)

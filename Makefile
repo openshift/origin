@@ -49,6 +49,7 @@ verify-origin:
 	hack/verify-jsonformat.sh
 	hack/verify-generated.sh
 	hack/verify-tls-ownership.sh
+	hack/verify-ote-conventions.sh
 .PHONY: verify-origin verify
 verify: verify-origin verify-apm verify-shared
 

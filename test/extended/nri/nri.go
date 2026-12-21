@@ -23,7 +23,7 @@ import (
 // Exercises the NRI path from CRI-O to a plugin to a workload through the
 // Kubernetes API: the plugin is a DaemonSet and the workloads are pods. The
 // scenarios map to the cases in CRI-O's test/nri.bats, see README.md.
-var _ = g.Describe("[Suite:openshift/nri][sig-node] Node Resource Interface", func() {
+var _ = g.Describe("[Suite:openshift/nri][sig-node] Node Resource Interface", g.Label("sig-node"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("nri").AsAdmin()

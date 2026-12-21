@@ -75,10 +75,10 @@ var rotationTarget = rotationTargetRefs{
 	LeafSecret:        objectRef{Namespace: kubeAPIServerNamespace, Name: "aggregator-client"},
 }
 
-var _ = g.Describe("[sig-kube-apiserver][OCPFeatureGate:ClusterWideCertRotation][Serial][Disruptive][Suite:openshift/pkiconfig] PKI rotation observation", func() {
+var _ = g.Describe("[sig-kube-apiserver][OCPFeatureGate:ClusterWideCertRotation][Serial][Disruptive][Suite:openshift/pkiconfig] PKI rotation observation", g.Label("Disruptive", "OCPFeatureGate:ClusterWideCertRotation", "Serial", "sig-kube-apiserver"), g.Serial, func() {
 	oc := exutil.NewCLIWithoutNamespace("pki-rotation-observation")
 
-	g.It("should observe a signer rotation, its propagation into the CA bundle, and a dependent leaf rotation [apigroup:pki.openshift.io][Skipped:MicroShift]", func(ctx context.Context) {
+	g.It("should observe a signer rotation, its propagation into the CA bundle, and a dependent leaf rotation [apigroup:pki.openshift.io][Skipped:MicroShift]", g.Label("Skipped:MicroShift", "apigroup:pki.openshift.io"), func(ctx context.Context) {
 		testRotationIsObservable(ctx, oc.AdminKubeClient(), oc.AdminPKIClient().PkiV1())
 	})
 })

@@ -11,7 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-var _ = g.Describe("[sig-node][Late]", func() {
+var _ = g.Describe("[sig-node][Late]", g.Label("Late", "sig-node"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLIWithoutNamespace("no-systemd-timeouts")

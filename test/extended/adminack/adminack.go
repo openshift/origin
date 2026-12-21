@@ -12,12 +12,12 @@ import (
 	"k8s.io/kubernetes/test/e2e/framework"
 )
 
-var _ = g.Describe("[sig-cluster-lifecycle]", func() {
+var _ = g.Describe("[sig-cluster-lifecycle]", g.Label("sig-cluster-lifecycle"), func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("cli-deployment")
 
 	g.Describe("TestAdminAck", func() {
-		g.It("should succeed [apigroup:config.openshift.io]", func() {
+		g.It("should succeed [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 			config, err := framework.LoadConfig()
 			o.Expect(err).NotTo(o.HaveOccurred())
 			ctx := context.Background()

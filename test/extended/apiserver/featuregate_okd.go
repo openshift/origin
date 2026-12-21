@@ -23,12 +23,12 @@ func isOKD(oc *exutil.CLI) (bool, error) {
 	return strings.Contains(current, "okd-scos"), nil
 }
 
-var _ = g.Describe("[sig-api-machinery][Feature:FeatureGate][OCPFeatureGate:OKD]", func() {
+var _ = g.Describe("[sig-api-machinery][Feature:FeatureGate][OCPFeatureGate:OKD]", g.Label("Feature:FeatureGate", "OCPFeatureGate:OKD", "sig-api-machinery"), func() {
 	defer g.GinkgoRecover()
 
 	oc := exutil.NewCLI("featuregate-okd")
 
-	g.It("should reject OKD featureset on OCP clusters [apigroup:config.openshift.io]", func() {
+	g.It("should reject OKD featureset on OCP clusters [apigroup:config.openshift.io]", g.Label("apigroup:config.openshift.io"), func() {
 		// Skip this test on OKD clusters - OKD featureset is allowed on OKD
 		okdCluster, err := isOKD(oc)
 		o.Expect(err).NotTo(o.HaveOccurred(), "Failed to determine if cluster is OKD")

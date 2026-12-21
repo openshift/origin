@@ -12,7 +12,7 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-cli] oc service", func() {
+var _ = g.Describe("[sig-cli] oc service", g.Label("sig-cli"), func() {
 	defer g.GinkgoRecover()
 
 	var oc = exutil.NewCLI("oc-service")

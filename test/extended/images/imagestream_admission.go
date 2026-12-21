@@ -23,17 +23,17 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
-var _ = g.Describe("[sig-imageregistry][Feature:ImageTriggers][Serial] ImageStream admission", func() {
+var _ = g.Describe("[sig-imageregistry][Feature:ImageTriggers][Serial] ImageStream admission", g.Label("Feature:ImageTriggers", "Serial", "sig-imageregistry"), g.Serial, func() {
 	defer g.GinkgoRecover()
 	oc := exutil.NewCLI("imagestream-admission")
 
-	g.It("TestImageStreamTagsAdmission [apigroup:image.openshift.io]", func() {
+	g.It("TestImageStreamTagsAdmission [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 		TestImageStreamTagsAdmission(g.GinkgoT(), oc)
 	})
-	g.It("TestImageStreamAdmitSpecUpdate [apigroup:image.openshift.io]", func() {
+	g.It("TestImageStreamAdmitSpecUpdate [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 		TestImageStreamAdmitSpecUpdate(g.GinkgoT(), oc)
 	})
-	g.It("TestImageStreamAdmitStatusUpdate [apigroup:image.openshift.io]", func() {
+	g.It("TestImageStreamAdmitStatusUpdate [apigroup:image.openshift.io]", g.Label("apigroup:image.openshift.io"), func() {
 		TestImageStreamAdmitStatusUpdate(g.GinkgoT(), oc)
 	})
 })
