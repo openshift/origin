@@ -28,6 +28,11 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+// podReasonPreempting is the pod status reason the kubelet sets when it preempts
+// a pod to admit a critical one. It matches events.PreemptContainer in
+// k8s.io/kubernetes/pkg/kubelet/events.
+const podReasonPreempting = "Preempting"
+
 type operatorLogAnalyzer struct {
 	kubeClient      kubernetes.Interface
 	reducedTopology bool
@@ -190,6 +195,11 @@ func scanAllOperatorPods(ctx context.Context, kubeClient kubernetes.Interface, r
 			continue
 		}
 
+		if isPreemptedByKubelet(&pod) {
+			logrus.Infof("operator-log-scraper: skipping pods/%s -n %s: pod was preempted by the kubelet", pod.Name, pod.Namespace)
+			continue
+		}
+
 		for _, container := range pod.Spec.Containers {
 			streamer := podaccess.NewOneTimePodStreamer(kubeClient, pod.Namespace, pod.Name, container.Name, logHandlers...)
 			if err := streamer.ReadLog(ctx); err != nil {
@@ -210,6 +220,23 @@ func scanAllOperatorPods(ctx context.Context, kubeClient kubernetes.Interface, r
 	}
 
 	return errors.Join(errs...)
+}
+
+// isPreemptedByKubelet reports whether the kubelet preempted pod to make room for
+// a critical pod. This is expected during installation: the first control plane
+// node to become ready receives most operators, and the kubelet preempts some of
+// them if the kube-apiserver static pod does not fit when it arrives. Their
+// controllers replace them, but the preempted pods remain in the API as Failed
+// after their containers, and so their logs, have been removed.
+//
+// Kubelets before 1.38 answered a log request for a removed container with a 200
+// and the error text as the body, which hid the missing log. Since
+// https://github.com/kubernetes/kubernetes/pull/140154 they answer with a 400.
+//
+// Pods that failed for any other reason are still scraped, so that a missing log
+// from an operator that crashed is reported.
+func isPreemptedByKubelet(pod *corev1.Pod) bool {
+	return pod.Status.Phase == corev1.PodFailed && pod.Status.Reason == podReasonPreempting
 }
 
 // isPodDeletedAfterListing reports whether err is ReadLog failing to look up
