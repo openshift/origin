@@ -19,6 +19,7 @@ filters:
     - jogeo
     - jacobsee
     - jubittajohn
+    - patrickdillon
   "^\\.go.(mod|sum)$":
     labels:
     - "vendor-update"
