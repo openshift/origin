@@ -5,49 +5,45 @@ import (
 	"strings"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
-	kubefake "k8s.io/client-go/kubernetes/fake"
-	appsclientv1 "k8s.io/client-go/kubernetes/typed/apps/v1"
 )
 
-func TestDeploymentProxyConfigValidation(t *testing.T) {
+func TestProxyConfigFromDeploymentValidation(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name           string
-		names          [3]string
-		selector       corev1.ConfigMapKeySelector
-		nilDeployments bool
-		wantErr        string
+		name          string
+		container     string
+		selector      corev1.ConfigMapKeySelector
+		nilDeployment bool
+		wantErr       string
 	}{
-		{name: "nil deployments", names: [3]string{"ns", "deployment", "container"}, nilDeployments: true, wantErr: "deployments client must not be nil"},
-		{name: "empty namespace", names: [3]string{"", "deployment", "container"}, wantErr: "must be non-empty"},
-		{name: "empty deployment", names: [3]string{"ns", "", "container"}, wantErr: "must be non-empty"},
-		{name: "empty container", names: [3]string{"ns", "deployment", ""}, wantErr: "must be non-empty"},
-		{name: "blank namespace", names: [3]string{" ", "deployment", "container"}, wantErr: "must be non-empty"},
-		{name: "selector key only", names: [3]string{"ns", "deployment", "container"}, selector: corev1.ConfigMapKeySelector{Key: "ca.crt"}, wantErr: "must provide both name and key"},
+		{name: "nil deployment", container: "container", nilDeployment: true, wantErr: "deployment must not be nil"},
+		{name: "empty container", container: "", wantErr: "must be non-empty"},
+		{name: "blank container", container: " ", wantErr: "must be non-empty"},
+		{name: "selector key only", container: "container", selector: corev1.ConfigMapKeySelector{Key: "ca.crt"}, wantErr: "must provide both name and key"},
 		{
-			name: "selector name only", names: [3]string{"ns", "deployment", "container"},
+			name: "selector name only", container: "container",
 			selector: corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "proxy-ca"}}, wantErr: "must provide both name and key",
 		},
 		{
-			name: "blank selector key", names: [3]string{"ns", "deployment", "container"},
+			name: "blank selector key", container: "container",
 			selector: corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "proxy-ca"}, Key: " "}, wantErr: "must provide both name and key",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			client := kubefake.NewSimpleClientset()
-			var deployments appsclientv1.DeploymentsGetter = client.AppsV1()
-			if tc.nilDeployments {
-				deployments = nil
+			deployment := &appsv1.Deployment{
+				ObjectMeta: metav1.ObjectMeta{Name: "proxy-client", Namespace: "test-namespace"},
 			}
-			_, err := DeploymentProxyConfig(context.Background(), tc.names[0], tc.names[1], tc.names[2], tc.selector, deployments, client.CoreV1())
+			if tc.nilDeployment {
+				deployment = nil
+			}
+			_, err := ProxyConfigFromDeployment(context.Background(), deployment, tc.container, tc.selector, nil)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("error = %v, want message containing %q", err, tc.wantErr)
-			}
-			if len(client.Actions()) != 0 {
-				t.Error("invalid arguments caused API access")
 			}
 		})
 	}

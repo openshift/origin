@@ -407,7 +407,7 @@ func TestProxyConfigMatches(t *testing.T) {
 	}
 }
 
-func TestReadDeploymentProxyConfig(t *testing.T) {
+func TestReadProxyConfigFromDeployment(t *testing.T) {
 	t.Parallel()
 	readErr := errors.New("injected API failure")
 	optional := true
@@ -471,8 +471,7 @@ func TestReadDeploymentProxyConfig(t *testing.T) {
 			}}},
 		},
 		{name: "missing container", omitContainer: true, wantErr: `container "application" not found`},
-		{name: "missing deployment", omitDeploy: true, wantErr: "not found"},
-		{name: "deployment API failure", failResource: "deployments", wantErr: "injected API failure"},
+		{name: "nil deployment", omitDeploy: true, wantErr: "deployment must not be nil"},
 		{
 			name: "missing CA configmap",
 			volumes: []corev1.Volume{{Name: "proxy-ca-volume", VolumeSource: corev1.VolumeSource{
@@ -507,11 +506,6 @@ func TestReadDeploymentProxyConfig(t *testing.T) {
 				Name: "another-sidecar", Env: []corev1.EnvVar{{Name: "HTTPS_PROXY", Value: "http://wrong-proxy"}},
 			})
 			client := kubefake.NewSimpleClientset()
-			if !tc.omitDeploy {
-				if err := client.Tracker().Add(deployment); err != nil {
-					t.Fatal(err)
-				}
-			}
 			if tc.caData != nil {
 				if err := client.Tracker().Add(&corev1.ConfigMap{
 					ObjectMeta: metav1.ObjectMeta{Name: "mounted-proxy-ca", Namespace: "test-namespace"}, Data: tc.caData,
@@ -528,13 +522,17 @@ func TestReadDeploymentProxyConfig(t *testing.T) {
 			if tc.nilConfigMaps {
 				configMaps = nil
 			}
-			got, err := DeploymentProxyConfig(context.Background(),
-				"test-namespace", "proxy-client", "application",
+			deploymentObj := deployment
+			if tc.omitDeploy {
+				deploymentObj = nil
+			}
+			got, err := ProxyConfigFromDeployment(context.Background(),
+				deploymentObj, "application",
 				corev1.ConfigMapKeySelector{
 					LocalObjectReference: corev1.LocalObjectReference{Name: "mounted-proxy-ca"},
 					Key:                  "custom-ca.pem",
 					Optional:             tc.optional,
-				}, client.AppsV1(), configMaps)
+				}, configMaps)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("error = %v, want error containing %q", err, tc.wantErr)
