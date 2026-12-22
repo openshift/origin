@@ -1,9 +1,9 @@
-# TRT-1286: Extension Mirrored Image Propagation — Origin Implementation Plan
+# TRT-1286: Extension Mirrored Image Propagation - Origin Implementation Plan
 
 **Jira Issues:**
 
-- Original: [TRT-1286](https://redhat.atlassian.net/browse/TRT-1286) — Extension binaries should be able to provide and consume mirrored images
-- Planning subtask: [TRT-3108](https://redhat.atlassian.net/browse/TRT-3108) — Plan origin-side mirrored-image flag propagation for TRT-1286
+- Original: [TRT-1286](https://redhat.atlassian.net/browse/TRT-1286) - Extension binaries should be able to provide and consume mirrored images
+- Planning subtask: [TRT-3108](https://redhat.atlassian.net/browse/TRT-3108) - Plan origin-side mirrored-image flag propagation for TRT-1286
 
 **Repository:** openshift/origin
 
@@ -39,7 +39,7 @@ library itself.
 
 ### Test execution (`openshift-tests run` / `run-upgrade`)
 
-- **Run flags:** `pkg/cmd/openshift-tests/run/flags.go` — `--from-repository` sets
+- **Run flags:** `pkg/cmd/openshift-tests/run/flags.go` - `--from-repository` sets
   `FromRepository`, propagated via `KUBE_TEST_REPO` env var.
 - **Environment setup:** `RunSuiteOptions.TestCommandEnvironment()`
   (`pkg/cmd/openshift-tests/run/options.go:46`) and the equivalent in
@@ -83,9 +83,9 @@ library itself.
 The implementation adds a three-stage handoff for mirrored images:
 
 1. **Discover + Map:** `openshift-tests images` gains a new flag
-   (`--output-mapping` or similar) that writes a JSON file mapping each original
-   pullspec to its mirrored pullspec alongside the existing mirror list output.
-   This file is generated from the same `collectImageMappings()` data.
+   `--to-mapping-file` that writes a JSON file mapping each original pullspec to
+   its mirrored pullspec in addition to the existing mirror list output. This
+   file is generated from the same `collectImageMappings()` data.
 
 2. **Store:** CI mirrors the images using the existing mirror list, then passes the
    JSON mapping file path to `openshift-tests run` / `run-upgrade` via a new flag
@@ -114,14 +114,12 @@ original pullspec to the mirrored one). The mapping is generated from the same
 `source` field (before any community-mirror rewriting) as the key and the
 `destination` field as the value.
 
-**Assumption:** The exact JSON schema consumed by OTE v1.2's `--mirrored-images`
-flag needs to be verified once the vendor bump is done. The plan assumes a simple
-`map[string]string` based on TRT-3108's description; if OTE uses a different
-structure, the serialization step adjusts accordingly.
+The JSON schema is a simple `map[string]string` (confirmed by reviewer), matching
+OTE v1.2's `--mirrored-images` consumer contract.
 
 ## Implementation Steps
 
-### Step 1: Vendor bump — OTE to v1.2+
+### Step 1: Vendor bump - OTE to v1.2+
 
 **Files:**
 - `go.mod`
@@ -145,9 +143,9 @@ structure, the serialization step adjusts accordingly.
 - `pkg/cmd/openshift-tests/images/images_command.go`
 
 **Actions:**
-1. Add a new flag `--to-mapping-file` (or `--output-mapping`) that accepts a file
-   path. When specified, the command writes a JSON mapping file in addition to (or
-   instead of) the mirror list to stdout.
+1. Add a new flag `--to-mapping-file` that accepts a file path. When specified,
+   the command writes a JSON mapping file in addition to the mirror list on
+   stdout.
 2. Build the mapping from the same `collectImageMappings()` result. For each
    `imageMapping`, the key is the original pullspec (`source` before community-mirror
    rewrite) and the value is the `destination`. Origin's own static images
@@ -168,7 +166,7 @@ structure, the serialization step adjusts accordingly.
 **Design choice:** The mapping must preserve the **original** pullspec as the key
 (the upstream image location as declared by the extension), not the
 community-mirror source. The reason is that extension binaries call
-`images.LocationFor(originalPullspec)` at runtime — they know the original, not
+`images.LocationFor(originalPullspec)` at runtime; they know the original, not
 the intermediate mirror location. The `collectImageMappings()` function already
 has access to both: `source` holds the original before `rewriteSourcesToCommunityMirror`
 modifies it. The mapping should be built before that rewrite, or the original should
@@ -176,7 +174,7 @@ be preserved alongside the mapping.
 
 **Assumption:** The exact semantics of "original pullspec" may differ between k8s
 image configs (index-based) and OTE extension images. This needs careful
-verification during implementation — specifically, that the key used in the mapping
+verification during implementation; specifically, that the key used in the mapping
 matches what `images.LocationFor()` will look up at runtime.
 
 ### Step 3: Accept `--mirrored-images` in `run` and `run-upgrade`
@@ -200,9 +198,9 @@ matches what `images.LocationFor()` will look up at runtime.
 ### Step 4: Propagate `--mirrored-images` to extension binaries at test execution time
 
 **Files:**
-- `pkg/test/extensions/binary.go` — `RunTests()` method
-- `pkg/test/ginkgo/test_runner.go` — `commandContext`, `RunTestInNewProcess()`
-- `pkg/test/ginkgo/cmd_runsuite.go` — `GinkgoRunSuiteOptions`
+- `pkg/test/extensions/binary.go` - `RunTests()` method
+- `pkg/test/ginkgo/test_runner.go` - `commandContext`, `RunTestInNewProcess()`
+- `pkg/test/ginkgo/cmd_runsuite.go` - `GinkgoRunSuiteOptions`
 
 **Actions:**
 1. Add a `MirroredImagesPath string` field to `GinkgoRunSuiteOptions`.
@@ -218,7 +216,7 @@ matches what `images.LocationFor()` will look up at runtime.
      flag (preserving backward compatibility).
 5. For the self-reference binary (`os.Args[0]`), Origin's own tests use the
    existing `KUBE_TEST_REPO` / `image.InitializeImages()` path for image
-   resolution — `--mirrored-images` does not change this. However, since Origin
+   resolution; `--mirrored-images` does not change this. However, since Origin
    registers as an OTE extension at v1.2, its `run-test` path should also accept
    the flag gracefully (OTE handles this in the framework).
 
@@ -233,8 +231,8 @@ matches what `images.LocationFor()` will look up at runtime.
 ### Step 5: Unit tests
 
 **Files:**
-- `pkg/cmd/openshift-tests/images/images_command_test.go` — mapping generation
-- `pkg/test/extensions/binary_test.go` (new or extended) — API version gating for
+- `pkg/cmd/openshift-tests/images/images_command_test.go` - mapping generation
+- `pkg/test/extensions/binary_test.go` (new or extended) - API version gating for
   `--mirrored-images`
 
 **Actions:**
@@ -249,10 +247,10 @@ matches what `images.LocationFor()` will look up at runtime.
 
 ### Automated checks
 
-- `make build` — confirms compilation succeeds.
-- `go vet ./...` — catches static analysis issues.
-- `go test ./pkg/...` — unit tests including new ones.
-- `make verify` — lint, generated-file checks, TLS ownership verification.
+- `make build` - confirms compilation succeeds.
+- `go vet ./...` - catches static analysis issues.
+- `go test ./pkg/...` - unit tests including new ones.
+- `make verify` - lint, generated-file checks, TLS ownership verification.
 
 ### Manual verification (requires cluster)
 
@@ -266,7 +264,7 @@ matches what `images.LocationFor()` will look up at runtime.
 - Against a cluster with a mirrored registry, run a small test suite with
   `--mirrored-images` and verify that tests use the mirrored pullspecs.
 
-### Integration verification (CI — out of scope for this PR)
+### Integration verification (CI - out of scope for this PR)
 
 - A follow-up CI change would run `openshift-tests images`, perform the mirror,
   generate the mapping JSON, and pass it to `openshift-tests run --mirrored-images`.
@@ -294,7 +292,7 @@ matches what `images.LocationFor()` will look up at runtime.
    self-reference will advertise v1.2, so `--mirrored-images` would be passed to
    it. Origin's own `run-test` command (from OTE's `cmdrun.NewRunTestCommand`)
    must handle this flag. Since this is handled by OTE's framework code, it should
-   work automatically after the vendor bump — but it needs verification.
+   work automatically after the vendor bump - but it needs verification.
 
 5. **Concurrent image mapping writes.** The `images` command is typically run once
    before `run`/`run-upgrade`. The mapping file is a static artifact, not modified
@@ -304,26 +302,19 @@ matches what `images.LocationFor()` will look up at runtime.
    processes. It must be an absolute path or a path valid relative to the working
    directory of the child process. Since external binaries are executed with
    `exec.Command`, they inherit the parent's working directory, so relative paths
-   work — but absolute paths are safer and should be recommended in documentation.
+   work - but absolute paths are safer and should be recommended in documentation.
 
-## Open Questions
+## Resolved Questions
 
-1. **Exact JSON schema for `--mirrored-images`:** The plan assumes a simple
-   `map[string]string`. The actual schema consumed by OTE v1.2 needs to be
-   confirmed by inspecting the merged OTE PR #86. If it differs, Step 2
-   (serialization) adjusts. **Impact:** changes the mapping generation code.
-   **Resolution:** inspect OTE PR #86 implementation.
+1. **JSON schema for `--mirrored-images`:** Confirmed as a simple
+   `map[string]string` JSON object. The file is a plain JSON object mapping
+   original pullspec strings to mirrored pullspec strings.
 
-2. **Origin static image handling:** Origin's built-in tests use
-   `image.InitializeImages()` and `KUBE_TEST_REPO` for image resolution. Should
-   Origin's own static images also appear in the mapping, or only extension-declared
-   images? TRT-3108 says "original pullspec before rewriting the copy source" which
-   suggests all images. **Impact:** determines whether `originMappingsFromUpstream()`
-   entries appear in the mapping. **Resolution:** confirm with the team whether
-   Origin's own image resolution should transition to `--mirrored-images` or remain
-   on the existing `KUBE_TEST_REPO` path.
+2. **Origin static image handling:** Include static Origin images selected for
+   the job's mirror in the extension map, keyed by their original pullspec. Do
+   not change how built-in tests resolve images; they continue to use
+   `image.InitializeImages()` and `KUBE_TEST_REPO`.
 
-3. **Flag naming consistency:** This plan uses `--mirrored-images` to match
-   TRT-1286 acceptance criteria and OTE's flag name. The output flag for the mapping
-   file is tentatively `--to-mapping-file`. Confirm naming before implementation.
-   **Impact:** cosmetic, easy to change. **Resolution:** team review.
+3. **Flag naming:** `--to-mapping-file` for the `images` subcommand output flag.
+   `--mirrored-images` for the `run`/`run-upgrade` input flag and OTE's
+   `run-test` flag.
