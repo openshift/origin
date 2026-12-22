@@ -157,7 +157,7 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 					).Execute()
 					o.Expect(err).NotTo(o.HaveOccurred(), "failed to patch FlowCollector finalizers: %v", err)
 					err = oc.AsAdmin().WithoutNamespace().Run("delete").WithContext(ctx).Args(
-						"flowcollectors.flows.netobserv.io", flowCollectorName, "--timeout=1m",
+						"flowcollectors.flows.netobserv.io", flowCollectorName, "--ignore-not-found", "--timeout=1m",
 					).Execute()
 					o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete FlowCollector instance: %v", err)
 				}

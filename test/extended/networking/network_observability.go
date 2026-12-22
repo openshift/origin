@@ -234,7 +234,7 @@ func uninstallNetObserv(ctx context.Context, oc *exutil.CLI, client kubernetes.I
 	g.By("removing FlowCollector CR")
 	err := oc.AsAdmin().WithoutNamespace().Run("delete").Args(
 		"flowcollector", flowCollectorName, "--ignore-not-found", "--timeout=2m",
-	).Execute()
+	).WithContext(ctx).Execute()
 	o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete FlowCollector: %v", err)
 
 	g.By("removing NetObserv OLM resources")
@@ -244,14 +244,15 @@ func uninstallNetObserv(ctx context.Context, oc *exutil.CLI, client kubernetes.I
 		{"operatorgroup", "--all", "-n", netobservOperatorNamespace},
 		{"installplan", "--all", "-n", netobservOperatorNamespace},
 	} {
-		err = oc.AsAdmin().WithoutNamespace().Run("delete").Args(append(args, "--ignore-not-found", "--timeout=2m")...).Execute()
+		// Use WithContext(ctx) so the command stops when the spec context is cancelled.
+		err = oc.AsAdmin().WithoutNamespace().Run("delete").Args(append(args, "--ignore-not-found", "--timeout=2m")...).WithContext(ctx).Execute()
 		o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete %s: %v", args[0], err)
 	}
 
 	g.By("removing FlowCollector CRD")
 	err = oc.AsAdmin().WithoutNamespace().Run("delete").Args(
 		"crd", "flowcollectors.flows.netobserv.io", "--ignore-not-found", "--timeout=2m",
-	).Execute()
+	).WithContext(ctx).Execute()
 	o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete FlowCollector CRD: %v", err)
 
 	g.By("waiting for operator pods to terminate")
