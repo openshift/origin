@@ -3,7 +3,6 @@ package router
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"slices"
 	"sort"
@@ -20,23 +19,24 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/wait"
 	e2e "k8s.io/kubernetes/test/e2e/framework"
+	e2eendpointslice "k8s.io/kubernetes/test/e2e/framework/endpointslice"
 	e2epod "k8s.io/kubernetes/test/e2e/framework/pod"
 	e2eoutput "k8s.io/kubernetes/test/e2e/framework/pod/output"
 	admissionapi "k8s.io/pod-security-admission/api"
-	utilpointer "k8s.io/utils/pointer"
+	utilnet "k8s.io/utils/net"
 	"k8s.io/utils/ptr"
 
-	configv1 "github.com/openshift/api/config/v1"
-	routev1 "github.com/openshift/api/route/v1"
 	securityv1 "github.com/openshift/api/security/v1"
-	routeclientset "github.com/openshift/client-go/route/clientset/versioned"
 
 	"github.com/openshift/origin/test/extended/router/h2spec"
-	"github.com/openshift/origin/test/extended/router/shard"
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
 const h2specDialTimeoutInSeconds = 30
+
+// h2specHAProxyPort is the port HAProxy listens on, and the h2spec-haproxy
+// service exposes, for h2spec to connect to.
+const h2specHAProxyPort = 8443
 
 type h2specFailingTest struct {
 	TestCase   *h2spec.JUnitTestCase
@@ -52,40 +52,16 @@ var _ = g.Describe("[sig-network-edge][Conformance][Area:Networking][Feature:Rou
 	// hook
 	g.AfterEach(func() {
 		if g.CurrentSpecReport().Failed() {
-			client := routeclientset.NewForConfigOrDie(oc.AdminConfig()).RouteV1().Routes(oc.KubeFramework().Namespace.Name)
-			if routes, _ := client.List(context.Background(), metav1.ListOptions{}); routes != nil {
-				outputIngress(routes.Items...)
-			}
 			exutil.DumpPodLogsStartingWith("h2spec", oc)
 		}
 	})
 
+	// h2spec validates the HTTP/2 implementation of the HAProxy shipped in the
+	// payload, so it connects straight to the HAProxy service. Cloud load
+	// balancers, DNS and the router are intentionally left out of the path:
+	// they don't interpret HTTP/2 frames and only add transport-level noise.
 	g.Describe("The HAProxy router", func() {
 		g.It("should pass the h2spec conformance tests [apigroup:authorization.openshift.io][apigroup:user.openshift.io][apigroup:security.openshift.io][apigroup:operator.openshift.io]", func() {
-			isProxyJob, err := exutil.IsClusterProxyEnabled(oc)
-			o.Expect(err).NotTo(o.HaveOccurred(), "failed to get proxy configuration")
-			if isProxyJob {
-				g.Skip("Skip on proxy jobs")
-			}
-
-			infra, err := oc.AdminConfigClient().ConfigV1().Infrastructures().Get(context.Background(), "cluster", metav1.GetOptions{})
-			o.Expect(err).NotTo(o.HaveOccurred(), "failed to get cluster-wide infrastructure")
-			if !platformHasHTTP2LoadBalancerService(infra.Status.PlatformStatus.Type) {
-				g.Skip("Skip on platforms where the default router is not exposed by a load balancer service.")
-			}
-
-			dualStackIPFamily := false
-			if infra.Status.PlatformStatus != nil && infra.Status.PlatformStatus.AWS != nil {
-				ipFamily := infra.Status.PlatformStatus.AWS.IPFamily
-				if ipFamily == configv1.DualStackIPv4Primary || ipFamily == configv1.DualStackIPv6Primary {
-					dualStackIPFamily = true
-				}
-			}
-
-			g.By("Getting the default domain")
-			defaultDomain, err := getDefaultIngressClusterDomainName(oc, time.Minute)
-			o.Expect(err).NotTo(o.HaveOccurred(), "failed to find default domain name")
-
 			g.By("Locating the router image reference")
 			routerImage, err := exutil.FindRouterImage(oc)
 			o.Expect(err).NotTo(o.HaveOccurred())
@@ -107,12 +83,20 @@ var _ = g.Describe("[sig-network-edge][Conformance][Area:Networking][Feature:Rou
 			)
 			o.Expect(err).NotTo(o.HaveOccurred())
 
-			// On dual-stack clusters, HAProxy needs a separate IPv6 bind
-			// with v6only to listen on both address families.
-			v6onlyBind := ""
-			if dualStackIPFamily {
-				v6onlyBind = "\n\tbind :::8443 ssl crt /tmp/bundle.pem alpn h2 v6only"
+			// HAProxy must listen on every IP family of the service network,
+			// otherwise probes and h2spec cannot reach it on IPv6 single-stack
+			// clusters. A separate IPv6 bind with v6only is used because
+			// binding :: may fail where IPv6 is disabled.
+			hasIPv4, hasIPv6, err := serviceNetworkIPFamilies(oc)
+			o.Expect(err).NotTo(o.HaveOccurred())
+			var binds []string
+			if hasIPv4 {
+				binds = append(binds, fmt.Sprintf("bind *:%d ssl crt /tmp/bundle.pem alpn h2", h2specHAProxyPort))
 			}
+			if hasIPv6 {
+				binds = append(binds, fmt.Sprintf("bind :::%d ssl crt /tmp/bundle.pem alpn h2 v6only", h2specHAProxyPort))
+			}
+			o.Expect(binds).NotTo(o.BeEmpty(), "service network has no IPv4 nor IPv6 CIDR")
 
 			g.By("Creating h2spec test service config")
 			ns := oc.KubeFramework().Namespace.Name
@@ -145,7 +129,7 @@ frontend fe_proxy_tls
 	declare capture request len 40000
 	http-request capture req.body id 0
 	log global
-	bind *:8443 ssl crt /tmp/bundle.pem alpn h2` + v6onlyBind + `
+	` + strings.Join(binds, "\n\t") + `
 	default_backend haproxy-availability-ok
 backend haproxy-availability-ok
 	errorfile 503 /etc/haproxy/errorfile
@@ -268,7 +252,9 @@ BFNBRELPe53ZdLKWpf2Sr96vRPRNw
 				},
 			}
 
-			_, err = oc.AdminKubeClient().CoreV1().ConfigMaps(ns).Create(context.Background(), configMap, metav1.CreateOptions{})
+			adminKubeClient := oc.AdminKubeClient()
+
+			_, err = adminKubeClient.CoreV1().ConfigMaps(ns).Create(context.Background(), configMap, metav1.CreateOptions{})
 			o.Expect(err).NotTo(o.HaveOccurred())
 
 			g.By("Creating h2spec test service h2spec-haproxy pod")
@@ -336,8 +322,8 @@ BFNBRELPe53ZdLKWpf2Sr96vRPRNw
 						Port: intstr.FromInt(8443),
 					},
 				},
-				InitialDelaySeconds: 10,
-				PeriodSeconds:       30,
+				InitialDelaySeconds: 5,
+				PeriodSeconds:       5,
 				SuccessThreshold:    1,
 			}
 			haproxyContainer.ReadinessProbe = probe.DeepCopy()
@@ -354,7 +340,7 @@ BFNBRELPe53ZdLKWpf2Sr96vRPRNw
 				},
 			}
 
-			_, err = oc.AdminKubeClient().CoreV1().Pods(ns).Create(context.Background(), routerPod, metav1.CreateOptions{})
+			_, err = adminKubeClient.CoreV1().Pods(ns).Create(context.Background(), routerPod, metav1.CreateOptions{})
 			o.Expect(err).NotTo(o.HaveOccurred())
 
 			g.By("Creating h2spec test service object")
@@ -381,7 +367,7 @@ BFNBRELPe53ZdLKWpf2Sr96vRPRNw
 				},
 			}
 
-			_, err = oc.AdminKubeClient().CoreV1().Services(ns).Create(context.Background(), service, metav1.CreateOptions{})
+			_, err = adminKubeClient.CoreV1().Services(ns).Create(context.Background(), service, metav1.CreateOptions{})
 			o.Expect(err).NotTo(o.HaveOccurred())
 
 			g.By("Creating h2spec test service h2spec pod")
@@ -405,72 +391,18 @@ BFNBRELPe53ZdLKWpf2Sr96vRPRNw
 				},
 			}
 
-			_, err = oc.AdminKubeClient().CoreV1().Pods(ns).Create(context.Background(), h2specPod, metav1.CreateOptions{})
+			_, err = adminKubeClient.CoreV1().Pods(ns).Create(context.Background(), h2specPod, metav1.CreateOptions{})
 			o.Expect(err).NotTo(o.HaveOccurred())
 
-			e2e.ExpectNoError(e2epod.WaitForPodNameRunningInNamespace(context.TODO(), oc.KubeClient(), "h2spec-haproxy", oc.KubeFramework().Namespace.Name))
-			e2e.ExpectNoError(e2epod.WaitForPodNameRunningInNamespace(context.TODO(), oc.KubeClient(), "h2spec", oc.KubeFramework().Namespace.Name))
+			g.By("Waiting for the h2spec pods and the h2spec-haproxy service endpoint to be ready")
+			// Ready, not just Running: the HAProxy sidecar only listens once the
+			// serving cert is mounted and its probes pass. The endpoint check
+			// avoids dialing the service before the ready pod is published.
+			e2e.ExpectNoError(e2epod.WaitTimeoutForPodReadyInNamespace(context.TODO(), adminKubeClient, "h2spec-haproxy", ns, 5*time.Minute))
+			e2e.ExpectNoError(e2epod.WaitForPodNameRunningInNamespace(context.TODO(), adminKubeClient, "h2spec", ns))
+			e2e.ExpectNoError(e2eendpointslice.WaitForEndpointCount(context.TODO(), adminKubeClient, ns, "h2spec-haproxy", 1))
 
-			shardFQDN := oc.Namespace() + "." + defaultDomain
-
-			// The new router shard is using a namespace
-			// selector so label this test namespace to
-			// match.
-			g.By("By labelling the namespace")
-			err = oc.AsAdmin().Run("label").Args("namespace", oc.Namespace(), "type="+oc.Namespace()).Execute()
-			o.Expect(err).NotTo(o.HaveOccurred())
-
-			g.By("Creating routes to test for h2spec compliance")
-			h2specRoute := &routev1.Route{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "h2spec-passthrough",
-					Labels: map[string]string{
-						"app":  "h2spec-haproxy",
-						"type": oc.Namespace(),
-					},
-				},
-				Spec: routev1.RouteSpec{
-					Host: "h2spec-passthrough." + shardFQDN,
-					Port: &routev1.RoutePort{
-						TargetPort: intstr.FromInt(8443),
-					},
-					TLS: &routev1.TLSConfig{
-						Termination:                   routev1.TLSTerminationPassthrough,
-						InsecureEdgeTerminationPolicy: routev1.InsecureEdgeTerminationPolicyRedirect,
-					},
-					To: routev1.RouteTargetReference{
-						Kind:   "Service",
-						Name:   "h2spec-haproxy",
-						Weight: utilpointer.Int32(100),
-					},
-					WildcardPolicy: routev1.WildcardPolicyNone,
-				},
-			}
-
-			_, err = oc.RouteClient().RouteV1().Routes(ns).Create(context.Background(), h2specRoute, metav1.CreateOptions{})
-			o.Expect(err).NotTo(o.HaveOccurred())
-
-			g.By("Creating a test-specific router shard")
-			shardIngressCtrl, err := shard.DeployNewRouterShard(oc, 10*time.Minute, shard.Config{
-				Domain: shardFQDN,
-				Type:   oc.Namespace(),
-			})
-			defer func() {
-				if shardIngressCtrl != nil {
-					if err := oc.AdminOperatorClient().OperatorV1().IngressControllers(shardIngressCtrl.Namespace).Delete(context.Background(), shardIngressCtrl.Name, metav1.DeleteOptions{}); err != nil {
-						e2e.Logf("deleting ingress controller failed: %v\n", err)
-					}
-				}
-			}()
-			o.Expect(err).NotTo(o.HaveOccurred(), "new router shard did not rollout")
-
-			g.By("Getting LB service")
-			shardService, err := getRouterService(oc, 5*time.Minute, "router-"+oc.Namespace())
-			o.Expect(err).NotTo(o.HaveOccurred())
-			o.Expect(shardService).NotTo(o.BeNil())
-			o.Expect(shardService.Status.LoadBalancer.Ingress).ShouldNot(o.BeEmpty())
-
-			host := "h2spec-passthrough." + shardFQDN
+			host := fmt.Sprintf("%s.%s.svc", service.Name, ns)
 
 			// ROUTER_H2SPEC_SAMPLE when set runs the
 			// conformance tests for N iterations to
@@ -566,13 +498,6 @@ func runConformanceTests(oc *exutil.CLI, host, podName string, timeout time.Dura
 	var testSuites []*h2spec.JUnitTestSuite
 
 	if err := wait.Poll(2*time.Second, timeout, func() (bool, error) {
-		// Error message will read as:
-		//   <date>: INFO: lookup <host>: no such host, retrying...
-		if _, err := net.LookupHost(host); err != nil {
-			e2e.Logf("%v, retrying...", err)
-			return false, nil
-		}
-
 		g.By("Running the h2spec CLI test")
 
 		// this is the output file in the pod
@@ -583,7 +508,7 @@ func runConformanceTests(oc *exutil.CLI, host, podName string, timeout time.Dura
 		// error. But if we can fetch the results and if we can decode the
 		// results and we have > 0 test suites from the decoded
 		// results then assume the test ran.
-		output, err := e2eoutput.RunHostCmd(oc.Namespace(), podName, h2specCommand(h2specDialTimeoutInSeconds, host, outputFile))
+		output, err := e2eoutput.RunHostCmd(oc.Namespace(), podName, h2specCommand(h2specDialTimeoutInSeconds, host, h2specHAProxyPort, outputFile))
 		if err != nil {
 			e2e.Logf("error running h2spec: %v, but checking on result content", err)
 		}
@@ -681,12 +606,31 @@ func getHostnameForRoute(oc *exutil.CLI, routeName string) (string, error) {
 	return hostname, nil
 }
 
-func h2specCommand(timeout int, hostname, results string) string {
-	return fmt.Sprintf("ingress-operator h2spec --timeout=%v --tls --insecure --strict --host=%q --junit-report=%q", timeout, hostname, results)
+// h2specCommand builds the h2spec command line. The port must always be given:
+// with --tls, h2spec defaults to 443.
+func h2specCommand(timeout int, hostname string, port int, results string) string {
+	return fmt.Sprintf("ingress-operator h2spec --timeout=%v --tls --insecure --strict --host=%q --port=%d --junit-report=%q", timeout, hostname, port, results)
 }
 
 func (f h2specFailingTest) ID() string {
 	return fmt.Sprintf("%s.%d", f.TestCase.Package, f.TestNumber)
+}
+
+// serviceNetworkIPFamilies reports which IP families the cluster service
+// network uses.
+func serviceNetworkIPFamilies(oc *exutil.CLI) (hasIPv4, hasIPv6 bool, err error) {
+	network, err := oc.AdminOperatorClient().OperatorV1().Networks().Get(context.Background(), "cluster", metav1.GetOptions{})
+	if err != nil {
+		return false, false, fmt.Errorf("failed to get network config: %w", err)
+	}
+	for _, cidr := range network.Spec.ServiceNetwork {
+		if utilnet.IsIPv6CIDRString(cidr) {
+			hasIPv6 = true
+		} else {
+			hasIPv4 = true
+		}
+	}
+	return hasIPv4, hasIPv6, nil
 }
 
 func lookupEnv(key, defaultVal string) string {
