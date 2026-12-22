@@ -285,6 +285,76 @@ func TestCollectDataClassifiesPodScrapeErrorsByTopology(t *testing.T) {
 	}
 }
 
+// The kubelet answers 400 when asked for the log of a container that was removed.
+// That is expected of a pod it preempted, but not of a pod that failed otherwise.
+func TestScrapeSkipsOnlyPreemptedPods(t *testing.T) {
+	const survivor, failed = "survivor-operator-aaaaa", "failed-operator-bbbbb"
+	containerRemoved := apiResponse{status: apierrors.NewBadRequest("synthetic missing container")}
+
+	tests := []struct {
+		name     string
+		status   corev1.PodStatus
+		want     outcome
+		wantSkip bool
+	}{
+		{
+			name:     "preempted pod is skipped",
+			status:   corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Preempting"},
+			want:     pass,
+			wantSkip: true,
+		},
+		{
+			name:   "pod that failed without a reason is scraped",
+			status: corev1.PodStatus{Phase: corev1.PodFailed},
+			want:   fail,
+		},
+		{
+			name:   "pod that failed for another reason is scraped",
+			status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "DeadlineExceeded"},
+			want:   fail,
+		},
+		{
+			name:   "running pod is scraped whatever its reason",
+			status: corev1.PodStatus{Phase: corev1.PodRunning, Reason: "Preempting"},
+			want:   fail,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			server := operatorAPI{
+				topology: configv1.HighlyAvailableTopologyMode,
+				pods:     []string{failed, survivor},
+				statuses: map[string]corev1.PodStatus{failed: tt.status},
+				logs:     map[string]apiResponse{failed: containerRemoved},
+			}.serve(t)
+
+			analyzer := &operatorLogAnalyzer{}
+			recorder := monitor.NewRecorder()
+			startErr := analyzer.StartCollection(context.Background(), server.config, recorder)
+			if got := outcomeOf(startErr); got != tt.want {
+				t.Errorf("StartCollection() = %s (%v), want %s", got, startErr, tt.want)
+			}
+			_, _, collectErr := analyzer.CollectData(context.Background(), "", time.Time{}, time.Time{})
+			if got := outcomeOf(collectErr); got != tt.want {
+				t.Errorf("CollectData() = %s (%v), want %s", got, collectErr, tt.want)
+			}
+
+			if got := len(logs.skipLevels(failed)) > 0; got != tt.wantSkip {
+				t.Errorf("logged skipping %s = %v, want %v", failed, got, tt.wantSkip)
+			}
+			if got := !slices.Contains(server.requestLog(), podPath(failed)+"/log"); got != tt.wantSkip {
+				t.Errorf("log of %s left unread = %v, want %v", failed, got, tt.wantSkip)
+			}
+			// Skipping or failing on one pod must not stop the others being scraped.
+			if !hasLeaseFrom(recorder.Intervals(time.Time{}, time.Time{}), survivor) {
+				t.Errorf("StartCollection() did not record the lease line logged by %s", survivor)
+			}
+		})
+	}
+}
+
 func TestIsTransientScrapeErrorRecognizesReducedTopologyRecoveryErrors(t *testing.T) {
 	tests := []struct {
 		name string
@@ -433,8 +503,10 @@ type operatorAPI struct {
 	// so the scraper lists it and then finds it gone at its own lookup.
 	deleteAfterList []string
 	listErr         *apierrors.StatusError
-	lookups         map[string]apiResponse
-	logs            map[string]apiResponse
+	// statuses overrides the Running status that pods are otherwise served with.
+	statuses map[string]corev1.PodStatus
+	lookups  map[string]apiResponse
+	logs     map[string]apiResponse
 }
 
 // apiResponse is an API Status for status, or otherwise a plain-text body such
@@ -490,7 +562,7 @@ func (s *operatorAPIServer) handle(t *testing.T, w http.ResponseWriter, r *http.
 		list := &corev1.PodList{TypeMeta: metav1.TypeMeta{Kind: "PodList", APIVersion: "v1"}}
 		for _, pod := range s.pods {
 			if !s.deleted.Has(pod) {
-				list.Items = append(list.Items, *testOperatorPod(pod))
+				list.Items = append(list.Items, *s.pod(pod))
 			}
 		}
 		writeJSON(t, w, http.StatusOK, list)
@@ -520,8 +592,16 @@ func (s *operatorAPIServer) handle(t *testing.T, w http.ResponseWriter, r *http.
 			resp.write(t, w)
 			return
 		}
-		writeJSON(t, w, http.StatusOK, testOperatorPod(name))
+		writeJSON(t, w, http.StatusOK, s.pod(name))
 	}
+}
+
+func (s *operatorAPIServer) pod(name string) *corev1.Pod {
+	pod := testOperatorPod(name)
+	if status, ok := s.statuses[name]; ok {
+		pod.Status = status
+	}
+	return pod
 }
 
 func (s *operatorAPIServer) requestLog() []string {
