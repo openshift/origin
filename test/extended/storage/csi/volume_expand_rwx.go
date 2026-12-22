@@ -165,6 +165,14 @@ func (s *volumeExpandRWXCSISuite) DefineTests(driver storageframework.TestDriver
 			return nil
 		}, 3*time.Minute, 5*time.Second).Should(o.Succeed())
 
+		fsType, err := mountedFilesystemType(ctx, f, pods[0], e2epod.VolumeMountPath1)
+		e2e.ExpectNoError(err, "reading mounted filesystem type")
+		if fsType == "nfs" || fsType == "nfs4" {
+			// Azure Files NFS is NFSv4.1; fallocate(2) returns EOPNOTSUPP.
+			e2e.Logf("skipping fallocate on filesystem %q: not supported", fsType)
+			return
+		}
+
 		fallocateBytes := originalSize.DeepCopy()
 		fallocateBytes.Add(resource.MustParse("1Gi"))
 
@@ -173,6 +181,16 @@ func (s *volumeExpandRWXCSISuite) DefineTests(driver storageframework.TestDriver
 			fmt.Sprintf("fallocate -l %d %s/expand-check", fallocateBytes.Value(), e2epod.VolumeMountPath1))
 		e2e.ExpectNoError(err, "fallocate past original capacity")
 	})
+}
+
+// mountedFilesystemType returns the filesystem type from `stat -f -c %T` for path inside pod.
+func mountedFilesystemType(ctx context.Context, f *e2e.Framework, pod *v1.Pod, path string) (string, error) {
+	stdout, stderr, err := e2epod.ExecShellInPodWithFullOutput(ctx, f, pod.Name,
+		fmt.Sprintf("stat -f -c %%T %q", path))
+	if err != nil {
+		return "", fmt.Errorf("stat in pod %s: %w (stderr=%q)", pod.Name, err, stderr)
+	}
+	return strings.TrimSpace(stdout), nil
 }
 
 // mountedFilesystemSize returns the size column from `df -BG` for path inside pod.
