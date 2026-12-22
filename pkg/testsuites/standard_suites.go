@@ -337,6 +337,17 @@ var staticSuites = []ginkgo.TestSuite{
 		Parallelism: 3,
 	},
 	{
+		Name: "openshift/network/netobserv",
+		Description: templates.LongDesc(`
+		Tests for the Network Observability operator managed by the Cluster Network Operator.
+		`),
+		Qualifiers: []string{
+			`name.contains("[Suite:openshift/network/netobserv")`,
+		},
+		Parallelism: 1,
+		TestTimeout: 40 * time.Minute,
+	},
+	{
 		Name: "all",
 		Description: templates.LongDesc(`
 		Run all tests.

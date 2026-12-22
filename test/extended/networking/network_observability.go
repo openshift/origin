@@ -34,7 +34,7 @@ type flowCollectorCondition struct {
 	Status string `json:"status"`
 }
 
-var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv]", func() {
+var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Suite:openshift/network/netobserv]", func() {
 	oc := exutil.NewCLIWithoutNamespace("netobserv-e2e")
 
 	g.It("Network Observability should not be auto-deployed on single node clusters", func(ctx context.Context) {
@@ -232,20 +232,45 @@ func countResources(oc *exutil.CLI, resource, namespace string) (int, error) {
 
 func uninstallNetObserv(ctx context.Context, oc *exutil.CLI, client kubernetes.Interface) {
 	g.By("removing FlowCollector CR")
-	fcOutput, fcErr := oc.AsAdmin().WithoutNamespace().Run("delete").Args(
-		"flowcollector", flowCollectorName, "--ignore-not-found",
-	).Output()
-	if fcErr != nil {
-		framework.Logf("warning: failed to delete FlowCollector %s: %v (output: %s)", flowCollectorName, fcErr, fcOutput)
+	err := oc.AsAdmin().WithoutNamespace().Run("delete").Args(
+		"flowcollector", flowCollectorName, "--ignore-not-found", "--timeout=2m",
+	).Execute()
+	o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete FlowCollector: %v", err)
+
+	g.By("removing NetObserv OLM resources")
+	for _, args := range [][]string{
+		{"subscription", "--all", "-n", netobservOperatorNamespace},
+		{"csv", "--all", "-n", netobservOperatorNamespace},
+		{"operatorgroup", "--all", "-n", netobservOperatorNamespace},
+		{"installplan", "--all", "-n", netobservOperatorNamespace},
+	} {
+		err = oc.AsAdmin().WithoutNamespace().Run("delete").Args(append(args, "--ignore-not-found", "--timeout=2m")...).Execute()
+		o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete %s: %v", args[0], err)
 	}
 
-	g.By("removing NetObserv ClusterExtension")
-	ceOutput, ceErr := oc.AsAdmin().WithoutNamespace().Run("delete").Args(
-		"clusterextension", netobservClusterExtensionName, "--ignore-not-found", "--wait=true", "--timeout=2m",
-	).Output()
-	if ceErr != nil {
-		framework.Logf("warning: failed to delete ClusterExtension %s: %v (output: %s)", netobservClusterExtensionName, ceErr, ceOutput)
-	}
+	g.By("removing FlowCollector CRD")
+	err = oc.AsAdmin().WithoutNamespace().Run("delete").Args(
+		"crd", "flowcollectors.flows.netobserv.io", "--ignore-not-found", "--timeout=2m",
+	).Execute()
+	o.Expect(err).NotTo(o.HaveOccurred(), "failed to delete FlowCollector CRD: %v", err)
+
+	g.By("waiting for operator pods to terminate")
+	o.Eventually(func() bool {
+		pods, err := client.CoreV1().Pods(netobservOperatorNamespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			if apierrors.IsNotFound(err) {
+				return true
+			}
+			return false
+		}
+		for _, pod := range pods.Items {
+			if strings.Contains(pod.Name, netobservControllerManager) {
+				return false
+			}
+		}
+		return true
+	}, 3*time.Minute, 10*time.Second).Should(o.BeTrue(),
+		"netobserv-controller-manager pod should terminate after uninstall")
 
 	g.By("waiting for Network Observability pods to terminate")
 	o.Eventually(func() bool {
@@ -315,7 +340,7 @@ func verifyNetObservHealthy(ctx context.Context, client kubernetes.Interface) {
 	o.Eventually(func() error {
 		_, err := client.CoreV1().Namespaces().Get(ctx, netobservOperatorNamespace, metav1.GetOptions{})
 		return err
-	}, 5*time.Minute, 15*time.Second).Should(o.Succeed(),
+	}, 10*time.Minute, 15*time.Second).Should(o.Succeed(),
 		"operator namespace %s should exist", netobservOperatorNamespace)
 
 	g.By("checking operator pod is running")
@@ -330,7 +355,7 @@ func verifyNetObservHealthy(ctx context.Context, client kubernetes.Interface) {
 			}
 		}
 		return false
-	}, 5*time.Minute, 15*time.Second).Should(o.BeTrue(),
+	}, 10*time.Minute, 15*time.Second).Should(o.BeTrue(),
 		"netobserv-controller-manager should be Running")
 
 	g.By("checking FLP pods are running")
@@ -347,12 +372,12 @@ func verifyNetObservHealthy(ctx context.Context, client kubernetes.Interface) {
 			}
 		}
 		return true
-	}, 5*time.Minute, 15*time.Second).Should(o.BeTrue(),
+	}, 10*time.Minute, 15*time.Second).Should(o.BeTrue(),
 		"FLP pods should be Running in %s", netobservNamespace)
 }
 
 // This policy test requires NetObserv to be installed from the default operator catalog.
-var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Serial][Skipped:Disconnected]", g.Ordered, func() {
+var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Serial][Skipped:Disconnected][Suite:openshift/network/netobserv]", g.Ordered, func() {
 	oc := exutil.NewCLIWithoutNamespace("netobserv-policy-e2e")
 
 	var originalPolicy configv1.NetworkObservabilityInstallationPolicy

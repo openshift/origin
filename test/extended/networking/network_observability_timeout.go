@@ -17,10 +17,10 @@ import (
 	"k8s.io/kubernetes/test/e2e/framework"
 )
 
-const netobservInstalledCondition = "NetworkObservabilityInstalledByCNO"
+const netobservDeployedCondition = "NetworkObservabilityDeployed"
 
 // This test requires a preinstalled NetObserv operator and manipulates the default catalog.
-var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Serial]", g.Serial, func() {
+var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Serial][Suite:openshift/network/netobserv]", g.Serial, func() {
 	oc := exutil.NewCLIWithoutNamespace("netobserv-timeout-e2e")
 
 	g.BeforeEach(func(ctx context.Context) {
@@ -53,17 +53,25 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 		// Order of execution: restore hub sources → clear condition → restore policy → wait for settle.
 		g.DeferCleanup(func(cleanupCtx context.Context) {
 			g.By("waiting for NetObserv install to settle after policy restore")
-			settled := o.Or(
-				o.Equal("Installed"),
-				o.Equal("OperatorInstallFailed"),
-				o.Equal("NoAction"),
-				o.Equal("SNO"),
-				o.BeEmpty(),
-			)
-			o.Eventually(cleanupCtx, func() (string, error) {
-				return netobservDeploymentReason(cleanupCtx, oc)
-			}, 25*time.Minute, 15*time.Second).Should(settled,
-				"NetObserv install should settle after policy restore")
+			if network.Spec.NetworkObservability.InstallationPolicy == configv1.NetworkObservabilityInstallAndEnable {
+				o.Eventually(cleanupCtx, func() (string, error) {
+					return netobservDeploymentReason(cleanupCtx, oc)
+				}, 25*time.Minute, 15*time.Second).Should(o.Equal("DeploymentComplete"),
+					"NetObserv should finish installing after InstallAndEnable restore")
+			} else {
+				settled := o.Or(
+					o.Equal("DeploymentComplete"),
+					o.Equal("DeploymentTimedOut"),
+					o.Equal("DeploymentFailed"),
+					o.Equal("NoAction"),
+					o.Equal("SNO"),
+					o.BeEmpty(),
+				)
+				o.Eventually(cleanupCtx, func() (string, error) {
+					return netobservDeploymentReason(cleanupCtx, oc)
+				}, 25*time.Minute, 15*time.Second).Should(settled,
+					"NetObserv install should settle after policy restore")
+			}
 		}, g.NodeTimeout(26*time.Minute))
 		g.DeferCleanup(func(cleanupCtx context.Context) error {
 			return netobservSetPolicy(cleanupCtx, oc, network.Spec.NetworkObservability.InstallationPolicy)
@@ -178,11 +186,11 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 			previousCounts[string(event.UID)] = event.Count
 		}
 
-		g.By("setting InstallAndEnable and checking InstallingOperator without an installed operator")
+		g.By("setting InstallAndEnable and checking InstallationInProgress without an installed operator")
 		o.Expect(netobservSetPolicy(ctx, oc, configv1.NetworkObservabilityInstallAndEnable)).To(o.Succeed())
 		o.Eventually(ctx, func() (string, error) {
 			return netobservDeploymentReason(ctx, oc)
-		}, 3*time.Minute, 5*time.Second).Should(o.Equal("InstallingOperator"))
+		}, 3*time.Minute, 5*time.Second).Should(o.Equal("InstallationInProgress"))
 		for _, args := range [][]string{
 			{"csv", "-n", netobservOperatorNamespace, "-o=name"},
 			{"crd", "flowcollectors.flows.netobserv.io", "--ignore-not-found", "-o=name"},
@@ -210,12 +218,12 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 			return false, nil
 		}, 5*time.Minute, 10*time.Second).Should(o.BeTrue())
 
-		g.By("moving the attempt timestamp past 20 minutes and checking OperatorInstallFailed")
+		g.By("moving the attempt timestamp past 20 minutes and checking DeploymentTimedOut")
 		expired := time.Now().Add(-21 * time.Minute)
 		o.Expect(netobservUpdateDeploymentCondition(ctx, oc, &expired)).To(o.Succeed())
 		o.Eventually(ctx, func() (string, error) {
 			return netobservDeploymentReason(ctx, oc)
-		}, 3*time.Minute, 5*time.Second).Should(o.Equal("OperatorInstallFailed"))
+		}, 3*time.Minute, 5*time.Second).Should(o.Equal("DeploymentTimedOut"))
 
 		g.By("checking that CNO-created NetObserv resources were deleted")
 		err = oc.AsAdmin().WithoutNamespace().Run("wait").Args(
@@ -227,15 +235,15 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 				resource, "-n", netobservOperatorNamespace, "-o=name",
 			).Outputs()
 			o.Expect(err).NotTo(o.HaveOccurred())
-			o.Expect(strings.TrimSpace(output)).To(o.BeEmpty(), "%s must be absent after OperatorInstallFailed", resource)
+			o.Expect(strings.TrimSpace(output)).To(o.BeEmpty(), "%s must be absent after DeploymentTimedOut", resource)
 		}
 		output, _, err := oc.AsAdmin().WithoutNamespace().Run("get").Args(
 			"project", netobservOperatorNamespace, "--ignore-not-found", "-o=name",
 		).Outputs()
 		o.Expect(err).NotTo(o.HaveOccurred())
-		o.Expect(strings.TrimSpace(output)).To(o.BeEmpty(), "project %s must be absent after OperatorInstallFailed", netobservOperatorNamespace)
+		o.Expect(strings.TrimSpace(output)).To(o.BeEmpty(), "project %s must be absent after DeploymentTimedOut", netobservOperatorNamespace)
 
-		g.By("checking that OperatorInstallFailed remains set with no new ResolutionFailed events for two minutes")
+		g.By("checking that DeploymentTimedOut remains set with no new ResolutionFailed events for two minutes")
 		events, err := oc.AdminKubeClient().CoreV1().Events("default").List(ctx, eventOptions)
 		o.Expect(err).NotTo(o.HaveOccurred())
 		timedOutCounts := map[string]int32{}
@@ -247,8 +255,8 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 			if err != nil {
 				return err
 			}
-			if reason != "OperatorInstallFailed" {
-				return fmt.Errorf("expected OperatorInstallFailed, got %q", reason)
+			if reason != "DeploymentTimedOut" {
+				return fmt.Errorf("expected DeploymentTimedOut, got %q", reason)
 			}
 			events, err := oc.AdminKubeClient().CoreV1().Events("default").List(ctx, eventOptions)
 			if err != nil {
@@ -266,7 +274,7 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 			return nil
 		}, 2*time.Minute, 5*time.Second).Should(o.Succeed())
 
-		g.By("re-enabling default OperatorHub sources and clearing NetworkObservabilityInstalledByCNO")
+		g.By("re-enabling default OperatorHub sources and clearing NetworkObservabilityDeployed")
 		o.Expect(netobservSetDefaultSourcesDisabled(ctx, oc, false)).To(o.Succeed())
 		o.Expect(netobservUpdateDeploymentCondition(ctx, oc, nil)).To(o.Succeed())
 	}, g.SpecTimeout(30*time.Minute))
@@ -283,12 +291,12 @@ func netobservUpdateDeploymentCondition(ctx context.Context, oc *exutil.CLI, exp
 		found := false
 		conditions := make([]operatorv1.OperatorCondition, 0, len(network.Status.Conditions))
 		for _, condition := range network.Status.Conditions {
-			if condition.Type == netobservInstalledCondition {
+			if condition.Type == netobservDeployedCondition {
 				found = true
 				if expired == nil {
 					continue
 				}
-				if condition.Status != operatorv1.ConditionFalse || condition.Reason != "InstallingOperator" {
+				if condition.Status != operatorv1.ConditionFalse || condition.Reason != "InstallationInProgress" {
 					return fmt.Errorf("expected a blocked installation, got %+v", condition)
 				}
 				condition.LastTransitionTime = metav1.NewTime(*expired)
@@ -296,7 +304,7 @@ func netobservUpdateDeploymentCondition(ctx context.Context, oc *exutil.CLI, exp
 			conditions = append(conditions, condition)
 		}
 		if expired != nil && !found {
-			return fmt.Errorf("missing %s condition", netobservInstalledCondition)
+			return fmt.Errorf("missing %s condition", netobservDeployedCondition)
 		}
 		network.Status.Conditions = conditions
 		_, err = client.UpdateStatus(ctx, network, metav1.UpdateOptions{})
@@ -325,7 +333,7 @@ func netobservDeploymentReason(ctx context.Context, oc *exutil.CLI) (string, err
 		return "", err
 	}
 	for _, condition := range network.Status.Conditions {
-		if condition.Type == netobservInstalledCondition {
+		if condition.Type == netobservDeployedCondition {
 			return condition.Reason, nil
 		}
 	}
