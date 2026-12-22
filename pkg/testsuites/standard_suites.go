@@ -480,9 +480,9 @@ var staticSuites = []ginkgo.TestSuite{
 	{
 		Name: "openshift/topology-transitions/preflight",
 		Description: templates.LongDesc(`
-		This suite checks expected topology preflight failures on the initial SNO
-		cluster without submitting a transition request. Requires MutableTopology
-		and the TARGET_* topology and node-count variables.
+		This suite checks the expected preflight report for the configured topology
+		transition without submitting a request. Requires MutableTopology and the
+		TARGET_* topology and node-count variables.
 		`),
 		Qualifiers: []string{
 			`name.contains("[Suite:openshift/topology-transitions/preflight]") && name.contains("[OCPFeatureGate:MutableTopology]")`,
@@ -501,6 +501,21 @@ var staticSuites = []ginkgo.TestSuite{
 			`name.contains("[Suite:openshift/topology-transitions]") && name.contains("[OCPFeatureGate:MutableTopology]")`,
 		},
 		TestTimeout:                195 * time.Minute,
+		Parallelism:                1,
+		ClusterStabilityDuringTest: ginkgo.Disruptive,
+	},
+	{
+		Name: "openshift/topology-transitions/recovery",
+		Description: templates.LongDesc(`
+		This suite checks that the infrastructure transition resumes after a
+		worker becomes schedulable again. Requires a fresh MutableTopology
+		platform None fixture with three control-plane nodes and two workers,
+		and the TARGET_* topology and node-count variables.
+		`),
+		Qualifiers: []string{
+			`name.contains("[Suite:openshift/topology-transitions/recovery]") && name.contains("[OCPFeatureGate:MutableTopology]")`,
+		},
+		TestTimeout:                60 * time.Minute,
 		Parallelism:                1,
 		ClusterStabilityDuringTest: ginkgo.Disruptive,
 	},

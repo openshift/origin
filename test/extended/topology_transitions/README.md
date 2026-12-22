@@ -1,11 +1,13 @@
 # Topology transition suites
 
-These suites cover SNO to compact HA on platform `None`. Enable the
+These suites cover SNO to compact HA and standalone infrastructure
+SingleReplica to HA on platform `None`. Enable the
 `MutableTopology` feature gate. The cluster needs the API and CCO code that
 reports `Infrastructure.status.topologyTransitionStatus`. The `oc` binary on
-`PATH` must provide `oc adm transition topology`.
+`PATH` must provide `oc adm transition topology`; the standalone path requires
+an `oc` that accepts `--infrastructure` without `--control-plane`.
 
-Set all six variables before either suite:
+Set all six variables before running a suite (this example selects SNO to compact HA):
 
 ```bash
 export TARGET_CONTROL_PLANE_TOPOLOGY=HighlyAvailable
@@ -28,7 +30,7 @@ export TARGET_CONTROL_PLANE_NODES_SCHEDULABLE=3
 Counts are required non-negative integers. Zero means exactly zero.
 The schedulable count cannot exceed the control-plane count.
 
-## Four-step workflow
+## SNO to compact HA workflow
 
 1. Install SNO on platform `None` with `MutableTopology` enabled.
 2. Run the preflight suite on the single-node cluster:
@@ -80,13 +82,45 @@ The schedulable count cannot exceed the control-plane count.
    is one-way. A changed request or a current evaluation with missing or
    duplicate transition entries fails immediately.
 
-Both suites fail on missing or invalid configuration. Neither suite selects
-tests from the other. To list their tests without running them:
+Each suite fails on missing or invalid configuration and selects only its own
+tests. To list tests without running them:
 
 ```bash
 ./openshift-tests run openshift/topology-transitions/preflight --dry-run
 ./openshift-tests run openshift/topology-transitions --dry-run
+# Use the standalone fixture variables below for recovery test discovery.
+./openshift-tests run openshift/topology-transitions/recovery --dry-run
 ```
+
+## Standalone infrastructure transition workflow
+
+Provide a platform `None` fixture with an already HA control plane, observed
+SingleReplica infrastructure topology, and no pending topology request. It
+needs three dedicated control-plane nodes, two Ready and schedulable dedicated
+workers, no arbiters, and the registry configured for one replica. Fixture
+provisioning and feature-gate setup take place outside Origin. Provisioning
+must ensure no control-plane node carries the worker role: the schedulable
+count below does not include cordoned or NotReady nodes.
+
+Use the same target topology and control-plane/arbiter counts as above, but
+change these two values before running any of the three suites:
+
+```bash
+export TARGET_COMPUTE_NODES=2
+export TARGET_CONTROL_PLANE_NODES_SCHEDULABLE=0
+```
+
+Run the preflight suite first. It requires a current, passing report for the
+standalone transition and leaves topology intent unchanged. Run the transition
+suite on the same source fixture. It requests only infrastructure HA through
+`oc adm transition topology --infrastructure=HighlyAvailable --confirm`.
+It checks that the control-plane intent and observed topology stay unchanged,
+that the control-plane node UIDs and voting etcd member identities match before
+and after, and that the new request completes. It also checks that the default
+router, platform Prometheus, and Alertmanager each have one Ready replica before
+the transition and two afterward. Console must have two Ready replicas in both
+states because it follows the already HA control plane on this fixture. Use a
+fresh fixture for each consuming run.
 
 ## Add a transition type
 
@@ -107,4 +141,20 @@ voting count is the source control-plane count plus the arbiter count.
 Availability must be false if any expected check fails, and true otherwise.
 Checks absent from the map must pass. The main suite requires all checks to pass
 before it makes the request. Target node counts come from the lane variables above
-and must match a supported definition before either suite can run.
+and must match a supported definition before a suite can run. Recovery is
+registered only for the standalone infrastructure target.
+
+## Standalone infrastructure recovery workflow
+
+The recovery case is only registered for the standalone settings. Use a
+separate fresh standalone fixture. Run
+`./openshift-tests run openshift/topology-transitions/recovery` in place of
+`openshift/topology-transitions`. The recovery suite cordons one worker without
+evicting workloads, waits for the worker readiness preflight check to fail,
+and records one infrastructure-only request through the API to test controller
+recovery. Blocked preflight rejection is covered separately by oc's
+[`TestValidator_Validate_NotAvailable`](https://github.com/openshift/oc/blob/2f55121aecb29c388ce2f8a6aab1705d911c494a/pkg/cli/admin/transition/transition_test.go#L1502-L1541).
+The suite verifies the request is blocked before changing the worker back,
+then checks completion for the same request generation and unchanged
+control-plane and voting etcd member identities. Cleanup restores only the
+test's cordon. The completed topology is retained.
