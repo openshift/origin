@@ -641,8 +641,10 @@ var _ = g.Describe("[sig-imageregistry][OTP][apigroup:imageregistry.operator.ope
 			return oc.AsAdmin().WithoutNamespace().Run("get").Args("istag/mystream:v1", "-n", ns).Execute()
 		}, 2*time.Minute, 5*time.Second).Should(o.Succeed())
 
+		// oc tag --delete removes every positional argument, so only pass the
+		// tags that should be removed; mystream:v1 must survive this step.
 		err = oc.AsAdmin().WithoutNamespace().Run("tag").Args(
-			"mystream:v1", "mystream:latest", "--delete=true", "-n", ns,
+			"mystream:latest", "--delete=true", "-n", ns,
 		).Execute()
 		o.Expect(err).NotTo(o.HaveOccurred())
 
@@ -653,6 +655,7 @@ var _ = g.Describe("[sig-imageregistry][OTP][apigroup:imageregistry.operator.ope
 			).Output()
 			gomega.Expect(err).NotTo(o.HaveOccurred())
 			gomega.Expect(tags).NotTo(o.ContainSubstring("latest"))
+			gomega.Expect(tags).To(o.ContainSubstring("v1"))
 		}, 2*time.Minute, 5*time.Second).Should(o.Succeed())
 
 		err = oc.AsAdmin().WithoutNamespace().Run("tag").Args(
