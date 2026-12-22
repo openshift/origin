@@ -83,6 +83,7 @@ NodeResource scheduler (Parallelism: 3).
 - **image_volume.go** - Tests mounting container images as volumes in pods, including subPath and error handling
 - **node_swap.go** - Tests default kubelet swap settings (failSwapOn and swapBehavior) and rejection of user overrides
 - **zstd_chunked.go** - Tests building and running images with zstd:chunked compression format
+- **kerberos_authentication.go** - Kerberos smoke check via a dummy `kinit` with `KEYRING:persistent:%{uid}` (real keytab generated in-pod, deliberately unreachable KDC — no Kerberos infrastructure). A `FILE:`-ccache control run in the same pod must reach the KDC stage, while the `KEYRING:persistent` run must be denied at the credential cache step (`while getting default ccache`) under RuntimeDefault, proving the default posture still denies keyring credential writes without Kerberos SPO profiles. Does not set `hostUsers: false` or exercise keyring isolation — those stay in the manual/full e2e plan (OCPNODE-4785)
 - **node_e2e/probe_termination.go** - (Moved to `openshift/nodes/isolated` suite)
 
 ## Directory Structure
@@ -98,7 +99,7 @@ NodeResource scheduler (Parallelism: 3).
 Test fixtures are referenced via `exutil.FixturePath` from:
 - `testdata/node/machineconfigpool/` - Machine config pool fixtures
 - `testdata/node/kubeletconfig/` - Kubelet config fixtures
-- `testdata/node/zstd-chunked/`, `testdata/node/nested_container/` - Custom build fixtures
+- `testdata/node/zstd-chunked/`, `testdata/node/nested_container/`, `testdata/node/kerberos/` - Custom build fixtures
 
 ### Test Plans
 
@@ -106,7 +107,7 @@ Test Plans for Node Features are kept under `testplan/`:
 
 | Document | Description |
 |---|---|
-| [testplan/kerberos-test-plan.md](testplan/kerberos-test-plan.md) | Kerberos authentication on OpenShift (OCP 5.1): SPO SELinux/seccomp profiles, `kerberos-restricted` SCC, kernel keyring (`KEYRING:session`). |
+| [testplan/kerberos-test-plan.md](testplan/kerberos-test-plan.md) | Full Kerberos plan (OCP 5.1): SPO SELinux/seccomp, `kerberos-restricted` SCC, `KEYRING:persistent`, `hostUsers: false`. Automated smoke in `kerberos_authentication.go` covers the baseline: a dummy `kinit` (no KDC) must be denied at the kernel keyring under RuntimeDefault. |
 
 ## Running Tests
 
