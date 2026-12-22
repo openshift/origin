@@ -17,7 +17,7 @@ import (
 )
 
 var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] Node sizing",
-	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=node_sizing"),
+	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=node_sizing", "NodeResourceMCP"),
 	func() {
 		defer g.GinkgoRecover()
 

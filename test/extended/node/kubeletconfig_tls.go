@@ -26,7 +26,7 @@ import (
 // clusters with tlsProfileType=Intermediate use TLS 1.2), so the test applies
 // whichever profile differs from the node's current default.
 var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] Kubelet TLS configuration",
-	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=kubeletconfig_tls"),
+	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=kubeletconfig_tls", "NodeResourceMCP"),
 	func() {
 		var (
 			oc                = exutil.NewCLIWithoutNamespace("node-kubeletconfig-tls")

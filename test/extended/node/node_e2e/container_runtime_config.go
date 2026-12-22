@@ -35,7 +35,7 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] ContainerRuntimeC
 	// by MCO to a single worker node and that manual crio.conf edits are overwritten.
 	//author: cmaurya@redhat.com
 	g.It("[OTP] Verify pidsLimit and MCO overwrite behavior [OCP-45351]",
-		g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=ctrcfg_pidslimit"),
+		g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=ctrcfg_pidslimit", "NodeResourceMCP"),
 		func() {
 			ctx := context.Background()
 			nodeutils.EnsureNodeResourceNodesReady(ctx, oc, "ctrcfg_pidslimit")
@@ -119,7 +119,7 @@ var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node] ContainerRuntimeC
 	// storage.conf on a single worker node and the overlay size is reflected inside a container.
 	//author: cmaurya@redhat.com
 	g.It("[OTP] Verify overlaySize is applied to node and container [OCP-46313]",
-		g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=ctrcfg_overlaysize"),
+		g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=ctrcfg_overlaysize", "NodeResourceMCP"),
 		func() {
 			oc.SetupProject()
 			ctx := context.Background()
