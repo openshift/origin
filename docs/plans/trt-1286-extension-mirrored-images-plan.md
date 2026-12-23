@@ -96,6 +96,35 @@ The implementation adds a three-stage handoff for mirrored images:
    `run-test` invocation. The extension binary's OTE framework then uses
    `images.LocationFor()` to resolve pullspecs at runtime.
 
+### Design alternative considered: runtime derivation
+
+An alternative approach would have `run` and `run-upgrade` derive the mapping at
+runtime: since they already accept `--from-repository` and extract every extension
+binary, they could call `ListImages`, build the map, and write it to a temp file
+without requiring a separate CI step or a second flag.
+
+This was considered but not adopted for three reasons:
+
+1. **Single source of truth:** Generating the mapping alongside the mirror list
+   in `images` ensures both artifacts use the exact same discovery result and
+   community-mirror rewrite state. If `run` derived the mapping separately, the
+   two could diverge (different binary sets, different image indices, different
+   exception lists).
+2. **Separation of concerns:** `images` handles all image discovery and mirror
+   planning. `run` handles test execution. Adding image discovery to `run` would
+   duplicate logic and blur the boundary between the two commands.
+3. **Explicit over implicit:** Requiring `--mirrored-images` makes the mapping an
+   explicit, inspectable input, visible in CI configuration and reproducible. A
+   temp file created silently at runtime would be harder to debug when image
+   resolution fails in a disconnected environment.
+
+**Gap:** As written, `--from-repository` without `--mirrored-images` silently
+gives extensions no mapping. Until CI is updated to pass the mapping file (a
+follow-up change), extensions in mirrored-repository runs will fall back to
+their original pullspecs. This is the same behavior as today (no extension has
+mirrored-image support), so it is not a regression. The approach can be
+revisited in favor of runtime derivation if the CI change proves impractical.
+
 ### JSON mapping format
 
 The mapping file is a simple JSON object: original pullspec (string) to mirrored
@@ -159,18 +188,42 @@ OTE v1.2's `--mirrored-images` consumer contract.
    `image.Exceptions.List()` as `buildImageMirrorLines()`. This ensures the runtime
    map does not reference images that the mirror list excludes (e.g. images under
    `invalid.registry.k8s.io/invalid`).
-4. Serialize as JSON and write to the specified file path.
-5. Add unit tests covering the mapping generation with extension images, Origin
-   static images, and edge cases (duplicates, exceptions, exception filtering).
+4. Handle collisions and duplicates before serialization:
+   - **Destination collisions:** When different original sources claim the same
+     destination (detected by `deduplicatedMirrorLines`), exclude the losing
+     key(s) from the mapping, matching the mirror list's first-wins behavior.
+     Otherwise one extension's image could resolve to a different image's content.
+   - **Source duplicates:** When the same original pullspec maps to multiple
+     destinations (different binaries report different indices, giving different
+     hashed tags), select deterministically: sort candidate destinations
+     lexicographically and keep the first. This avoids results that depend on
+     binary completion order. Note: PR #32059 (dual-index mirroring) increases the
+     likelihood of this case; the two should be coordinated during implementation.
+5. Handle non-registry `--to-repository` prefixes: when `--to-repository` has a
+   `file://` or `s3://` prefix, the computed destination is a disk or object-store
+   path, not a pullable registry pullspec. `--to-mapping-file` should reject this
+   combination with a clear error, since the resulting mapping values would not
+   be usable by `--mirrored-images` at runtime (extensions expect pullable
+   pullspecs in `LocationFor`).
+6. Serialize as JSON and write to the specified file path.
+7. Add unit tests covering the mapping generation with extension images, Origin
+   static images, and edge cases (destination collisions, source duplicates,
+   exceptions, exception filtering, community-mirror mode, non-registry prefix
+   rejection).
 
 **Design choice:** The mapping must preserve the **original** pullspec as the key
 (the upstream image location as declared by the extension), not the
 community-mirror source. The reason is that extension binaries call
 `images.LocationFor(originalPullspec)` at runtime; they know the original, not
-the intermediate mirror location. The `collectImageMappings()` function already
-has access to both: `source` holds the original before `rewriteSourcesToCommunityMirror`
-modifies it. The mapping should be built before that rewrite, or the original should
-be preserved alongside the mapping.
+the intermediate mirror location.
+
+**Hard requirement:** The mapping must be built **before**
+`rewriteSourcesToCommunityMirror` runs on the mapping slice.
+`rewriteSourcesToCommunityMirror` overwrites `m.source` in place on the shared
+slice, so building the map after the rewrite would capture the community-mirror
+pullspec as the key instead of the original. This is a correctness requirement,
+not an implementation preference. Community-mirror mode is the default, so a
+dedicated unit test must cover this path.
 
 **Assumption:** The exact semantics of "original pullspec" may differ between k8s
 image configs (index-based) and OTE extension images. This needs careful
@@ -313,7 +366,13 @@ matches what `images.LocationFor()` will look up at runtime.
 2. **Origin static image handling:** Include static Origin images selected for
    the job's mirror in the extension map, keyed by their original pullspec. Do
    not change how built-in tests resolve images; they continue to use
-   `image.InitializeImages()` and `KUBE_TEST_REPO`.
+   `image.InitializeImages()` and `KUBE_TEST_REPO`. Rationale: the mapping file
+   is a complete inventory of all mirrored images. Including Origin static images
+   makes the file self-contained and avoids a future breaking change if an
+   extension ever needs to reference an Origin static image. No current extension
+   calls `LocationFor` with an Origin static pullspec, so this is forward-looking;
+   if the extra keys prove problematic, they can be excluded without breaking any
+   consumer.
 
 3. **Flag naming:** `--to-mapping-file` for the `images` subcommand output flag.
    `--mirrored-images` for the `run`/`run-upgrade` input flag and OTE's
