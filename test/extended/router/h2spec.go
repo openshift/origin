@@ -3,7 +3,7 @@ package router
 import (
 	"context"
 	"fmt"
-	"net"
+	"html"
 	"os"
 	"slices"
 	"sort"
@@ -20,23 +20,29 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/wait"
 	e2e "k8s.io/kubernetes/test/e2e/framework"
+	e2eendpointslice "k8s.io/kubernetes/test/e2e/framework/endpointslice"
 	e2epod "k8s.io/kubernetes/test/e2e/framework/pod"
 	e2eoutput "k8s.io/kubernetes/test/e2e/framework/pod/output"
 	admissionapi "k8s.io/pod-security-admission/api"
-	utilpointer "k8s.io/utils/pointer"
+	utilnet "k8s.io/utils/net"
 	"k8s.io/utils/ptr"
 
-	configv1 "github.com/openshift/api/config/v1"
-	routev1 "github.com/openshift/api/route/v1"
 	securityv1 "github.com/openshift/api/security/v1"
-	routeclientset "github.com/openshift/client-go/route/clientset/versioned"
 
 	"github.com/openshift/origin/test/extended/router/h2spec"
-	"github.com/openshift/origin/test/extended/router/shard"
 	exutil "github.com/openshift/origin/test/extended/util"
 )
 
 const h2specDialTimeoutInSeconds = 30
+
+// h2specHAProxyPort is the port HAProxy listens on, and the h2spec-haproxy
+// service exposes, for h2spec to connect to.
+const h2specHAProxyPort = 8443
+
+// h2specTransportRetries is how many times an h2spec run that produced no
+// report, or a test case that failed with a transport error, is retried before
+// the failure is reported.
+const h2specTransportRetries = 2
 
 type h2specFailingTest struct {
 	TestCase   *h2spec.JUnitTestCase
@@ -52,40 +58,16 @@ var _ = g.Describe("[sig-network-edge][Conformance][Area:Networking][Feature:Rou
 	// hook
 	g.AfterEach(func() {
 		if g.CurrentSpecReport().Failed() {
-			client := routeclientset.NewForConfigOrDie(oc.AdminConfig()).RouteV1().Routes(oc.KubeFramework().Namespace.Name)
-			if routes, _ := client.List(context.Background(), metav1.ListOptions{}); routes != nil {
-				outputIngress(routes.Items...)
-			}
 			exutil.DumpPodLogsStartingWith("h2spec", oc)
 		}
 	})
 
+	// h2spec validates the HTTP/2 implementation of the HAProxy shipped in the
+	// payload, so it connects straight to the HAProxy service. Cloud load
+	// balancers, DNS and the router are intentionally left out of the path:
+	// they don't interpret HTTP/2 frames and only add transport-level noise.
 	g.Describe("The HAProxy router", func() {
 		g.It("should pass the h2spec conformance tests [apigroup:authorization.openshift.io][apigroup:user.openshift.io][apigroup:security.openshift.io][apigroup:operator.openshift.io]", func() {
-			isProxyJob, err := exutil.IsClusterProxyEnabled(oc)
-			o.Expect(err).NotTo(o.HaveOccurred(), "failed to get proxy configuration")
-			if isProxyJob {
-				g.Skip("Skip on proxy jobs")
-			}
-
-			infra, err := oc.AdminConfigClient().ConfigV1().Infrastructures().Get(context.Background(), "cluster", metav1.GetOptions{})
-			o.Expect(err).NotTo(o.HaveOccurred(), "failed to get cluster-wide infrastructure")
-			if !platformHasHTTP2LoadBalancerService(infra.Status.PlatformStatus.Type) {
-				g.Skip("Skip on platforms where the default router is not exposed by a load balancer service.")
-			}
-
-			dualStackIPFamily := false
-			if infra.Status.PlatformStatus != nil && infra.Status.PlatformStatus.AWS != nil {
-				ipFamily := infra.Status.PlatformStatus.AWS.IPFamily
-				if ipFamily == configv1.DualStackIPv4Primary || ipFamily == configv1.DualStackIPv6Primary {
-					dualStackIPFamily = true
-				}
-			}
-
-			g.By("Getting the default domain")
-			defaultDomain, err := getDefaultIngressClusterDomainName(oc, time.Minute)
-			o.Expect(err).NotTo(o.HaveOccurred(), "failed to find default domain name")
-
 			g.By("Locating the router image reference")
 			routerImage, err := exutil.FindRouterImage(oc)
 			o.Expect(err).NotTo(o.HaveOccurred())
@@ -107,12 +89,20 @@ var _ = g.Describe("[sig-network-edge][Conformance][Area:Networking][Feature:Rou
 			)
 			o.Expect(err).NotTo(o.HaveOccurred())
 
-			// On dual-stack clusters, HAProxy needs a separate IPv6 bind
-			// with v6only to listen on both address families.
-			v6onlyBind := ""
-			if dualStackIPFamily {
-				v6onlyBind = "\n\tbind :::8443 ssl crt /tmp/bundle.pem alpn h2 v6only"
+			// HAProxy must listen on every IP family of the service network,
+			// otherwise probes and h2spec cannot reach it on IPv6 single-stack
+			// clusters. A separate IPv6 bind with v6only is used because
+			// binding :: may fail where IPv6 is disabled.
+			hasIPv4, hasIPv6, err := serviceNetworkIPFamilies(oc)
+			o.Expect(err).NotTo(o.HaveOccurred())
+			var binds []string
+			if hasIPv4 {
+				binds = append(binds, fmt.Sprintf("bind *:%d ssl crt /tmp/bundle.pem alpn h2", h2specHAProxyPort))
 			}
+			if hasIPv6 {
+				binds = append(binds, fmt.Sprintf("bind :::%d ssl crt /tmp/bundle.pem alpn h2 v6only", h2specHAProxyPort))
+			}
+			o.Expect(binds).NotTo(o.BeEmpty(), "service network has no IPv4 nor IPv6 CIDR")
 
 			g.By("Creating h2spec test service config")
 			ns := oc.KubeFramework().Namespace.Name
@@ -137,15 +127,14 @@ defaults
 	timeout server-fin 1s
 	timeout http-request 10s
 	timeout http-keep-alive 300s
-	option logasap
 	option http-buffer-request
-	log-format "frontend:%f/%H/%fi:%fp GMT:%T\ body:%[capture.req.hdr(0)]\  request:%r"
+	log-format "%ci:%cp [%tr] %ft %ST %B %Tt %tsc body:%[capture.req.hdr(0)] request:%r"
 frontend fe_proxy_tls
 	option http-buffer-request
 	declare capture request len 40000
 	http-request capture req.body id 0
 	log global
-	bind *:8443 ssl crt /tmp/bundle.pem alpn h2` + v6onlyBind + `
+	` + strings.Join(binds, "\n\t") + `
 	default_backend haproxy-availability-ok
 backend haproxy-availability-ok
 	errorfile 503 /etc/haproxy/errorfile
@@ -268,7 +257,9 @@ BFNBRELPe53ZdLKWpf2Sr96vRPRNw
 				},
 			}
 
-			_, err = oc.AdminKubeClient().CoreV1().ConfigMaps(ns).Create(context.Background(), configMap, metav1.CreateOptions{})
+			adminKubeClient := oc.AdminKubeClient()
+
+			_, err = adminKubeClient.CoreV1().ConfigMaps(ns).Create(context.Background(), configMap, metav1.CreateOptions{})
 			o.Expect(err).NotTo(o.HaveOccurred())
 
 			g.By("Creating h2spec test service h2spec-haproxy pod")
@@ -336,8 +327,8 @@ BFNBRELPe53ZdLKWpf2Sr96vRPRNw
 						Port: intstr.FromInt(8443),
 					},
 				},
-				InitialDelaySeconds: 10,
-				PeriodSeconds:       30,
+				InitialDelaySeconds: 5,
+				PeriodSeconds:       5,
 				SuccessThreshold:    1,
 			}
 			haproxyContainer.ReadinessProbe = probe.DeepCopy()
@@ -354,7 +345,7 @@ BFNBRELPe53ZdLKWpf2Sr96vRPRNw
 				},
 			}
 
-			_, err = oc.AdminKubeClient().CoreV1().Pods(ns).Create(context.Background(), routerPod, metav1.CreateOptions{})
+			_, err = adminKubeClient.CoreV1().Pods(ns).Create(context.Background(), routerPod, metav1.CreateOptions{})
 			o.Expect(err).NotTo(o.HaveOccurred())
 
 			g.By("Creating h2spec test service object")
@@ -381,7 +372,7 @@ BFNBRELPe53ZdLKWpf2Sr96vRPRNw
 				},
 			}
 
-			_, err = oc.AdminKubeClient().CoreV1().Services(ns).Create(context.Background(), service, metav1.CreateOptions{})
+			_, err = adminKubeClient.CoreV1().Services(ns).Create(context.Background(), service, metav1.CreateOptions{})
 			o.Expect(err).NotTo(o.HaveOccurred())
 
 			g.By("Creating h2spec test service h2spec pod")
@@ -405,72 +396,18 @@ BFNBRELPe53ZdLKWpf2Sr96vRPRNw
 				},
 			}
 
-			_, err = oc.AdminKubeClient().CoreV1().Pods(ns).Create(context.Background(), h2specPod, metav1.CreateOptions{})
+			_, err = adminKubeClient.CoreV1().Pods(ns).Create(context.Background(), h2specPod, metav1.CreateOptions{})
 			o.Expect(err).NotTo(o.HaveOccurred())
 
-			e2e.ExpectNoError(e2epod.WaitForPodNameRunningInNamespace(context.TODO(), oc.KubeClient(), "h2spec-haproxy", oc.KubeFramework().Namespace.Name))
-			e2e.ExpectNoError(e2epod.WaitForPodNameRunningInNamespace(context.TODO(), oc.KubeClient(), "h2spec", oc.KubeFramework().Namespace.Name))
+			g.By("Waiting for the h2spec pods and the h2spec-haproxy service endpoint to be ready")
+			// Ready, not just Running: the HAProxy sidecar only listens once the
+			// serving cert is mounted and its probes pass. The endpoint check
+			// avoids dialing the service before the ready pod is published.
+			e2e.ExpectNoError(e2epod.WaitTimeoutForPodReadyInNamespace(context.TODO(), adminKubeClient, "h2spec-haproxy", ns, 5*time.Minute))
+			e2e.ExpectNoError(e2epod.WaitForPodNameRunningInNamespace(context.TODO(), adminKubeClient, "h2spec", ns))
+			e2e.ExpectNoError(e2eendpointslice.WaitForEndpointCount(context.TODO(), adminKubeClient, ns, "h2spec-haproxy", 1))
 
-			shardFQDN := oc.Namespace() + "." + defaultDomain
-
-			// The new router shard is using a namespace
-			// selector so label this test namespace to
-			// match.
-			g.By("By labelling the namespace")
-			err = oc.AsAdmin().Run("label").Args("namespace", oc.Namespace(), "type="+oc.Namespace()).Execute()
-			o.Expect(err).NotTo(o.HaveOccurred())
-
-			g.By("Creating routes to test for h2spec compliance")
-			h2specRoute := &routev1.Route{
-				ObjectMeta: metav1.ObjectMeta{
-					Name: "h2spec-passthrough",
-					Labels: map[string]string{
-						"app":  "h2spec-haproxy",
-						"type": oc.Namespace(),
-					},
-				},
-				Spec: routev1.RouteSpec{
-					Host: "h2spec-passthrough." + shardFQDN,
-					Port: &routev1.RoutePort{
-						TargetPort: intstr.FromInt(8443),
-					},
-					TLS: &routev1.TLSConfig{
-						Termination:                   routev1.TLSTerminationPassthrough,
-						InsecureEdgeTerminationPolicy: routev1.InsecureEdgeTerminationPolicyRedirect,
-					},
-					To: routev1.RouteTargetReference{
-						Kind:   "Service",
-						Name:   "h2spec-haproxy",
-						Weight: utilpointer.Int32(100),
-					},
-					WildcardPolicy: routev1.WildcardPolicyNone,
-				},
-			}
-
-			_, err = oc.RouteClient().RouteV1().Routes(ns).Create(context.Background(), h2specRoute, metav1.CreateOptions{})
-			o.Expect(err).NotTo(o.HaveOccurred())
-
-			g.By("Creating a test-specific router shard")
-			shardIngressCtrl, err := shard.DeployNewRouterShard(oc, 10*time.Minute, shard.Config{
-				Domain: shardFQDN,
-				Type:   oc.Namespace(),
-			})
-			defer func() {
-				if shardIngressCtrl != nil {
-					if err := oc.AdminOperatorClient().OperatorV1().IngressControllers(shardIngressCtrl.Namespace).Delete(context.Background(), shardIngressCtrl.Name, metav1.DeleteOptions{}); err != nil {
-						e2e.Logf("deleting ingress controller failed: %v\n", err)
-					}
-				}
-			}()
-			o.Expect(err).NotTo(o.HaveOccurred(), "new router shard did not rollout")
-
-			g.By("Getting LB service")
-			shardService, err := getRouterService(oc, 5*time.Minute, "router-"+oc.Namespace())
-			o.Expect(err).NotTo(o.HaveOccurred())
-			o.Expect(shardService).NotTo(o.BeNil())
-			o.Expect(shardService.Status.LoadBalancer.Ingress).ShouldNot(o.BeEmpty())
-
-			host := "h2spec-passthrough." + shardFQDN
+			host := fmt.Sprintf("%s.%s.svc", service.Name, ns)
 
 			// ROUTER_H2SPEC_SAMPLE when set runs the
 			// conformance tests for N iterations to
@@ -489,11 +426,8 @@ BFNBRELPe53ZdLKWpf2Sr96vRPRNw
 				return
 			}
 
-			testSuites, err := runConformanceTests(oc, host, "h2spec", 10*time.Minute)
+			failures, err := runConformanceTests(oc, host, "h2spec", h2specTransportRetries)
 			o.Expect(err).NotTo(o.HaveOccurred())
-			o.Expect(testSuites).ShouldNot(o.BeEmpty())
-
-			failures := failingTests(testSuites)
 			failureCount := len(failures)
 
 			g.By("Analyzing results")
@@ -537,7 +471,7 @@ BFNBRELPe53ZdLKWpf2Sr96vRPRNw
 					failureCount -= 1
 					e2e.Logf("TestCase ID: %q is a known failure; ignoring", f.ID())
 				} else {
-					e2e.Logf("TestCase ID: %q (%q) ****FAILED****", f.ID(), f.TestCase.ClassName)
+					e2e.Logf("TestCase ID: %q (%q) ****FAILED**** (%s, %ss): %s", f.ID(), f.TestCase.ClassName, f.Kind(), f.TestCase.Time, f.Reason())
 				}
 			}
 			o.Expect(failureCount).Should(o.BeZero(), "expected zero failures")
@@ -549,8 +483,8 @@ func failingTests(testSuites []*h2spec.JUnitTestSuite) []h2specFailingTest {
 	var failures []h2specFailingTest
 
 	for _, ts := range testSuites {
-		for i := 0; i < ts.Tests; i++ {
-			if ts.TestCases[i].Error != nil {
+		for i := 0; i < ts.Tests && i < len(ts.TestCases); i++ {
+			if failed(ts.TestCases[i]) {
 				failures = append(failures, h2specFailingTest{
 					TestNumber: i + 1,
 					TestCase:   ts.TestCases[i],
@@ -562,59 +496,136 @@ func failingTests(testSuites []*h2spec.JUnitTestSuite) []h2specFailingTest {
 	return failures
 }
 
-func runConformanceTests(oc *exutil.CLI, host, podName string, timeout time.Duration) ([]*h2spec.JUnitTestSuite, error) {
+func failed(tc *h2spec.JUnitTestCase) bool {
+	return tc.Error != nil || tc.Failure != nil
+}
+
+// rerunTransportFailures re-runs, up to the given number of attempts, only the
+// test cases that failed with a transport error. It returns protocol failures
+// as they are, plus the transport failures that never passed on a re-run. A
+// transport failure that turns into a protocol failure on a re-run is returned
+// as the later.
+//
+// Protocol failures are never re-run: a flaky HTTP/2 implementation is a bug
+// we want to see, while a dropped connection says nothing about HTTP/2.
+func rerunTransportFailures(oc *exutil.CLI, host, podName string, failures []h2specFailingTest, attempts int) []h2specFailingTest {
+	var remaining, pending []h2specFailingTest
+	for _, f := range failures {
+		if f.IsTransportError() {
+			pending = append(pending, f)
+		} else {
+			remaining = append(remaining, f)
+		}
+	}
+
+	for attempt := 1; attempt <= attempts && len(pending) > 0; attempt++ {
+		sections := make([]string, 0, len(pending))
+		for _, f := range pending {
+			e2e.Logf("TestCase ID: %q failed with a transport error after %ss: %s; re-running (attempt %d/%d)", f.ID(), f.TestCase.Time, f.Reason(), attempt, attempts)
+			sections = append(sections, f.Section())
+		}
+
+		testSuites, err := runH2spec(oc, host, podName, sections...)
+		if err != nil {
+			e2e.Logf("error re-running transport failures: %v", err)
+			continue
+		}
+
+		// A partial run renumbers test cases, so match them by group and
+		// description instead of by position.
+		rerun := map[string]*h2spec.JUnitTestCase{}
+		for _, ts := range testSuites {
+			for _, tc := range ts.TestCases {
+				rerun[tc.Package+"\x00"+tc.ClassName] = tc
+			}
+		}
+
+		var stillPending []h2specFailingTest
+		for _, f := range pending {
+			tc, found := rerun[f.TestCase.Package+"\x00"+f.TestCase.ClassName]
+			switch {
+			case !found:
+				e2e.Logf("TestCase ID: %q is missing from the re-run results", f.ID())
+				stillPending = append(stillPending, f)
+			case tc.Skipped != nil:
+				e2e.Logf("TestCase ID: %q was skipped on re-run", f.ID())
+				stillPending = append(stillPending, f)
+			case !failed(tc):
+				e2e.Logf("TestCase ID: %q passed on re-run; ignoring the previous transport error", f.ID())
+			default:
+				f.TestCase = tc
+				if f.IsTransportError() {
+					stillPending = append(stillPending, f)
+				} else {
+					remaining = append(remaining, f)
+				}
+			}
+		}
+		pending = stillPending
+	}
+
+	return append(remaining, pending...)
+}
+
+// runConformanceTests runs the whole h2spec suite and returns the failing test
+// cases. A run that produces no report, e.g. because h2spec aborts when it
+// cannot dial, is retried up to the given number of times. Test cases that fail
+// with a transport error are then re-run, see rerunTransportFailures.
+func runConformanceTests(oc *exutil.CLI, host, podName string, retries int) ([]h2specFailingTest, error) {
 	var testSuites []*h2spec.JUnitTestSuite
-
-	if err := wait.Poll(2*time.Second, timeout, func() (bool, error) {
-		// Error message will read as:
-		//   <date>: INFO: lookup <host>: no such host, retrying...
-		if _, err := net.LookupHost(host); err != nil {
-			e2e.Logf("%v, retrying...", err)
-			return false, nil
+	var err error
+	for attempt := 1; attempt <= retries+1; attempt++ {
+		testSuites, err = runH2spec(oc, host, podName)
+		if err == nil {
+			break
 		}
-
-		g.By("Running the h2spec CLI test")
-
-		// this is the output file in the pod
-		outputFile := "/tmp/h2spec-results"
-
-		// h2spec will exit with non-zero if _any_ test in the suite
-		// fails, or if there is a dial timeout, so we log the
-		// error. But if we can fetch the results and if we can decode the
-		// results and we have > 0 test suites from the decoded
-		// results then assume the test ran.
-		output, err := e2eoutput.RunHostCmd(oc.Namespace(), podName, h2specCommand(h2specDialTimeoutInSeconds, host, outputFile))
-		if err != nil {
-			e2e.Logf("error running h2spec: %v, but checking on result content", err)
-		}
-
-		g.By("Copying results")
-		data, err := e2eoutput.RunHostCmd(oc.Namespace(), podName, fmt.Sprintf("cat %q", outputFile))
-		if err != nil {
-			e2e.Logf("error copying results: %v, retrying...", err)
-			return false, nil
-		}
-		if len(data) == 0 {
-			e2e.Logf("results file is zero length, retrying...")
-			return false, nil
-		}
-
-		g.By("Decoding results")
-		testSuites, err = h2spec.DecodeJUnitReport(strings.NewReader(data))
-		if err != nil {
-			e2e.Logf("error decoding results: %v, retrying...", err)
-			return false, nil
-		}
-		if len(testSuites) == 0 {
-			e2e.Logf("expected len(testSuites) > 0, retrying...")
-			return false, nil
-		}
-
-		// Log what we consider a successful run
-		e2e.Logf("h2spec results\n%s", output)
-		return true, nil
-	}); err != nil {
+		e2e.Logf("h2spec run %d/%d failed: %v", attempt, retries+1, err)
+	}
+	if err != nil {
 		return nil, err
+	}
+	return rerunTransportFailures(oc, host, podName, failingTests(testSuites), retries), nil
+}
+
+// runH2spec runs h2spec once and returns its decoded results, or an error if
+// the run did not produce a usable report. It does not retry: retries are the
+// caller's decision, so that they are bounded and logged in one place. When
+// sections are given, only these test cases or groups run, e.g. "http2/6.9.2/1".
+func runH2spec(oc *exutil.CLI, host, podName string, sections ...string) ([]*h2spec.JUnitTestSuite, error) {
+	g.By("Running the h2spec CLI test")
+
+	// this is the output file in the pod
+	outputFile := "/tmp/h2spec-results"
+
+	// h2spec exits with non-zero if _any_ test in the suite fails, so its
+	// exit code is only logged: the report is what tells if the suite ran.
+	//
+	// h2spec aborts without writing a report if it cannot dial for a test
+	// case, so remove the previous report to not read stale results.
+	cmd := fmt.Sprintf("rm -f %q; %s", outputFile, h2specCommand(h2specDialTimeoutInSeconds, host, h2specHAProxyPort, outputFile, sections...))
+	output, err := e2eoutput.RunHostCmd(oc.Namespace(), podName, cmd)
+	if err != nil {
+		e2e.Logf("error running h2spec: %v, but checking on result content", err)
+	} else {
+		e2e.Logf("h2spec results\n%s", output)
+	}
+
+	g.By("Copying results")
+	data, err := e2eoutput.RunHostCmd(oc.Namespace(), podName, fmt.Sprintf("cat %q", outputFile))
+	if err != nil {
+		return nil, fmt.Errorf("error copying results: %w", err)
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("results file is zero length")
+	}
+
+	g.By("Decoding results")
+	testSuites, err := h2spec.DecodeJUnitReport(strings.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("error decoding results: %w", err)
+	}
+	if len(testSuites) == 0 {
+		return nil, fmt.Errorf("results have no test suites")
 	}
 
 	return testSuites, nil
@@ -639,7 +650,7 @@ func runConformanceTestsAndLogAggregateFailures(oc *exutil.CLI, host, podName st
 	failuresByTestCaseID := map[string]int{}
 
 	for i := 1; i <= iterations; i++ {
-		testResults, err := runConformanceTests(oc, host, podName, 10*time.Minute)
+		testResults, err := runH2spec(oc, host, podName)
 		if err != nil {
 			e2e.Logf("%s", err.Error())
 			continue
@@ -649,7 +660,7 @@ func runConformanceTestsAndLogAggregateFailures(oc *exutil.CLI, host, podName st
 
 		// Aggregate any new failures
 		for _, f := range failures {
-			failuresByTestCaseID[f.ID()]++
+			failuresByTestCaseID[fmt.Sprintf("%s (%s)", f.ID(), f.Kind())]++
 		}
 
 		// Dump the current state at every iteration should
@@ -681,12 +692,72 @@ func getHostnameForRoute(oc *exutil.CLI, routeName string) (string, error) {
 	return hostname, nil
 }
 
-func h2specCommand(timeout int, hostname, results string) string {
-	return fmt.Sprintf("ingress-operator h2spec --timeout=%v --tls --insecure --strict --host=%q --junit-report=%q", timeout, hostname, results)
+// h2specCommand builds the h2spec command line. The port must always be given:
+// with --tls, h2spec defaults to 443.
+func h2specCommand(timeout int, hostname string, port int, results string, sections ...string) string {
+	cmd := fmt.Sprintf("ingress-operator h2spec --timeout=%v --tls --insecure --strict --host=%q --port=%d --junit-report=%q", timeout, hostname, port, results)
+	for _, section := range sections {
+		cmd += fmt.Sprintf(" %q", section)
+	}
+	return cmd
 }
 
 func (f h2specFailingTest) ID() string {
 	return fmt.Sprintf("%s.%d", f.TestCase.Package, f.TestNumber)
+}
+
+// Section returns the test case identifier in the format h2spec accepts as an
+// argument to run only this test case.
+func (f h2specFailingTest) Section() string {
+	return fmt.Sprintf("%s/%d", f.TestCase.Package, f.TestNumber)
+}
+
+// Reason returns the failure message reported by h2spec.
+func (f h2specFailingTest) Reason() string {
+	var content string
+	switch {
+	case f.TestCase.Failure != nil:
+		content = f.TestCase.Failure.Content
+	case f.TestCase.Error != nil:
+		content = f.TestCase.Error.Content
+	}
+	return strings.TrimSpace(html.UnescapeString(content))
+}
+
+// IsTransportError reports whether the test case failed before h2spec could
+// reach a protocol verdict, e.g. a dial timeout or the connection being closed
+// during the HTTP/2 handshake.
+//
+// h2spec reports protocol verdicts as "<expected...>\n<actual>", so they always
+// span multiple lines, while transport errors are single-line Go errors. Its
+// JUnit reporter writes both as <error>, so the line count is the only
+// discriminator available.
+func (f h2specFailingTest) IsTransportError() bool {
+	return f.TestCase.Failure == nil && f.TestCase.Error != nil && !strings.Contains(f.Reason(), "\n")
+}
+
+func (f h2specFailingTest) Kind() string {
+	if f.IsTransportError() {
+		return "transport error"
+	}
+	return "protocol failure"
+}
+
+// serviceNetworkIPFamilies reports which IP families the cluster service
+// network uses.
+func serviceNetworkIPFamilies(oc *exutil.CLI) (hasIPv4, hasIPv6 bool, err error) {
+	network, err := oc.AdminOperatorClient().OperatorV1().Networks().Get(context.Background(), "cluster", metav1.GetOptions{})
+	if err != nil {
+		return false, false, fmt.Errorf("failed to get network config: %w", err)
+	}
+	for _, cidr := range network.Spec.ServiceNetwork {
+		if utilnet.IsIPv6CIDRString(cidr) {
+			hasIPv6 = true
+		} else {
+			hasIPv4 = true
+		}
+	}
+	return hasIPv4, hasIPv6, nil
 }
 
 func lookupEnv(key, defaultVal string) string {
