@@ -103,6 +103,32 @@ var (
 				}, nil
 			}
 		},
+		{Group: "operator.openshift.io", Version: "v1", Resource: "kubeapiservers"}: func(ctx context.Context, oc *exutil.CLI) ([]string, error) {
+			// With ConfigurablePKI enabled, the kube-apiserver operator replaces its
+			// CertRotationController, and these per-chain conditions, with per-object
+			// certificate controllers (openshift/cluster-kube-apiserver-operator#2393).
+			configurablePKI, err := exutil.IsFeatureGateEnabled(ctx, oc.AdminConfigClient(), features.FeatureGateConfigurablePKI)
+			if err != nil {
+				return nil, err
+			}
+			if configurablePKI {
+				return nil, nil
+			}
+			return []string{
+				"CertRotation_AggregatorProxyClientCert_Degraded",
+				"CertRotation_CheckEndpointsClient_Degraded",
+				"CertRotation_ControlPlaneNodeAdminClient_Degraded",
+				"CertRotation_ExternalLoadBalancerServing_Degraded",
+				"CertRotation_InternalLoadBalancerServing_Degraded",
+				"CertRotation_KubeAPIServerToKubeletClientCert_Degraded",
+				"CertRotation_KubeControllerManagerClient_Degraded",
+				"CertRotation_KubeSchedulerClient_Degraded",
+				"CertRotation_LocalhostRecoveryServing_Degraded",
+				"CertRotation_LocalhostServing_Degraded",
+				"CertRotation_NodeSystemAdminClient_Degraded",
+				"CertRotation_ServiceNetworkServing_Degraded",
+			}, nil
+		},
 	}
 	operatorResourceToRequiredConditions = map[schema.GroupVersionResource][]string{
 		{Group: "operator.openshift.io", Version: "v1", Resource: "authentications"}: {
@@ -260,18 +286,6 @@ var (
 		{Group: "operator.openshift.io", Version: "v1", Resource: "kubeapiservers"}: {
 			"AuditPolicyDegraded",
 			"BackingResourceControllerDegraded",
-			"CertRotation_AggregatorProxyClientCert_Degraded",
-			"CertRotation_CheckEndpointsClient_Degraded",
-			"CertRotation_ControlPlaneNodeAdminClient_Degraded",
-			"CertRotation_ExternalLoadBalancerServing_Degraded",
-			"CertRotation_InternalLoadBalancerServing_Degraded",
-			"CertRotation_KubeAPIServerToKubeletClientCert_Degraded",
-			"CertRotation_KubeControllerManagerClient_Degraded",
-			"CertRotation_KubeSchedulerClient_Degraded",
-			"CertRotation_LocalhostRecoveryServing_Degraded",
-			"CertRotation_LocalhostServing_Degraded",
-			"CertRotation_NodeSystemAdminClient_Degraded",
-			"CertRotation_ServiceNetworkServing_Degraded",
 			"CertRotationTimeUpgradeable",
 			"ConfigObservationDegraded",
 			"CRDConversionWebhookConfigurationError",
