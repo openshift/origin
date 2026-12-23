@@ -2,6 +2,7 @@ package grpc_interop
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"testing"
 
@@ -94,8 +95,9 @@ func (s *fakeBidiStream) RecvMsg(any) error            { return nil }
 
 func TestDoCustomMetadata(t *testing.T) {
 	tests := []struct {
-		name   string
-		client *fakeInteropClient
+		name    string
+		client  *fakeInteropClient
+		wantErr string
 	}{
 		{
 			name: "correct metadata",
@@ -110,6 +112,7 @@ func TestDoCustomMetadata(t *testing.T) {
 				unaryHeader: metadata.MD{}, unaryTrailer: validTrailer(),
 				streamHeader: validHeader(), streamTrailer: validTrailer(),
 			},
+			wantErr: "Expected exactly one header from server. Received 0",
 		},
 		{
 			name: "wrong unary trailer value",
@@ -117,6 +120,7 @@ func TestDoCustomMetadata(t *testing.T) {
 				unaryHeader: validHeader(), unaryTrailer: metadata.MD{trailingMetadataKey: []string{"wrong"}},
 				streamHeader: validHeader(), streamTrailer: validTrailer(),
 			},
+			wantErr: fmt.Sprintf("Got trailer %s; want %s", "wrong", trailingMetadataValue),
 		},
 		{
 			name: "missing stream header",
@@ -124,6 +128,7 @@ func TestDoCustomMetadata(t *testing.T) {
 				unaryHeader: validHeader(), unaryTrailer: validTrailer(),
 				streamHeader: metadata.MD{}, streamTrailer: validTrailer(),
 			},
+			wantErr: "Expected exactly one header from server. Received 0",
 		},
 		{
 			name: "missing stream trailer",
@@ -131,20 +136,24 @@ func TestDoCustomMetadata(t *testing.T) {
 				unaryHeader: validHeader(), unaryTrailer: validTrailer(),
 				streamHeader: validHeader(), streamTrailer: metadata.MD{},
 			},
+			wantErr: "Expected exactly one trailer from server. Received 0",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := DoCustomMetadata(tt.client)
-			if tt.name == "correct metadata" {
+			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("expected success, got %v", err)
 				}
 				return
 			}
 			if err == nil {
-				t.Fatal("expected error for invalid metadata, got nil")
+				t.Fatalf("expected error %q, got nil", tt.wantErr)
+			}
+			if err.Error() != tt.wantErr {
+				t.Fatalf("got error %q, want %q", err.Error(), tt.wantErr)
 			}
 		})
 	}
