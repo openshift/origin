@@ -23,7 +23,7 @@ import (
 var netobservConditionTypes = []string{"NetworkObservabilityDeployed", "NetworkObservabilityInstalledByCNO"}
 
 // This test requires a preinstalled NetObserv operator and manipulates the default catalog.
-var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Serial][Suite:openshift/network/netobserv]", g.Serial, func() {
+var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Serial][Suite:openshift/conformance/serial]", g.Serial, func() {
 	oc := exutil.NewCLIWithoutNamespace("netobserv-timeout-e2e")
 
 	g.BeforeEach(func(ctx context.Context) {

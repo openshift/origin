@@ -342,7 +342,7 @@ var staticSuites = []ginkgo.TestSuite{
 		Tests for the Network Observability operator managed by the Cluster Network Operator.
 		`),
 		Qualifiers: []string{
-			`name.contains("[Suite:openshift/network/netobserv")`,
+			`name.contains("[Feature:NetObserv]")`,
 		},
 		Parallelism: 1,
 		TestTimeout: 40 * time.Minute,
