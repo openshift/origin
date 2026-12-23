@@ -152,6 +152,18 @@ var staticSuites = []ginkgo.TestSuite{
 		ClusterStabilityDuringTest: ginkgo.Disruptive,
 	},
 	{
+		Name: "openshift/network/on-prem-disruptive",
+		Description: templates.LongDesc(`
+		Disruptive tests for OpenShift-managed on-prem load balancers.
+		`),
+		Qualifiers: []string{
+			`source == "openshift:payload:origin" && name.contains("[Suite:openshift/network/on-prem-disruptive]") && !name.contains("[Disabled:") && !name.contains("[Flaky]")`,
+		},
+		Parallelism:                1,
+		TestTimeout:                20 * time.Minute,
+		ClusterStabilityDuringTest: ginkgo.Disruptive,
+	},
+	{
 		Name: "openshift/disruptive",
 		Description: templates.LongDesc(`
 		The disruptive test suite.  Disruptive tests interrupt the cluster function such as by stopping/restarting the control plane or
