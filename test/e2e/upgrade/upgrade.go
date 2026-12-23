@@ -72,6 +72,7 @@ func AllTests() []upgrades.Test {
 		&prometheus.MetricsAvailableAfterUpgradeTest{},
 		&dns.UpgradeTest{},
 		&router.GatewayAPIUpgradeTest{},
+		&router.GatewayAPIUnmanagedUpgradeTest{},
 		&router.DefaultIngressControllerTLSProfileUpgradeTest{},
 		&router.HAProxyVersionUpgradeTest{Mode: router.HAProxyUpgradeModeUnset},
 		&router.HAProxyVersionUpgradeTest{Mode: router.HAProxyUpgradeModeNonDefault},
