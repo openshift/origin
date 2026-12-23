@@ -19,9 +19,15 @@ import (
 
 const netobservInstalledCondition = "NetworkObservabilityInstalledByCNO"
 
+// CNO names the Subscription and OperatorGroup it creates after the operator package.
+const netobservOperatorPackage = "netobserv-operator"
+
 // This test requires a preinstalled NetObserv operator and manipulates the default catalog.
 var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Serial][Skipped:Disconnected]", g.Serial, func() {
 	oc := exutil.NewCLIWithoutNamespace("netobserv-timeout-e2e")
+
+	// Resolved from the running operator rather than hardcoded.
+	var netobservOperatorNamespace string
 
 	g.BeforeEach(func(ctx context.Context) {
 		// Read Infrastructure directly: exutil.IsHypershift reports false on read errors.
@@ -43,6 +49,9 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 		if !availableLongEnough {
 			g.Skip("cluster must have been available for 21 minutes to accelerate the installation timeout")
 		}
+
+		netobservOperatorNamespace = detectNetobservOperatorNamespace(ctx, oc)
+		framework.Logf("Using NetObserv operator namespace %s", netobservOperatorNamespace)
 
 		network, err := oc.AdminConfigClient().ConfigV1().Networks().Get(ctx, clusterConfig, metav1.GetOptions{})
 		o.Expect(err).NotTo(o.HaveOccurred())
@@ -72,15 +81,15 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 		g.By("setting NoAction and uninstalling NetObserv")
 		o.Expect(netobservSetPolicy(ctx, oc, configv1.NetworkObservabilityNoAction)).To(o.Succeed())
 		csv, err := oc.AsAdmin().WithoutNamespace().Run("get").Args(
-			"subscription", netobservOperatorNamespace, "-n", netobservOperatorNamespace, "-o=jsonpath={.status.installedCSV}",
+			"subscription", netobservOperatorPackage, "-n", netobservOperatorNamespace, "-o=jsonpath={.status.installedCSV}",
 		).Output()
 		o.Expect(err).NotTo(o.HaveOccurred())
 		o.Expect(csv).NotTo(o.BeEmpty())
 		for _, args := range [][]string{
-			{"subscription", netobservOperatorNamespace, "-n", netobservOperatorNamespace},
+			{"subscription", netobservOperatorPackage, "-n", netobservOperatorNamespace},
 			{"flowcollectors.flows.netobserv.io", flowCollectorName},
 			{"csv", csv, "-n", netobservOperatorNamespace},
-			{"operatorgroup", netobservOperatorNamespace, "-n", netobservOperatorNamespace},
+			{"operatorgroup", netobservOperatorPackage, "-n", netobservOperatorNamespace},
 			{"installplan", "--all", "-n", netobservOperatorNamespace},
 		} {
 			err = oc.AsAdmin().WithoutNamespace().Run("delete").Args(append(args, "--timeout=2m")...).Execute()
@@ -129,7 +138,7 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 				return false, err
 			}
 			for _, event := range events.Items {
-				if event.InvolvedObject.Namespace != netobservOperatorNamespace && event.InvolvedObject.Name != netobservOperatorNamespace && !strings.Contains(event.Message, netobservOperatorNamespace) {
+				if event.InvolvedObject.Namespace != netobservOperatorNamespace && event.InvolvedObject.Name != netobservOperatorPackage && !strings.Contains(event.Message, netobservOperatorPackage) {
 					continue
 				}
 				if event.Count > previousCounts[string(event.UID)] {
@@ -185,7 +194,7 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 				return err
 			}
 			for _, event := range events.Items {
-				if event.InvolvedObject.Namespace != netobservOperatorNamespace && event.InvolvedObject.Name != netobservOperatorNamespace && !strings.Contains(event.Message, netobservOperatorNamespace) {
+				if event.InvolvedObject.Namespace != netobservOperatorNamespace && event.InvolvedObject.Name != netobservOperatorPackage && !strings.Contains(event.Message, netobservOperatorPackage) {
 					continue
 				}
 				count, existed := timedOutCounts[string(event.UID)]
