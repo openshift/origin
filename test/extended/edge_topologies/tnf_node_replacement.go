@@ -66,6 +66,32 @@ var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][Suite:openshift/two
 		setupTestEnvironment(&testConfig, oc)
 		e2e.Logf("[stage timing] BeforeEach setupTestEnvironment: %v (no poll timeout; hypervisor/node discovery)", time.Since(beStart))
 		testConfig.Execution.SetupCompleted = true
+
+		g.By("Suspending image pruning during node replacement")
+		originalSuspend, err := runTNFOC(context.Background(), oc, "get", "imagepruner/cluster", "-o=jsonpath={.spec.suspend}")
+		o.Expect(err).NotTo(o.HaveOccurred())
+		if originalSuspend == "" {
+			originalSuspend = "null"
+		}
+		g.DeferCleanup(func() error {
+			g.By("Restoring the image-pruner suspension setting")
+			_, err := runTNFOC(context.Background(), oc, "patch", "imagepruner/cluster", "--type=merge", "-p", fmt.Sprintf(`{"spec":{"suspend":%s}}`, originalSuspend))
+			return err
+		})
+		_, err = runTNFOC(context.Background(), oc, "patch", "imagepruner/cluster", "--type=merge", "-p", `{"spec":{"suspend":true}}`)
+		o.Expect(err).NotTo(o.HaveOccurred())
+		o.Eventually(func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), shortK8sClientTimeout)
+			defer cancel()
+			cronJob, err := oc.AdminKubeClient().BatchV1().CronJobs("openshift-image-registry").Get(ctx, "image-pruner", metav1.GetOptions{})
+			if err != nil {
+				return err
+			}
+			if cronJob.Spec.Suspend == nil || !*cronJob.Spec.Suspend || len(cronJob.Status.Active) != 0 {
+				return fmt.Errorf("waiting for image-pruner suspension and active Jobs to finish")
+			}
+			return nil
+		}, 2*time.Minute, utils.FiveSecondPollInterval).Should(o.Succeed())
 	})
 
 	g.AfterEach(func() {
@@ -117,6 +143,11 @@ var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][Suite:openshift/two
 	g.It("cluster recovers when a permanently failed node needing manual recovery is replaced", func() {
 		initNodeReplacementLogDir(&testConfig)
 		defer startCEOLogCapture(testConfig.Execution.NodeReplacementLogDir)()
+
+		g.By("Capturing the original Node identity before backup and VM destruction")
+		o.Eventually(func() error {
+			return capturePreReplacementNodeIdentity(oc, &testConfig)
+		}, 3*time.Minute, utils.FiveSecondPollInterval).Should(o.Succeed(), "capture identity before registering recovery from backup")
 
 		stageStart := time.Now()
 
@@ -212,6 +243,8 @@ var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][Suite:openshift/two
 		node, err := oc.AdminKubeClient().CoreV1().Nodes().Get(nodeGetCtx, testConfig.TargetNode.Name, metav1.GetOptions{})
 		nodeGetCancel()
 		o.Expect(err).To(o.BeNil(), "Expected to get replacement Node %s after Machine has nodeRef", testConfig.TargetNode.Name)
+		o.Expect(testConfig.Execution.PreReplacementNodeUID).NotTo(o.BeEmpty())
+		o.Expect(string(node.UID)).NotTo(o.Equal(testConfig.Execution.PreReplacementNodeUID), "Replacement must create a new Node identity")
 		nodeCreatedTime := node.CreationTimestamp.Time
 		e2e.Logf("Replacement Node %s created at %v (will use as minimum pod creation time for update-setup job)", testConfig.TargetNode.Name, nodeCreatedTime.UTC())
 
