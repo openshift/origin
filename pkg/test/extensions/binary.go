@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path"
@@ -514,14 +515,23 @@ func (b *TestBinary) RunTests(ctx context.Context, timeout time.Duration, env []
 		args = append(args, "-n", name)
 	}
 	args = append(args, "-o", "jsonl")
-	command := exec.Command(b.binaryPath, args...)
-	if len(env) == 0 {
-		env = os.Environ()
-	}
-	command.Env = env
 
-	// Run test
-	testResult, _ := runWithTimeout(ctx, command, timeout) // error is ignored because external binaries return non-zero when a test fails, we only need to process the output
+	var testResult []byte
+	mirrorFile, mirrorErr := writeWMCOMirrorSmokeFile(info)
+	if mirrorErr == nil {
+		if mirrorFile != "" {
+			defer os.Remove(mirrorFile)
+			args = append(args, "--mirrored-images", mirrorFile)
+		}
+		command := exec.Command(b.binaryPath, args...)
+		if len(env) == 0 {
+			env = os.Environ()
+		}
+		command.Env = env
+
+		// External binaries can return non-zero for failed tests. Parse their output for results.
+		testResult, _ = runWithTimeout(ctx, command, timeout)
+	}
 
 	// Parse results backwards from the end of output. Test results are JSONL lines at the end
 	// of the output, and we stop when we encounter a non-result line. This avoids parsing
@@ -580,7 +590,9 @@ func (b *TestBinary) RunTests(ctx context.Context, timeout time.Duration, env []
 		// Check if this was a framework initialization failure - provide a clearer error message
 		errorMsg := "external binary did not produce a result for this test"
 		output := string(testResult)
-		if strings.Contains(output, "FRAMEWORK INITIALIZATION FAILED:") {
+		if mirrorErr != nil {
+			errorMsg = mirrorErr.Error()
+		} else if strings.Contains(output, "FRAMEWORK INITIALIZATION FAILED:") {
 			// Extract the initialization failure reason for a clearer error message
 			if idx := strings.Index(output, "FRAMEWORK INITIALIZATION FAILED:"); idx >= 0 {
 				// Find the end of the line containing the error
@@ -604,6 +616,54 @@ func (b *TestBinary) RunTests(ctx context.Context, timeout time.Duration, env []
 	}
 
 	return results
+}
+
+// writeWMCOMirrorSmokeFile is an experiment for the disconnected WMCO presubmit.
+// Each invocation owns its file so concurrent tests can clean up independently.
+func writeWMCOMirrorSmokeFile(info *Extension) (string, error) {
+	wmco := extension.Component{Product: "openshift", Kind: "payload", Name: "windows-machine-config-operator"}
+	if info.Component != wmco || info.APIVersion != "v1.2" {
+		return "", nil
+	}
+	sharedDir := os.Getenv("SHARED_DIR")
+	if sharedDir == "" {
+		return "", nil
+	}
+	// The WMCO mirror-extension step publishes this handoff after mirroring the
+	// extension. Other jobs can have a mirror registry without the WMCO images.
+	if _, err := os.Stat(filepath.Join(sharedDir, "mirrored_extension_image")); os.IsNotExist(err) {
+		return "", nil
+	} else if err != nil {
+		return "", fmt.Errorf("check WMCO mirrored extension handoff: %w", err)
+	}
+	registryURL, err := os.ReadFile(filepath.Join(sharedDir, "mirror_registry_url"))
+	if err != nil {
+		return "", fmt.Errorf("read WMCO mirror registry handoff: %w", err)
+	}
+	firstLine, _, _ := strings.Cut(string(registryURL), "\n")
+	registry := strings.TrimSpace(firstLine)
+	host, port, err := net.SplitHostPort(registry)
+	if err != nil || host == "" || port == "" || strings.ContainsAny(host, "/@?# \t") {
+		return "", fmt.Errorf("invalid WMCO mirror registry handoff, expected host:port")
+	}
+
+	// Keep the pullspecs in sync with windows-e2e-operator-test-mirror-images.
+	mapping := map[string]string{
+		"mcr.microsoft.com/powershell:lts-nanoserver-ltsc2022": registry + "/powershell:lts-nanoserver-ltsc2022",
+	}
+	file, err := os.CreateTemp("", "wmco-mirrored-images-*.json")
+	if err != nil {
+		return "", fmt.Errorf("create WMCO mirrored images file: %w", err)
+	}
+	err = json.NewEncoder(file).Encode(mapping)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		os.Remove(file.Name())
+		return "", fmt.Errorf("write WMCO mirrored images file: %w", err)
+	}
+	return file.Name(), nil
 }
 
 func (b *TestBinary) ListImages(ctx context.Context) ([]extension.Image, error) {
