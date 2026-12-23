@@ -377,12 +377,12 @@ func verifyOAuthServerDeploymentProxyConfig(
 			return false, nil
 		}
 
-		actualOauthServerProxyConfig, err := authproxy.DeploymentProxyConfig(ctx,
-			"openshift-authentication", "oauth-openshift", "oauth-openshift",
+		actualOauthServerProxyConfig, err := authproxy.ProxyConfigFromDeployment(ctx,
+			deployment, "oauth-openshift",
 			corev1.ConfigMapKeySelector{
 				LocalObjectReference: corev1.LocalObjectReference{Name: componentProxyCAConfigMapName},
 				Key:                  "ca-bundle.crt",
-			}, kubeClient.AppsV1(), kubeClient.CoreV1())
+			}, kubeClient.CoreV1())
 		if err != nil {
 			g.GinkgoWriter.Printf("failed to get actual oauth server proxy config: %v\n", err)
 			return false, nil
@@ -394,7 +394,9 @@ func verifyOAuthServerDeploymentProxyConfig(
 		}
 
 		foundVolume, foundMount := trustedCAVolumeState(deployment)
-		if hasCACert != (foundVolume && foundMount) {
+		volumeMismatch := hasCACert != foundVolume
+		mountMismatch := hasCACert != foundMount
+		if volumeMismatch || mountMismatch {
 			g.GinkgoWriter.Printf("trustedCA volume=%v mount=%v (want present=%v)\n", foundVolume, foundMount, hasCACert)
 			return false, nil
 		}
