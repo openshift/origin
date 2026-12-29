@@ -94,6 +94,15 @@ var _ = g.Describe("[sig-arch] Managed cluster", func() {
 			"apps/v1/Deployment/openshift-monitoring/thanos-querier/container/thanos-query/limit[memory]": "smarterclayton: granted a temporary exception (reasses in 4.10) until Thanos can properly control resource usage from arbitrary queries",
 
 			"apps/v1/DaemonSet/openshift-network-operator/iptables-alerter/container/iptables-alerter/limit[cpu]": "sdodson: supposed to be in the background, doesn't care if it gets throttled or delayed",
+
+			// Network Observability: memory usage scales with observed network traffic, which is
+			// unbounded and workload dependent. A memory limit is preferred so these components are
+			// OOM-killed and restarted rather than consuming all node memory under heavy traffic.
+			// Requested by OlivierCazade, approver: <TODO: release architect github handle>
+			"apps/v1/DaemonSet/openshift-netobserv-privileged/netobserv-ebpf-agent/container/netobserv-ebpf-agent/limit[memory]": "<TODO>: memory consumption is highly dependent on observed network traffic, a limit is preferred to bound node memory usage",
+			"apps/v1/Deployment/openshift-netobserv-operator/netobserv-controller-manager/container/manager/limit[memory]":       "<TODO>: memory consumption is highly dependent on observed network traffic, a limit is preferred to bound node memory usage",
+			"apps/v1/Deployment/openshift-netobserv/flowlogs-pipeline/container/flowlogs-pipeline/limit[memory]":                 "<TODO>: memory consumption is highly dependent on observed network traffic, a limit is preferred to bound node memory usage",
+			"apps/v1/Deployment/openshift-netobserv/netobserv-plugin/container/netobserv-plugin/limit[memory]":                   "<TODO>: memory consumption is highly dependent on observed network traffic, a limit is preferred to bound node memory usage",
 		}
 
 		reNormalizeRunOnceNames := regexp.MustCompile(`^(installer-|revision-pruner-)[\d]+-`)
