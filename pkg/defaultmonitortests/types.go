@@ -57,6 +57,7 @@ import (
 	"github.com/openshift/origin/pkg/monitortests/testframework/dnsdisruptionstats"
 	"github.com/openshift/origin/pkg/monitortests/testframework/e2etestanalyzer"
 	"github.com/openshift/origin/pkg/monitortests/testframework/etcddiskmetricsintervals"
+	"github.com/openshift/origin/pkg/monitortests/testframework/hapolicychecker"
 	"github.com/openshift/origin/pkg/monitortests/testframework/highcputestanalyzer"
 
 	"github.com/openshift/origin/pkg/monitortests/authentication/psalabelchecker"
@@ -216,6 +217,7 @@ func newDefaultMonitorTests(info monitortestframework.MonitorTestInitializationI
 	monitorTestRegistry.AddMonitorTestOrDie("initial-and-final-operator-log-scraper", "Test Framework", operatorloganalyzer.InitialAndFinalOperatorLogScraper())
 	monitorTestRegistry.AddMonitorTestOrDie("lease-checker", "Test Framework", operatorloganalyzer.OperatorLeaseCheck())
 	monitorTestRegistry.AddMonitorTestOrDie("watch-namespaces", "Test Framework", watchnamespaces.NewNamespaceWatcher())
+	monitorTestRegistry.AddMonitorTestOrDie("ha-policy-management-checker", "Test Framework", hapolicychecker.NewAnalyzer())
 	monitorTestRegistry.AddMonitorTestOrDie("high-cpu-test-analyzer", "Test Framework", highcputestanalyzer.NewHighCPUTestAnalyzer())
 	monitorTestRegistry.AddMonitorTestOrDie("singleton-placement-collector", "Test Framework", singletonplacementcollector.NewSingletonPlacementCollector())
 
