@@ -435,8 +435,19 @@ var _ = g.Describe("[sig-etcd][apigroup:config.openshift.io][OCPFeatureGate:Dual
 
 		g.By(fmt.Sprintf("Blocking network communication between %s and %s for %v ", targetNode.Name, peerNode.Name, networkDisruptionDuration))
 		before := takeFencingSnapshot(oc, &peerNode)
-		command, err := exutil.TriggerNetworkDisruptionAndWait(ctx, oc.KubeClient(), &targetNode, &peerNode, networkDisruptionDuration)
-		o.Expect(err).NotTo(o.HaveOccurred(), "Expected the disruption pod to confirm that network disruption started")
+		command, err := exutil.TriggerNetworkDisruptionAndWait(ctx, oc.KubeClient(), &targetNode, &peerNode, networkDisruptionDuration, func(ctx context.Context, startedAt time.Time) (bool, error) {
+			events, err := apis.ListFencingEventsWithContext(ctx, oc)
+			if err != nil {
+				return false, err
+			}
+			message := apis.NewSuccessfulFencingEventAfter(events, before.messages, startedAt, targetNode.Name, peerNode.Name)
+			if message == "" {
+				return false, nil
+			}
+			framework.Logf("Confirmed network disruption from a new fencing event: %s", message)
+			return true, nil
+		})
+		o.Expect(err).NotTo(o.HaveOccurred(), "Expected the pod log or a new fencing event to confirm that network disruption started")
 		g.GinkgoT().Printf("command: '%s'\n", command)
 
 		g.By(fmt.Sprintf("Ensuring cluster recovery with proper leader/learner roles after network disruption (timeout: %v)", memberIsLeaderTimeout))

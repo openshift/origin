@@ -3,6 +3,7 @@ package apis
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 )
@@ -66,6 +67,35 @@ func TestFencingEventsWithMessage(t *testing.T) {
 			got := FencingEventsWithMessage(test.events, message)
 			if !reflect.DeepEqual(got, test.want) {
 				t.Fatalf("got %#v, want %#v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestNewSuccessfulFencingEventAfter(t *testing.T) {
+	startedAt := time.Date(2026, time.October, 5, 12, 2, 30, 0, time.UTC)
+	previous := FencingSuccessEventMessage("reboot", "master-0", "2026-10-05 12:02:36.000000Z")
+	for _, tc := range []struct {
+		name, message, eventType string
+		want                     bool
+	}{
+		{name: "new fence of either candidate", message: FencingSuccessEventMessage("reboot", "master-1", "2026-10-05 12:02:42.088147Z"), want: true},
+		{name: "already recorded before the attempt", message: previous},
+		{name: "late report of an older fence", message: FencingSuccessEventMessage("reboot", "master-0", "2026-10-05 12:02:29.000000Z")},
+		{name: "uncertain time of fence", message: FencingSuccessEventMessage("reboot", "master-0", "unparseable")},
+		{name: "unrelated node", message: FencingSuccessEventMessage("reboot", "master-10", "2026-10-05 12:02:42.088147Z")},
+		{name: "failed action", message: "Fencing event: reboot of master-0 completed with status failed at 2026-10-05 12:02:42.088147Z"},
+		{name: "warning event", message: FencingSuccessEventMessage("reboot", "master-0", "2026-10-05 12:02:42.088147Z"), eventType: corev1.EventTypeWarning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eventType := tc.eventType
+			if eventType == "" {
+				eventType = corev1.EventTypeNormal
+			}
+			event := corev1.Event{Reason: fencingEventReason, Type: eventType, Message: tc.message}
+			got := NewSuccessfulFencingEventAfter([]corev1.Event{event}, map[string]bool{previous: true}, startedAt, "master-0", "master-1")
+			if (got != "") != tc.want {
+				t.Fatalf("confirmation = %q, want match: %v", got, tc.want)
 			}
 		})
 	}

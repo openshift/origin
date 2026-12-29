@@ -11,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
 )
@@ -19,6 +20,8 @@ const (
 	disruptionPodNamespace        = "kube-system"
 	networkDisruptionStarted      = "network disruption started"
 	networkDisruptionStartTimeout = 2 * time.Minute
+	networkDisruptionFenceTimeout = 10 * time.Minute
+	networkDisruptionReadTimeout  = 5 * time.Second
 )
 
 // networkMode represents the networking mode for disruption pods
@@ -133,39 +136,104 @@ func TriggerNetworkDisruption(kubeClient kubernetes.Interface, target, peer *cor
 	return command, err
 }
 
-// TriggerNetworkDisruptionAndWait waits for confirmation that the disruption command applied its rules.
-func TriggerNetworkDisruptionAndWait(ctx context.Context, kubeClient kubernetes.Interface, target, peer *corev1.Node, disruptionDuration time.Duration) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, networkDisruptionStartTimeout)
-	defer cancel()
-
-	command, pod, err := triggerNetworkDisruption(ctx, kubeClient, target, peer, disruptionDuration, true)
+// TriggerNetworkDisruptionAndWait confirms the disruption by its log marker or, if
+// fencing cuts off the kubelet logs, by a successful fence after the container started.
+func TriggerNetworkDisruptionAndWait(ctx context.Context, kubeClient kubernetes.Interface, target, peer *corev1.Node, disruptionDuration time.Duration, confirmFence func(context.Context, time.Time) (bool, error)) (string, error) {
+	startCtx, cancelStart := context.WithTimeout(ctx, networkDisruptionStartTimeout)
+	defer cancelStart()
+	command, pod, err := triggerNetworkDisruption(startCtx, kubeClient, target, peer, disruptionDuration, true)
 	if err != nil {
 		return command, err
 	}
 
+	// Allow time for the API to recover and the surviving side to publish the
+	// fence. Keep the shorter deadline if only the log marker can confirm it.
+	if confirmFence == nil {
+		ctx = startCtx
+	}
+	ctx, cancel := context.WithTimeout(ctx, networkDisruptionFenceTimeout)
+	defer cancel()
 	pods := kubeClient.CoreV1().Pods(disruptionPodNamespace)
-	var logErr error
+	var startedAt time.Time
+	var logErr, fenceErr error
 	err = wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
-		var logs []byte
-		logs, logErr = pods.GetLogs(pod.Name, &corev1.PodLogOptions{Container: "disruption"}).DoRaw(ctx)
-		if logErr != nil {
-			// The kubelet may not have started the container or exposed its logs yet.
-			return false, nil
+		// A request to a fenced kubelet can hang even while the API itself is
+		// serving requests. Give each observation a short deadline of its own.
+		if confirmFence != nil && startedAt.IsZero() {
+			startedAt = observedDisruptionStart(ctx, kubeClient, pod)
 		}
-		for line := range strings.SplitSeq(string(logs), "\n") {
-			if line == networkDisruptionStarted {
-				return true, nil
+		readCtx, cancel := context.WithTimeout(ctx, networkDisruptionReadTimeout)
+		var logs []byte
+		logs, logErr = pods.GetLogs(pod.Name, &corev1.PodLogOptions{Container: "disruption"}).DoRaw(readCtx)
+		cancel()
+		if logErr == nil {
+			for line := range strings.SplitSeq(string(logs), "\n") {
+				if line == networkDisruptionStarted {
+					return true, nil
+				}
 			}
 		}
-		return false, nil
+		if startedAt.IsZero() {
+			return false, nil
+		}
+
+		readCtx, cancel = context.WithTimeout(ctx, networkDisruptionReadTimeout)
+		defer cancel()
+		var confirmed bool
+		confirmed, fenceErr = confirmFence(readCtx, startedAt)
+		return confirmed && fenceErr == nil, nil
 	})
 	if err != nil {
-		if logErr != nil {
-			return command, fmt.Errorf("disruption pod %s/%s did not confirm network disruption: %w (last log error: %v)", disruptionPodNamespace, pod.Name, err, logErr)
-		}
-		return command, fmt.Errorf("disruption pod %s/%s did not confirm network disruption: %w", disruptionPodNamespace, pod.Name, err)
+		return command, fmt.Errorf("disruption pod %s/%s did not confirm network disruption: %w (last log error: %v; last fencing check error: %v)",
+			disruptionPodNamespace, pod.Name, err, logErr, fenceErr)
 	}
 	return command, nil
+}
+
+// observedDisruptionStart uses a matching kubelet Event when the original pod
+// has already disappeared or its last status was lost during fencing.
+func observedDisruptionStart(ctx context.Context, client kubernetes.Interface, pod *corev1.Pod) time.Time {
+	readCtx, cancel := context.WithTimeout(ctx, networkDisruptionReadTimeout)
+	current, err := client.CoreV1().Pods(pod.Namespace).Get(readCtx, pod.Name, metav1.GetOptions{})
+	cancel()
+	if err == nil && current.UID == pod.UID {
+		for _, status := range current.Status.ContainerStatuses {
+			if status.Name != "disruption" {
+				continue
+			}
+			if status.State.Running != nil && !status.State.Running.StartedAt.IsZero() {
+				return status.State.Running.StartedAt.Time
+			}
+			if status.State.Terminated != nil && !status.State.Terminated.StartedAt.IsZero() {
+				return status.State.Terminated.StartedAt.Time
+			}
+		}
+	}
+	if pod.UID == "" {
+		return time.Time{}
+	}
+
+	readCtx, cancel = context.WithTimeout(ctx, networkDisruptionReadTimeout)
+	defer cancel()
+	events, err := client.CoreV1().Events(pod.Namespace).List(readCtx, metav1.ListOptions{
+		FieldSelector: fields.Set{"involvedObject.uid": string(pod.UID), "reason": "Started"}.AsSelector().String(),
+	})
+	if err != nil {
+		return time.Time{}
+	}
+	for _, event := range events.Items {
+		if event.InvolvedObject.UID != pod.UID || event.InvolvedObject.FieldPath != "spec.containers{disruption}" || event.Reason != "Started" ||
+			(event.Source.Component != "kubelet" && event.ReportingController != "kubelet") {
+			continue
+		}
+		if !event.EventTime.IsZero() {
+			return event.EventTime.Time
+		}
+		if !event.FirstTimestamp.IsZero() {
+			return event.FirstTimestamp.Time
+		}
+	}
+	return time.Time{}
 }
 
 func triggerNetworkDisruption(ctx context.Context, kubeClient kubernetes.Interface, target, peer *corev1.Node, disruptionDuration time.Duration, confirmStart bool) (string, *corev1.Pod, error) {
