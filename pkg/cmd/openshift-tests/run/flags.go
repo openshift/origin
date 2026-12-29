@@ -82,6 +82,7 @@ func (f *RunSuiteFlags) ToOptions(args []string, availableSuites []*testginkgo.T
 
 	// shallow copy to mutate
 	ginkgoOptions := f.GinkgoRunSuiteOptions
+	ginkgoOptions.RegistrySuites = availableSuites
 
 	clusterConfig, err := f.SuiteWithKubeTestInitializationPreSuite()
 	if err != nil {

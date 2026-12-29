@@ -109,6 +109,10 @@ type GinkgoRunSuiteOptions struct {
 
 	// LocalExtensionBinariesOnly when true skips payload extraction and uses only local binaries.
 	LocalExtensionBinariesOnly bool
+
+	// RegistrySuites are all known suites (internal and extension, with parent qualifiers merged), used
+	// to record which suites each registered test belongs to.
+	RegistrySuites []*TestSuite
 }
 
 func NewGinkgoRunSuiteOptions(streams genericclioptions.IOStreams) *GinkgoRunSuiteOptions {
@@ -370,6 +374,12 @@ func (o *GinkgoRunSuiteOptions) Run(suite *TestSuite, clusterConfig *clusterdisc
 	}
 
 	logrus.Infof("Discovered %d total tests", len(specs))
+
+	if len(o.JUnitDir) > 0 && !o.DryRun && !o.PrintCommands {
+		registryContext, registryContextCancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		recordOTERegistry(registryContext, allBinaries, defaultBinaryParallelism, o.RegistrySuites, o.JUnitDir)
+		registryContextCancel()
+	}
 
 	// skip tests due to newer k8s
 	restConfig, err := clusterinfo.GetMonitorRESTConfig()
