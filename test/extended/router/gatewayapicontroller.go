@@ -668,30 +668,95 @@ func isIPv6OrDualStack(oc *exutil.CLI) (bool, error) {
 	return false, nil
 }
 
-func isNoOLMFeatureGateEnabled(oc *exutil.CLI) (bool, error) {
-	cv, err := oc.AdminConfigClient().ConfigV1().ClusterVersions().Get(context.TODO(), "version", metav1.GetOptions{})
-	if err != nil {
-		return false, fmt.Errorf("failed to get ClusterVersion: %v", err)
-	}
-	currentVersion := cv.Status.Desired.Version
+// gatewayAPIWithoutOLMFeatureGate is the name of the feature gate that selects
+// CIO-based (NO-OLM) Gateway API provisioning.  The name is spelled out rather
+// than taken from the vendored openshift/api features package so that this
+// helper keeps compiling after the graduated gate is removed from that package.
+const gatewayAPIWithoutOLMFeatureGate = "GatewayAPIWithoutOLM"
 
-	fgs, err := oc.AdminConfigClient().ConfigV1().FeatureGates().Get(context.TODO(), "cluster", metav1.GetOptions{})
-	if err != nil {
-		return false, fmt.Errorf("failed to get cluster FeatureGates: %v", err)
-	}
-	for _, fg := range fgs.Status.FeatureGates {
-		if fg.Version != currentVersion {
+// gatewayAPIWithoutOLMGateState describes what the FeatureGate status reports
+// for the GatewayAPIWithoutOLM feature gate at a particular version.
+type gatewayAPIWithoutOLMGateState string
+
+const (
+	gatewayAPIWithoutOLMGateEnabled gatewayAPIWithoutOLMGateState = "enabled"
+	// gatewayAPIWithoutOLMGateRemoved means the status for the version lists
+	// feature gates but not this one, which happens once the gate has been
+	// removed after graduation; the feature is then always on.  Releases from
+	// before the gate existed would look the same, but every release that this
+	// branch tests or upgrades from lists the gate.
+	gatewayAPIWithoutOLMGateRemoved  gatewayAPIWithoutOLMGateState = "removed"
+	gatewayAPIWithoutOLMGateDisabled gatewayAPIWithoutOLMGateState = "disabled"
+	// gatewayAPIWithoutOLMGateUnknown means the status has no populated entry
+	// for the version, for example while an upgrade is still in progress.
+	gatewayAPIWithoutOLMGateUnknown gatewayAPIWithoutOLMGateState = "unknown"
+)
+
+// gatewayAPIWithoutOLMState returns the state of the GatewayAPIWithoutOLM
+// feature gate in the given FeatureGate status details for version.
+func gatewayAPIWithoutOLMState(details []configv1.FeatureGateDetails, version string) gatewayAPIWithoutOLMGateState {
+	for _, fg := range details {
+		if fg.Version != version || (len(fg.Enabled) == 0 && len(fg.Disabled) == 0) {
 			continue
 		}
 		for _, enabledFG := range fg.Enabled {
-			if enabledFG.Name == "GatewayAPIWithoutOLM" {
-				e2e.Logf("GatewayAPIWithoutOLM featuregate is enabled for version %s", currentVersion)
-				return true, nil
+			if enabledFG.Name == gatewayAPIWithoutOLMFeatureGate {
+				return gatewayAPIWithoutOLMGateEnabled
 			}
 		}
+		for _, disabledFG := range fg.Disabled {
+			if disabledFG.Name == gatewayAPIWithoutOLMFeatureGate {
+				return gatewayAPIWithoutOLMGateDisabled
+			}
+		}
+		return gatewayAPIWithoutOLMGateRemoved
 	}
-	e2e.Logf("GatewayAPIWithoutOLM featuregate is not enabled for version %s", currentVersion)
-	return false, nil
+	return gatewayAPIWithoutOLMGateUnknown
+}
+
+// isNoOLMFeatureGateEnabled reports whether Gateway API is provisioned without
+// OLM on the cluster's desired version: true when the GatewayAPIWithoutOLM gate
+// is enabled or has been removed after graduation, and false when it is
+// explicitly disabled.  If the FeatureGate status does not yet have an entry for
+// the desired version, it waits briefly and then returns an error instead of
+// guessing.
+func isNoOLMFeatureGateEnabled(oc *exutil.CLI) (bool, error) {
+	var (
+		currentVersion string
+		state          gatewayAPIWithoutOLMGateState
+		statusVersions []string
+	)
+	err := wait.PollUntilContextTimeout(context.Background(), 5*time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
+		cv, err := oc.AdminConfigClient().ConfigV1().ClusterVersions().Get(ctx, "version", metav1.GetOptions{})
+		if err != nil {
+			return false, fmt.Errorf("failed to get ClusterVersion: %v", err)
+		}
+		currentVersion = cv.Status.Desired.Version
+
+		fgs, err := oc.AdminConfigClient().ConfigV1().FeatureGates().Get(ctx, "cluster", metav1.GetOptions{})
+		if err != nil {
+			return false, fmt.Errorf("failed to get cluster FeatureGates: %v", err)
+		}
+		statusVersions = nil
+		for _, fg := range fgs.Status.FeatureGates {
+			statusVersions = append(statusVersions, fg.Version)
+		}
+		state = gatewayAPIWithoutOLMState(fgs.Status.FeatureGates, currentVersion)
+		if state == gatewayAPIWithoutOLMGateUnknown {
+			e2e.Logf("FeatureGate status has no entry for desired version %s yet (versions present: %v)", currentVersion, statusVersions)
+			return false, nil
+		}
+		return true, nil
+	})
+	if err != nil {
+		if wait.Interrupted(err) {
+			return false, fmt.Errorf("cannot determine the %s feature gate state: FeatureGate status has no entry for desired version %q (versions present: %v)", gatewayAPIWithoutOLMFeatureGate, currentVersion, statusVersions)
+		}
+		return false, err
+	}
+
+	e2e.Logf("%s featuregate is %s for version %s", gatewayAPIWithoutOLMFeatureGate, state, currentVersion)
+	return state != gatewayAPIWithoutOLMGateDisabled, nil
 }
 
 func waitForIstioHealthy(oc *exutil.CLI, timeout time.Duration) {
