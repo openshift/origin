@@ -15,6 +15,12 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
+const (
+	disruptionPodNamespace        = "kube-system"
+	networkDisruptionStarted      = "network disruption started"
+	networkDisruptionStartTimeout = 2 * time.Minute
+)
+
 // networkMode represents the networking mode for disruption pods
 type networkMode int
 
@@ -123,6 +129,46 @@ func TriggerKernelPanic(kubeClient kubernetes.Interface, nodeName string) error 
 
 // TriggerNetworkDisruption blocks network traffic between the target and peer nodes for a given duration.
 func TriggerNetworkDisruption(kubeClient kubernetes.Interface, target, peer *corev1.Node, disruptionDuration time.Duration) (string, error) {
+	command, _, err := triggerNetworkDisruption(context.Background(), kubeClient, target, peer, disruptionDuration, false)
+	return command, err
+}
+
+// TriggerNetworkDisruptionAndWait waits for confirmation that the disruption command applied its rules.
+func TriggerNetworkDisruptionAndWait(ctx context.Context, kubeClient kubernetes.Interface, target, peer *corev1.Node, disruptionDuration time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, networkDisruptionStartTimeout)
+	defer cancel()
+
+	command, pod, err := triggerNetworkDisruption(ctx, kubeClient, target, peer, disruptionDuration, true)
+	if err != nil {
+		return command, err
+	}
+
+	pods := kubeClient.CoreV1().Pods(disruptionPodNamespace)
+	var logErr error
+	err = wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
+		var logs []byte
+		logs, logErr = pods.GetLogs(pod.Name, &corev1.PodLogOptions{Container: "disruption"}).DoRaw(ctx)
+		if logErr != nil {
+			// The kubelet may not have started the container or exposed its logs yet.
+			return false, nil
+		}
+		for line := range strings.SplitSeq(string(logs), "\n") {
+			if line == networkDisruptionStarted {
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+	if err != nil {
+		if logErr != nil {
+			return command, fmt.Errorf("disruption pod %s/%s did not confirm network disruption: %w (last log error: %v)", disruptionPodNamespace, pod.Name, err, logErr)
+		}
+		return command, fmt.Errorf("disruption pod %s/%s did not confirm network disruption: %w", disruptionPodNamespace, pod.Name, err)
+	}
+	return command, nil
+}
+
+func triggerNetworkDisruption(ctx context.Context, kubeClient kubernetes.Interface, target, peer *corev1.Node, disruptionDuration time.Duration, confirmStart bool) (string, *corev1.Pod, error) {
 	preambleCmd := fmt.Sprintf("echo 'temporarily disabling network connection between %s and %s for %v'; exec chroot /host sh -c ", target.Name, peer.Name, disruptionDuration)
 
 	peerIP := getNodeInternalAddress(peer)
@@ -130,7 +176,7 @@ func TriggerNetworkDisruption(kubeClient kubernetes.Interface, target, peer *cor
 	// Use iptables for IPv4 addresses, ip6tables for IPv6.
 	ip := net.ParseIP(peerIP)
 	if ip == nil {
-		return "", fmt.Errorf("invalid peer IP: %s", peerIP)
+		return "", nil, fmt.Errorf("invalid peer IP: %s", peerIP)
 	}
 	ipTablesBin := "iptables"
 	if ip.To4() == nil {
@@ -138,11 +184,16 @@ func TriggerNetworkDisruption(kubeClient kubernetes.Interface, target, peer *cor
 	}
 
 	blockTrafficCmd := fmt.Sprintf("sudo %s -I INPUT -j DROP -s %s && sudo %s -I OUTPUT -j DROP -d %s", ipTablesBin, peerIP, ipTablesBin, peerIP)
+	if confirmStart {
+		// A running container does not mean both rules were applied.
+		blockTrafficCmd += " && echo " + networkDisruptionStarted
+	}
 	cleanupCmd := fmt.Sprintf("sudo %s -D INPUT -j DROP -s %s; sudo %s -D OUTPUT -j DROP -d %s", ipTablesBin, peerIP, ipTablesBin, peerIP)
 	sleepCmd := fmt.Sprintf("sleep %d", int(disruptionDuration.Seconds()))
 	disruptionCmd := fmt.Sprintf("%s 'trap \"%s\" EXIT; %s ; %s'", preambleCmd, cleanupCmd, blockTrafficCmd, sleepCmd)
 
-	return disruptionCmd, createNodeDisruptionPod(kubeClient, target.Name, 0, hostNetworkMode, disruptionCmd)
+	pod, err := createNodeDisruptionPodWithContext(ctx, kubeClient, target.Name, 0, hostNetworkMode, disruptionCmd)
+	return disruptionCmd, pod, err
 }
 
 func getNodeInternalAddress(node *corev1.Node) string {
@@ -156,10 +207,15 @@ func getNodeInternalAddress(node *corev1.Node) string {
 }
 
 func createNodeDisruptionPod(kubeClient kubernetes.Interface, nodeName string, attempt int, networkMode networkMode, command string) error {
+	_, err := createNodeDisruptionPodWithContext(context.Background(), kubeClient, nodeName, attempt, networkMode, command)
+	return err
+}
+
+func createNodeDisruptionPodWithContext(ctx context.Context, kubeClient kubernetes.Interface, nodeName string, attempt int, networkMode networkMode, command string) (*corev1.Pod, error) {
 	isTrue := true
 	zero := int64(0)
 	name := fmt.Sprintf("disrupt-%s-%d", nodeName, attempt)
-	_, err := kubeClient.CoreV1().Pods("kube-system").Create(context.Background(), &corev1.Pod{
+	pod, err := kubeClient.CoreV1().Pods(disruptionPodNamespace).Create(ctx, &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: name,
 			Annotations: map[string]string{
@@ -206,7 +262,7 @@ func createNodeDisruptionPod(kubeClient kubernetes.Interface, nodeName string, a
 		},
 	}, metav1.CreateOptions{})
 	if errors.IsAlreadyExists(err) {
-		return createNodeDisruptionPod(kubeClient, nodeName, attempt+1, hostNetworkMode, command)
+		return createNodeDisruptionPodWithContext(ctx, kubeClient, nodeName, attempt+1, hostNetworkMode, command)
 	}
-	return err
+	return pod, err
 }
