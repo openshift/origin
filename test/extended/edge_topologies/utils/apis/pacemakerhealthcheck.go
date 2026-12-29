@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -447,6 +448,11 @@ func ListFencingEvents(oc *exutil.CLI) ([]corev1.Event, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	return ListFencingEventsWithContext(ctx, oc)
+}
+
+// ListFencingEventsWithContext uses the caller's deadline to read collector Events.
+func ListFencingEventsWithContext(ctx context.Context, oc *exutil.CLI) ([]corev1.Event, error) {
 	events, err := oc.AdminKubeClient().CoreV1().Events(EtcdNamespace).List(ctx, metav1.ListOptions{
 		FieldSelector: fmt.Sprintf("reason=%s", fencingEventReason),
 	})
@@ -463,6 +469,26 @@ func ParseFencingEvent(event *corev1.Event) (target, completed string, ok bool) 
 		return "", "", false
 	}
 	return message[2], message[4], true
+}
+
+// NewSuccessfulFencingEventAfter returns a successful fence of a candidate that
+// completed after the disruption container started. Compare the fence's own
+// timestamp: the event collector can publish earlier operations after a delay.
+func NewSuccessfulFencingEventAfter(events []corev1.Event, before map[string]bool, startedAt time.Time, candidates ...string) string {
+	for _, event := range events {
+		if event.Reason != fencingEventReason || event.Type != corev1.EventTypeNormal || before[event.Message] {
+			continue
+		}
+		message := fencingEventMessagePattern.FindStringSubmatch(event.Message)
+		if message == nil || message[3] != "success" || !slices.Contains(candidates, message[2]) {
+			continue
+		}
+		completed, err := time.Parse(time.RFC3339Nano, strings.Replace(message[4], " ", "T", 1))
+		if err == nil && completed.After(startedAt) {
+			return event.Message
+		}
+	}
+	return ""
 }
 
 // FencingEventsWithMessage selects Event objects by exact message equality only.
