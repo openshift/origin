@@ -3,6 +3,7 @@ package pathologicaleventlibrary
 import (
 	_ "embed"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -409,6 +410,13 @@ func TestAllowedRepeatedEvents(t *testing.T) {
 
 }
 
+const (
+	// ebsCSIDriverNotRegisteredFailedMount follows the kubelet event format for a CSI MountDevice
+	// attempt made while the EBS CSI node plugin is not registered; the PVC name is synthetic.
+	ebsCSIDriverNotRegisteredFailedMount        = `MountVolume.MountDevice failed for volume "pvc-0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" : kubernetes.io/csi: attacher.MountDevice failed to create newCsiDriverClient: driver name ebs.csi.aws.com not found in the list of registered CSI drivers`
+	ebsCSIDriverNotRegisteredFailedMountMatcher = "SingleNodeEBSCSIDriverNotRegisteredFailedMount"
+)
+
 func TestSingleNodeUpgradePathologicalEventAllowances(t *testing.T) {
 	const (
 		consoleReadinessProbeError    = "Readiness probe error: Get \"https://10.128.0.18:8443/readyz\": dial tcp 10.128.0.18:8443: connect: connection refused\nbody: \n"
@@ -708,6 +716,71 @@ func TestSingleNodeUpgradePathologicalEventAllowances(t *testing.T) {
 			expectedAllowName: "KubeletUnhealthyReadinessProbeFailed",
 		},
 		{
+			name:              "allows EBS CSI driver not registered FailedMount on prometheus-k8s-0 at 25 repeats on single replica",
+			interval:          BuildTestDupeKubeEvent("openshift-monitoring", "prometheus-k8s-0", "FailedMount", ebsCSIDriverNotRegisteredFailedMount, 25),
+			topology:          v1.SingleReplicaTopologyMode,
+			expectedAllowName: ebsCSIDriverNotRegisteredFailedMountMatcher,
+		},
+		{
+			name:              "allows EBS CSI driver not registered FailedMount on prometheus-k8s-1 at 25 repeats on single replica",
+			interval:          BuildTestDupeKubeEvent("openshift-monitoring", "prometheus-k8s-1", "FailedMount", ebsCSIDriverNotRegisteredFailedMount, 25),
+			topology:          v1.SingleReplicaTopologyMode,
+			expectedAllowName: ebsCSIDriverNotRegisteredFailedMountMatcher,
+		},
+		{
+			name:              "allows EBS CSI driver not registered FailedMount at bound 40 on single replica",
+			interval:          BuildTestDupeKubeEvent("openshift-monitoring", "prometheus-k8s-1", "FailedMount", ebsCSIDriverNotRegisteredFailedMount, 40),
+			topology:          v1.SingleReplicaTopologyMode,
+			expectedAllowName: ebsCSIDriverNotRegisteredFailedMountMatcher,
+		},
+		{
+			name:     "rejects EBS CSI driver not registered FailedMount above bound 40",
+			interval: BuildTestDupeKubeEvent("openshift-monitoring", "prometheus-k8s-0", "FailedMount", ebsCSIDriverNotRegisteredFailedMount, 41),
+			topology: v1.SingleReplicaTopologyMode,
+		},
+		{
+			name:              "rejects EBS CSI driver not registered FailedMount on highly available topology",
+			interval:          BuildTestDupeKubeEvent("openshift-monitoring", "prometheus-k8s-0", "FailedMount", ebsCSIDriverNotRegisteredFailedMount, 25),
+			topology:          v1.HighlyAvailableTopologyMode,
+			expectedMatchName: ebsCSIDriverNotRegisteredFailedMountMatcher,
+		},
+		{
+			name:              "rejects EBS CSI driver not registered FailedMount on unknown topology",
+			interval:          BuildTestDupeKubeEvent("openshift-monitoring", "prometheus-k8s-0", "FailedMount", ebsCSIDriverNotRegisteredFailedMount, 25),
+			expectedMatchName: ebsCSIDriverNotRegisteredFailedMountMatcher,
+		},
+		{
+			name:     "rejects FailedMount for another CSI driver",
+			interval: BuildTestDupeKubeEvent("openshift-monitoring", "prometheus-k8s-0", "FailedMount", strings.Replace(ebsCSIDriverNotRegisteredFailedMount, "ebs.csi.aws.com", "efs.csi.aws.com", 1), 25),
+			topology: v1.SingleReplicaTopologyMode,
+		},
+		{
+			name:     "rejects EBS CSI FailedMount with wrong punctuation",
+			interval: BuildTestDupeKubeEvent("openshift-monitoring", "prometheus-k8s-0", "FailedMount", strings.Replace(ebsCSIDriverNotRegisteredFailedMount, "MountVolume.MountDevice", "MountVolume-MountDevice", 1), 25),
+			topology: v1.SingleReplicaTopologyMode,
+		},
+		{
+			name:     "rejects EBS CSI driver not registered FailedMount in another namespace",
+			interval: BuildTestDupeKubeEvent("openshift-user-workload-monitoring", "prometheus-k8s-0", "FailedMount", ebsCSIDriverNotRegisteredFailedMount, 25),
+			topology: v1.SingleReplicaTopologyMode,
+		},
+		{
+			name:     "rejects EBS CSI driver not registered FailedMount for another pod",
+			interval: BuildTestDupeKubeEvent("openshift-monitoring", "prometheus-k8s-2", "FailedMount", ebsCSIDriverNotRegisteredFailedMount, 25),
+			topology: v1.SingleReplicaTopologyMode,
+		},
+		{
+			name:     "rejects EBS CSI driver not registered message with another reason",
+			interval: BuildTestDupeKubeEvent("openshift-monitoring", "prometheus-k8s-0", "FailedAttachVolume", ebsCSIDriverNotRegisteredFailedMount, 25),
+			topology: v1.SingleReplicaTopologyMode,
+		},
+		{
+			name: "rejects another EBS CSI FailedMount message",
+			interval: BuildTestDupeKubeEvent("openshift-monitoring", "prometheus-k8s-0", "FailedMount",
+				`MountVolume.SetUp failed for volume "pvc-0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d" : kubernetes.io/csi: mounter.SetUpAt failed to get CSI client: driver name ebs.csi.aws.com not found in the list of registered CSI drivers`, 25),
+			topology: v1.SingleReplicaTopologyMode,
+		},
+		{
 			name: "keeps no CNI pod sandbox event rejected",
 			interval: BuildTestDupeKubeEvent("openshift-insights", "periodic-gathering-7rrt5-bx7ts", "FailedCreatePodSandBox",
 				"Failed to create pod sandbox: rpc error: code = Unknown desc = failed to create pod network sandbox: no CNI configuration file in /etc/kubernetes/cni/net.d/. Has your network provider started?",
@@ -893,6 +966,10 @@ func TestSingleNodeUpgradeBoundedAllowancesTakePrecedenceOverOverlapMatchers(t *
 			expectedAllowName: "SingleNodeCompatibilityRequirementsControllersReadinessProbeError",
 		},
 		{
+			name:     "rejects EBS CSI driver not registered FailedMount above bound during overlap windows",
+			interval: buildEvent("openshift-monitoring", "prometheus-k8s-0", "FailedMount", ebsCSIDriverNotRegisteredFailedMount, 41),
+		},
+		{
 			name: "keeps no CNI pod sandbox event rejected during overlap windows",
 			interval: buildEvent("openshift-insights", "periodic-gathering-7rrt5-bx7ts", "FailedCreatePodSandBox",
 				"Failed to create pod sandbox: rpc error: code = Unknown desc = failed to create pod network sandbox: no CNI configuration file in /etc/kubernetes/cni/net.d/. Has your network provider started?",
@@ -944,6 +1021,102 @@ func TestCompatibilityRequirementsProbeNotAllowedByStableRegistry(t *testing.T) 
 		allowed, matcher := stableRegistry.AllowedByAny(interval, v1.SingleReplicaTopologyMode)
 		require.False(t, allowed, "stable registry must not allow compatibility-requirements probe for pod %s", pod)
 		require.Nil(t, matcher)
+	}
+}
+
+// TestEBSCSIDriverNotRegisteredFailedMountOnlyInUpgradeRegistry confirms the EBS CSI FailedMount
+// allowance is registered for upgrades only, so the stable registry still rejects these repeats.
+func TestEBSCSIDriverNotRegisteredFailedMountOnlyInUpgradeRegistry(t *testing.T) {
+	_, err := NewUpgradePathologicalEventMatchers(nil, nil).GetMatcherByName(ebsCSIDriverNotRegisteredFailedMountMatcher)
+	require.NoError(t, err)
+
+	stableRegistry := NewUniversalPathologicalEventMatchers(nil, nil)
+	_, err = stableRegistry.GetMatcherByName(ebsCSIDriverNotRegisteredFailedMountMatcher)
+	require.Error(t, err)
+
+	allowed, matcher := stableRegistry.AllowedByAny(
+		BuildTestDupeKubeEvent("openshift-monitoring", "prometheus-k8s-0", "FailedMount", ebsCSIDriverNotRegisteredFailedMount, 25),
+		v1.SingleReplicaTopologyMode)
+	require.False(t, allowed)
+	require.Nil(t, matcher)
+}
+
+// TestEBSCSIDriverNotRegisteredFailedMountRequiresExactMessage pins the anchored, escaped message
+// regex: changing any literal dot, the framing, or the volume name shape must not be allowed.
+func TestEBSCSIDriverNotRegisteredFailedMountRequiresExactMessage(t *testing.T) {
+	const message = ebsCSIDriverNotRegisteredFailedMount
+	nearMisses := map[string]string{
+		"aggregated prefix":   "(combined from similar events): " + message,
+		"trailing text":       message + " (will retry)",
+		"non-PVC volume name": strings.Replace(message, "pvc-0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "prometheus-data", 1),
+	}
+	for i := range message {
+		if message[i] == '.' {
+			nearMisses[fmt.Sprintf("dot at offset %d replaced", i)] = message[:i] + "-" + message[i+1:]
+		}
+	}
+	require.Len(t, nearMisses, 9, "fixture should have six literal dots")
+
+	registry := NewUpgradePathologicalEventMatchers(nil, nil)
+	for name, nearMiss := range nearMisses {
+		t.Run(name, func(t *testing.T) {
+			allowed, matcher := registry.AllowedByAny(
+				BuildTestDupeKubeEvent("openshift-monitoring", "prometheus-k8s-0", "FailedMount", nearMiss, 25),
+				v1.SingleReplicaTopologyMode)
+			require.False(t, allowed)
+			require.Nil(t, matcher)
+		})
+	}
+}
+
+// TestSingleNodeUpgradeEBSCSIDriverNotRegisteredFailedMountEvaluation runs the EBS CSI FailedMount
+// allowance through testDuplicatedEvents, the evaluator path of the pathological events monitor test.
+func TestSingleNodeUpgradeEBSCSIDriverNotRegisteredFailedMountEvaluation(t *testing.T) {
+	const testName = "events should not repeat pathologically"
+
+	tests := []struct {
+		name     string
+		upgrade  bool
+		topology v1.TopologyMode
+		pod      string
+		count    int
+		wantPass bool
+	}{
+		{name: "passes upgrade on single replica at 25 repeats", upgrade: true, topology: v1.SingleReplicaTopologyMode, pod: "prometheus-k8s-0", count: 25, wantPass: true},
+		{name: "passes upgrade on single replica at bound 40", upgrade: true, topology: v1.SingleReplicaTopologyMode, pod: "prometheus-k8s-1", count: 40, wantPass: true},
+		{name: "fails upgrade on single replica above bound 40", upgrade: true, topology: v1.SingleReplicaTopologyMode, pod: "prometheus-k8s-0", count: 41},
+		{name: "fails upgrade on highly available topology", upgrade: true, topology: v1.HighlyAvailableTopologyMode, pod: "prometheus-k8s-0", count: 25},
+		{name: "fails upgrade with unknown topology", upgrade: true, pod: "prometheus-k8s-0", count: 25},
+		{name: "fails non-upgrade run on single replica", topology: v1.SingleReplicaTopologyMode, pod: "prometheus-k8s-0", count: 25},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			events := monitorapi.Intervals{
+				BuildTestDupeKubeEvent("openshift-monitoring", test.pod, "FailedMount", ebsCSIDriverNotRegisteredFailedMount, test.count),
+			}
+			registry := NewUniversalPathologicalEventMatchers(nil, events)
+			if test.upgrade {
+				registry = NewUpgradePathologicalEventMatchers(nil, events)
+			}
+			evaluator := duplicateEventsEvaluator{registry: registry, topology: test.topology}
+
+			found := false
+			for _, junit := range evaluator.testDuplicatedEvents(testName, false, events, nil, false) {
+				if junit.Name != getJUnitName(testName, "openshift-monitoring") {
+					continue
+				}
+				found = true
+				if test.wantPass {
+					assert.Nil(t, junit.FailureOutput)
+					continue
+				}
+				require.NotNil(t, junit.FailureOutput)
+				assert.Contains(t, junit.FailureOutput.Output, fmt.Sprintf("event happened %d times", test.count))
+				assert.Contains(t, junit.FailureOutput.Output, "result=reject")
+			}
+			require.True(t, found, "expected a junit for ns/openshift-monitoring")
+		})
 	}
 }
 
