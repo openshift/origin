@@ -231,11 +231,14 @@ var _ = g.Describe("[sig-apps][Feature:DeploymentConfig] deploymentconfigs", fun
 			o.Expect(err).NotTo(o.HaveOccurred())
 
 			g.By(fmt.Sprintf("by checking that the second deployment exists"))
+			secondDeploymentObservation := newRolloutObservation(dcName, 2)
 			err = wait.PollImmediate(500*time.Millisecond, time.Minute, func() (bool, error) {
-				_, rcs, _, err := deploymentInfo(oc, dcName)
+				config, rcs, pods, err := deploymentInfo(oc, dcName)
 				if err != nil {
+					secondDeploymentObservation.recordReadFailure(err)
 					return false, nil
 				}
+				secondDeploymentObservation.recordState(config, rcs, pods)
 
 				secondDeploymentExists := false
 				for _, rc := range rcs {
@@ -247,6 +250,11 @@ var _ = g.Describe("[sig-apps][Feature:DeploymentConfig] deploymentconfigs", fun
 
 				return secondDeploymentExists, nil
 			})
+			// The poll loop discards what it sees, including read failures it ignores
+			// on purpose, so record that view before the assertion below ends the test.
+			if summary := secondDeploymentObservation.failureSummary(err); summary != "" {
+				e2e.Logf("%s", summary)
+			}
 			o.Expect(err).NotTo(o.HaveOccurred())
 
 			g.By(fmt.Sprintf("by checking that the first deployer was deleted and the second deployer exists"))
