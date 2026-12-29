@@ -48,7 +48,9 @@ var _ = g.Describe("[sig-node] zstd:chunked Image", func() {
 		o.Expect(err).NotTo(o.HaveOccurred())
 
 		g.By("Waiting for pod to complete")
-		err = e2epod.WaitForPodSuccessInNamespaceTimeout(ctx, oc.KubeClient(), pod.Name, namespace, 1*time.Minute)
+		// Use the e2e framework's default PodStart budget (5m): sandbox creation and the
+		// image pull can exceed one minute under parallel load on slower/nested nodes.
+		err = e2epod.WaitForPodSuccessInNamespaceTimeout(ctx, oc.KubeClient(), pod.Name, namespace, 5*time.Minute)
 		o.Expect(err).NotTo(o.HaveOccurred())
 
 		g.By("Verifying pod completed successfully")
