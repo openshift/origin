@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	g "github.com/onsi/ginkgo/v2"
@@ -17,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/util/retry"
+	"k8s.io/utils/ptr"
 
 	"github.com/openshift/origin/test/extended/authentication/authproxy"
 	operatorwait "github.com/openshift/origin/test/extended/authentication/operatorwait"
@@ -362,44 +364,66 @@ func addIdentityProvider(ctx context.Context, oc *exutil.CLI, idp configv1.Ident
 	})
 }
 
-func verifyOAuthServerDeploymentProxyConfig(
+// verifyDeploymentProxyConfig polls the target deployment until its proxy env vars and
+// trustedCA volume/mount state match expected. NO_PROXY uses the superset semantics of
+// authproxy.Matches because the operator appends entries beyond what is configured.
+func verifyDeploymentProxyConfig(
 	ctx context.Context,
 	oc *exutil.CLI,
-	expectedAuthProxyConfig authproxy.ProxyConfig,
+	namespace, name, containerName string,
+	expected authproxy.ProxyConfig,
 ) error {
 	kubeClient := oc.AdminKubeClient()
-	hasCACert := len(expectedAuthProxyConfig.CACertPEM) > 0
+	expectCA := len(expected.CACertPEM) > 0
 
 	return wait.PollUntilContextTimeout(ctx, 10*time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
-		deployment, err := kubeClient.AppsV1().Deployments("openshift-authentication").Get(ctx, "oauth-openshift", metav1.GetOptions{})
+		deployment, err := kubeClient.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			g.GinkgoWriter.Printf("failed to get oauth-openshift deployment: %v\n", err)
+			g.GinkgoWriter.Printf("failed to get %s/%s deployment: %v\n", namespace, name, err)
 			return false, nil
 		}
 
-		actualOauthServerProxyConfig, err := authproxy.DeploymentProxyConfig(ctx,
-			"openshift-authentication", "oauth-openshift", "oauth-openshift",
+		actual, err := authproxy.DeploymentProxyConfig(ctx, namespace, name, containerName,
 			corev1.ConfigMapKeySelector{
 				LocalObjectReference: corev1.LocalObjectReference{Name: componentProxyCAConfigMapName},
 				Key:                  "ca-bundle.crt",
 			}, kubeClient.AppsV1(), kubeClient.CoreV1())
 		if err != nil {
-			g.GinkgoWriter.Printf("failed to get actual oauth server proxy config: %v\n", err)
+			g.GinkgoWriter.Printf("failed to get actual proxy config of %s/%s: %v\n", namespace, name, err)
 			return false, nil
 		}
 
-		if !actualOauthServerProxyConfig.Matches(expectedAuthProxyConfig) {
-			g.GinkgoWriter.Printf("proxy env mismatch: found=%q (want %q)\n", actualOauthServerProxyConfig, expectedAuthProxyConfig)
+		if !actual.Matches(expected) {
+			g.GinkgoWriter.Printf("proxy env mismatch: found=%q (want %q)\n", actual, expected)
 			return false, nil
 		}
 
 		foundVolume, foundMount := trustedCAVolumeState(deployment)
-		if hasCACert != (foundVolume && foundMount) {
-			g.GinkgoWriter.Printf("trustedCA volume=%v mount=%v (want present=%v)\n", foundVolume, foundMount, hasCACert)
+		if !trustedCAStateMatches(expectCA, foundVolume, foundMount) {
+			g.GinkgoWriter.Printf("trustedCA volume=%v mount=%v (want present=%v)\n", foundVolume, foundMount, expectCA)
 			return false, nil
 		}
 		return true, nil
 	})
+}
+
+func verifyOAuthServerDeploymentProxyConfig(
+	ctx context.Context,
+	oc *exutil.CLI,
+	expectedAuthProxyConfig authproxy.ProxyConfig,
+) error {
+	return verifyDeploymentProxyConfig(ctx, oc, "openshift-authentication", "oauth-openshift", "oauth-openshift", expectedAuthProxyConfig)
+}
+
+// trustedCAStateMatches reports whether the observed volume/mount state matches the
+// expectation. Presence requires both the volume and a mount; absence requires
+// neither, so a volume left without a mount satisfies neither expectation and
+// fails the check either way.
+func trustedCAStateMatches(expectPresence, foundVolume, foundMount bool) bool {
+	if expectPresence {
+		return foundVolume && foundMount
+	}
+	return !(foundVolume || foundMount)
 }
 
 func trustedCAVolumeState(deployment *appsv1.Deployment) (foundVolume, foundMount bool) {
@@ -427,12 +451,63 @@ func trustedCAVolumeState(deployment *appsv1.Deployment) (foundVolume, foundMoun
 	return foundVolume, foundMount
 }
 
-func verifyTrustedCAConfigMapSynced(ctx context.Context, oc *exutil.CLI) error {
+// scaleDeployment scales the named Deployment to replicas with conflict retries.
+func scaleDeployment(ctx context.Context, oc *exutil.CLI, namespace, name string, replicas int32) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		deployment, err := oc.AdminKubeClient().AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		deployment.Spec.Replicas = ptr.To(replicas)
+		_, err = oc.AdminKubeClient().AppsV1().Deployments(namespace).Update(ctx, deployment, metav1.UpdateOptions{})
+		return err
+	})
+}
+
+// waitForWarningEventMentioning polls Events in namespace until a Warning event whose
+// message or reason mentions substring appears after since. The match is deliberately
+// loose: it pins the enhancement contract (a Warning event, not a Degraded condition, for
+// an endpoint unreachable behind a working proxy) without depending on an
+// implementation-specific reason constant.
+func waitForWarningEventMentioning(ctx context.Context, oc *exutil.CLI, namespace, substring string, since time.Time, timeout time.Duration) error {
+	return wait.PollUntilContextTimeout(ctx, 10*time.Second, timeout, true, func(ctx context.Context) (bool, error) {
+		events, err := oc.AdminKubeClient().CoreV1().Events(namespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return false, nil
+		}
+		for _, event := range events.Items {
+			if event.Type != corev1.EventTypeWarning {
+				continue
+			}
+			if event.EventTime.Time.After(since) || event.LastTimestamp.Time.After(since) || event.CreationTimestamp.After(since) {
+				if strings.Contains(event.Message, substring) || strings.Contains(event.Reason, substring) {
+					g.GinkgoWriter.Printf("found warning event: %s %s: %s\n", event.Reason, event.LastTimestamp, event.Message)
+					return true, nil
+				}
+			}
+		}
+		return false, nil
+	})
+}
+
+// assertBreakGlassClientCertAuthWorks proves independent administrative access survives a
+// broken proxy: the client-certificate kubeconfig authenticates against the API server
+// without any dependency on the OIDC token-validation path.
+func assertBreakGlassClientCertAuthWorks(ctx context.Context, oc *exutil.CLI) error {
+	output, err := oc.AsAdmin().Run("whoami").Output()
+	if err != nil {
+		return fmt.Errorf("client-certificate authentication should keep working while the proxy is broken: %w", err)
+	}
+	g.GinkgoWriter.Printf("break-glass client-certificate auth works: %s", output)
+	return nil
+}
+
+func verifyTrustedCAConfigMapSynced(ctx context.Context, oc *exutil.CLI, namespace string) error {
 	kubeClient := oc.AdminKubeClient()
 
 	return wait.PollUntilContextTimeout(ctx, 10*time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
 		cm, err := kubeClient.CoreV1().
-			ConfigMaps("openshift-authentication").
+			ConfigMaps(namespace).
 			Get(ctx, componentProxyCAConfigMapName, metav1.GetOptions{})
 		if err != nil {
 			return false, nil

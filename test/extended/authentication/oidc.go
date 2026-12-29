@@ -201,7 +201,11 @@ var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow]
 					gomega.Expect(err).NotTo(o.HaveOccurred(), "should be able to create a SelfSubjectReview")
 				}).WithTimeout(5 * time.Minute).WithPolling(10 * time.Second).Should(o.Succeed())
 
-				restoreAuthentication(ctx, oc, originalAuth)
+				err, modified := resetAuthentication(ctx, oc, originalAuth)
+				o.Expect(err).NotTo(o.HaveOccurred(), "should not encounter an error reverting authentication to original state")
+				if modified {
+					waitForIntegratedOAuthRollout(ctx, oc)
+				}
 			})
 
 			g.It("should not accept tokens provided by an external IdP", func() {
@@ -1371,8 +1375,12 @@ var _ = g.Describe("[sig-auth][Suite:openshift/auth/external-oidc][Serial][Slow]
 	})
 
 	g.AfterAll(func() {
-		restoreAuthentication(ctx, oc, originalAuth)
-		err := removeResources(ctx, cleanups...)
+		err, modified := resetAuthentication(ctx, oc, originalAuth)
+		o.Expect(err).NotTo(o.HaveOccurred(), "should not encounter an error reverting authentication to original state")
+		if modified {
+			waitForIntegratedOAuthRollout(ctx, oc)
+		}
+		err = removeResources(ctx, cleanups...)
 		o.Expect(err).NotTo(o.HaveOccurred(), "should not encounter an error cleaning up keycloak resources")
 	})
 })
@@ -1721,14 +1729,19 @@ func admittedURLForRoute(ctx context.Context, client *exutil.CLI, routeName, nam
 	return fmt.Sprintf("https://%s", admittedURL), err
 }
 
-func restoreAuthentication(ctx context.Context, client *exutil.CLI, original *configv1.Authentication) {
-	g.GinkgoHelper()
+// resetAuthentication restores the saved Authentication spec and reports whether it
+// performed an update. Callers wait for the matching rollout only when modified is
+// true, so a no-op reset does not block on a rollout that never happens.
+func resetAuthentication(ctx context.Context, client *exutil.CLI, original *configv1.Authentication) (error, bool) {
 	if original == nil {
-		return
+		return nil, false
 	}
 
+	modified := false
+	timeoutCtx, cancel := context.WithDeadline(ctx, time.Now().Add(5*time.Minute))
+	defer cancel()
 	cli := client.AdminConfigClient().ConfigV1().Authentications()
-	err := wait.PollUntilContextTimeout(ctx, 10*time.Second, 5*time.Minute, true, func(ctx context.Context) (bool, error) {
+	err := wait.PollUntilContextCancel(timeoutCtx, 10*time.Second, true, func(ctx context.Context) (bool, error) {
 		current, err := cli.Get(ctx, "cluster", metav1.GetOptions{})
 		if err != nil {
 			return false, fmt.Errorf("getting the current authentications.config.openshift.io/cluster: %w", err)
@@ -1739,6 +1752,7 @@ func restoreAuthentication(ctx context.Context, client *exutil.CLI, original *co
 		}
 
 		current.Spec = original.Spec
+		modified = true
 
 		_, err = cli.Update(ctx, current, metav1.UpdateOptions{})
 		if err != nil {
@@ -1749,10 +1763,7 @@ func restoreAuthentication(ctx context.Context, client *exutil.CLI, original *co
 
 		return true, nil
 	})
-
-	o.Expect(err).NotTo(o.HaveOccurred(), "should not encounter an error reverting authentication to original state")
-	// The saved spec may already be in place while its rollout is still in progress.
-	waitForIntegratedOAuthRollout(ctx, client)
+	return err, modified
 }
 
 func waitForKASObservedConfig(ctx context.Context, client *exutil.CLI, check func(o.Gomega, map[string]interface{})) {
