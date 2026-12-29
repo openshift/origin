@@ -34,7 +34,7 @@ type flowCollectorCondition struct {
 	Status string `json:"status"`
 }
 
-var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv]", func() {
+var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv] [Suite:openshift/conformance/parallel]", func() {
 	oc := exutil.NewCLIWithoutNamespace("netobserv-e2e")
 
 	g.It("Network Observability should not be auto-deployed on single node clusters", func(ctx context.Context) {
@@ -352,7 +352,7 @@ func verifyNetObservHealthy(ctx context.Context, client kubernetes.Interface) {
 }
 
 // This policy test requires NetObserv to be installed from the default operator catalog.
-var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Serial][Disruptive][Skipped:Disconnected]", g.Ordered, func() {
+var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv][Serial][Disruptive][Skipped:Disconnected] [Suite:openshift/conformance/serial]", g.Ordered, func() {
 	oc := exutil.NewCLIWithoutNamespace("netobserv-policy-e2e")
 
 	g.BeforeAll(func(ctx context.Context) {
