@@ -26,7 +26,7 @@ import (
 // Additional Storage E2E Tests - trigger MCO reconciliation (MCP rollouts)
 // and run in the nodes/isolated suite.
 var _ = g.Describe("[Skipped:Disconnected][apigroup:config.openshift.io][apigroup:machineconfiguration.openshift.io][Jira:Node/CRI-O][sig-node][Feature:AdditionalStorageSupport][OCPFeatureGate:AdditionalStorageConfig][Suite:openshift/nodes/isolated] Additional Storage E2E Tests",
-	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=additional_storage_e2e"),
+	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=additional_storage_e2e", "NodeResourceMCP"),
 	func() {
 		defer g.GinkgoRecover()
 

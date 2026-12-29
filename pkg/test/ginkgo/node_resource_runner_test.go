@@ -36,6 +36,7 @@ func TestParseNodeResourceFromSpec(t *testing.T) {
 		wantNum   int
 		wantLabel string
 		wantIsAll bool
+		wantMCP   bool
 		wantErr   bool
 	}{
 		{
@@ -56,6 +57,13 @@ func TestParseNodeResourceFromSpec(t *testing.T) {
 			labels:    []string{"NodeResource", "NodeResourceNumNodes=3", "NodeResourceName=multi_node"},
 			wantNum:   3,
 			wantLabel: "multi_node",
+		},
+		{
+			name:      "MCP-changing test",
+			labels:    []string{"NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=mcp", NodeResourceMCPLabel},
+			wantNum:   1,
+			wantLabel: "mcp",
+			wantMCP:   true,
 		},
 		{
 			name:      "defaults to 1 node when numNodes not specified",
@@ -117,6 +125,9 @@ func TestParseNodeResourceFromSpec(t *testing.T) {
 			}
 			if cfg.isAll != tt.wantIsAll {
 				t.Errorf("isAll = %v, want %v", cfg.isAll, tt.wantIsAll)
+			}
+			if cfg.mcp != tt.wantMCP {
+				t.Errorf("mcp = %v, want %v", cfg.mcp, tt.wantMCP)
 			}
 		})
 	}
@@ -251,6 +262,48 @@ func TestNodeResourceSchedulerSameLabelExclusion(t *testing.T) {
 	second := sched.GetNextTestToRun(ctx)
 	if second == nil || second.name != "t2" {
 		t.Fatalf("expected t2 after t1 complete, got %v", second)
+	}
+}
+
+func TestNodeResourceSchedulerSerializesMCPTests(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewSimpleClientset(readyNode("n1"), readyNode("n2"))
+
+	mcp1 := makeTestCaseWithLabels("mcp1", "NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=mcp1", NodeResourceMCPLabel)
+	mcp2 := makeTestCaseWithLabels("mcp2", "NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=mcp2", NodeResourceMCPLabel)
+	plain := makeTestCaseWithLabels("plain", "NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=plain")
+	sched, err := newNodeResourceScheduler(ctx, client, []*testCase{mcp1, mcp2, plain}, []string{"n1", "n2"})
+	if err != nil {
+		t.Fatalf("newNodeResourceScheduler: %v", err)
+	}
+
+	first := sched.GetNextTestToRun(ctx)
+	if first == nil || first.name != "mcp1" {
+		t.Fatalf("expected mcp1, got %v", first)
+	}
+	concurrent := sched.GetNextTestToRun(ctx)
+	if concurrent == nil || concurrent.name != "plain" {
+		t.Fatalf("expected non-MCP test to run concurrently, got %v", concurrent)
+	}
+	sched.MarkTestComplete(concurrent)
+
+	dispatched := make(chan *testCase, 1)
+	go func() { dispatched <- sched.GetNextTestToRun(ctx) }()
+	select {
+	case got := <-dispatched:
+		t.Fatalf("expected mcp2 to wait for mcp1, got %v", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	sched.MarkTestComplete(first)
+	select {
+	case second := <-dispatched:
+		if second == nil || second.name != "mcp2" {
+			t.Fatalf("expected mcp2 after mcp1 completed, got %v", second)
+		}
+		sched.MarkTestComplete(second)
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for mcp2 after mcp1 completed")
 	}
 }
 

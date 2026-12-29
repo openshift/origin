@@ -36,7 +36,7 @@ const (
 )
 
 var _ = g.Describe("[Suite:openshift/nodes/isolated][sig-node][OCPFeatureGate:GomaxprocsInjection] GOMAXPROCS injection",
-	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=gomaxprocs"),
+	g.Label("NodeResource", "NodeResourceNumNodes=1", "NodeResourceName=gomaxprocs", "NodeResourceMCP"),
 	g.Ordered, func() {
 		defer g.GinkgoRecover()
 

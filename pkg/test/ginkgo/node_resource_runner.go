@@ -41,12 +41,15 @@ const (
 	NodeResourceLabel          = "NodeResource"
 	NodeResourceNumNodesPrefix = "NodeResourceNumNodes="
 	NodeResourceNamePrefix     = "NodeResourceName="
+	// NodeResourceMCPLabel serializes tests that change worker MCP membership or configuration.
+	NodeResourceMCPLabel = "NodeResourceMCP"
 )
 
 type nodeResourceConfig struct {
 	numNodes int
 	label    string
 	isAll    bool
+	mcp      bool
 }
 
 // parseNodeResourceFromSpec extracts NodeResource config from test.spec.Labels.
@@ -87,6 +90,9 @@ func parseNodeResourceFromSpec(test *testCase) (*nodeResourceConfig, error) {
 		if strings.HasPrefix(l, NodeResourceNamePrefix) {
 			cfg.label = strings.TrimPrefix(l, NodeResourceNamePrefix)
 		}
+		if l == NodeResourceMCPLabel {
+			cfg.mcp = true
+		}
 	}
 	if cfg.label == "" {
 		return nil, fmt.Errorf("test %q has NodeResource label but missing NodeResourceName=", test.name)
@@ -103,6 +109,7 @@ type nodeResourceScheduler struct {
 	kubeClient  kubernetes.Interface
 	workerNodes []string
 	reservedBy  map[string]string // in-flight test only (node -> NodeResourceName)
+	mcpInFlight bool              // serialize tests that change worker MCP membership/config
 	quarantined map[string]string // stale label, not schedulable; does not block stall detection
 	tests       []*testCase
 	configs     map[string]*nodeResourceConfig
@@ -113,7 +120,7 @@ type nodeResourceScheduler struct {
 }
 
 // newNodeResourceScheduler schedules [NodeResource] tests onto workerNames
-// (typically nodes from createStaticNodeResourcePool).
+// (typically nodes selected by createNodeResourcePool).
 func newNodeResourceScheduler(ctx context.Context, kubeClient kubernetes.Interface, tests []*testCase, workerNames []string) (*nodeResourceScheduler, error) {
 	if len(workerNames) == 0 {
 		return nil, fmt.Errorf("no worker nodes available for NodeResource tests")
@@ -213,6 +220,10 @@ func (nrs *nodeResourceScheduler) GetNextTestToRun(ctx context.Context) *testCas
 			test := nrs.tests[i]
 			cfg := nrs.configs[test.name]
 
+			if cfg.mcp && nrs.mcpInFlight {
+				continue
+			}
+
 			// Skip if this label is already reserved by a running test
 			if nrs.isLabelReservedLocked(cfg.label) {
 				continue
@@ -254,6 +265,9 @@ func (nrs *nodeResourceScheduler) GetNextTestToRun(ctx context.Context) *testCas
 
 			for _, nodeName := range reserved {
 				nrs.reservedBy[nodeName] = cfg.label
+			}
+			if cfg.mcp {
+				nrs.mcpInFlight = true
 			}
 
 			nrs.tests = append(nrs.tests[:i], nrs.tests[i+1:]...)
@@ -336,6 +350,9 @@ func (nrs *nodeResourceScheduler) MarkTestComplete(test *testCase) {
 		if quarantined[nodeName] {
 			nrs.quarantined[nodeName] = cfg.label
 		}
+	}
+	if cfg.mcp {
+		nrs.mcpInFlight = false
 	}
 	nrs.lastProgress = time.Now()
 	nrs.cond.Broadcast()
@@ -559,21 +576,22 @@ func executeNodeResourceTests(
 		return
 	}
 
-	// Provision a dedicated worker pool once for this bucket; original cluster
-	// workers stay free for the rest of the suite.
-	pool, err := createStaticNodeResourcePool(ctx, restConfig, kubeClient, nodeResourcePoolSize())
+	// Reuse existing workers for this bucket; clone a worker pool only when none
+	// are available and the cluster can provision new nodes.
+	pool, err := createNodeResourcePool(ctx, restConfig, kubeClient, nodeResourcePoolSize())
 	if pool != nil {
 		defer teardownNodeResourcePool(context.Background(), restConfig, pool)
 	}
 	if err != nil {
-		if errors.Is(err, errMachineAPIUnavailable) {
-			// e.g. Single Node OpenShift — no Machine API to clone from.
-			logrus.Infof("Machine API is not available on this cluster; skipping %d NodeResource test(s)", len(tests))
-			markTestsSkipped(tests, "Machine API is not available on this cluster; NodeResource tests require a dedicated worker node pool")
+		if errors.Is(err, errNoUsableWorkers) {
+			// e.g. Single Node OpenShift (no Machine API to clone from), or bare
+			// metal where every host is already claimed by an existing Machine.
+			logrus.Infof("Skipping %d NodeResource test(s): %v", len(tests), err)
+			markTestsSkipped(tests, err.Error())
 			return
 		}
-		logrus.Errorf("Failed to provision dedicated NodeResource worker pool: %v", err)
-		markTestsFailed(tests, fmt.Sprintf("Failed to provision dedicated NodeResource worker pool: %v", err))
+		logrus.Errorf("Failed to prepare NodeResource worker pool: %v", err)
+		markTestsFailed(tests, fmt.Sprintf("Failed to prepare NodeResource worker pool: %v", err))
 		return
 	}
 
@@ -581,9 +599,9 @@ func executeNodeResourceTests(
 	logrus.Infof("NodeResource bucket: %d test(s) on %d pool node(s), parallelism=%d",
 		len(tests), parallelism, parallelism)
 
-	// Run on the dedicated pool with pool-wide parallelism. Mutual exclusion is
-	// enforced by the scheduler via NodeResourceName (same-name tests never
-	// overlap) and node count, not the global [Serial] convention.
+	// Run on the pool with pool-wide parallelism. The scheduler prevents overlap
+	// for same-name tests and serializes MCP-changing tests via NodeResourceMCP;
+	// the global [Serial] convention is not used here.
 	runNodeResourceSchedulerPhase(ctx, tests, parallelism, kubeClient, pool.nodeNames,
 		commandContext, testOutput, maybeAbortOnFailureFn)
 }
