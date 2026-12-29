@@ -1,7 +1,6 @@
 package apiserver
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -61,7 +60,6 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Late]", func() {
 	// cases where the KAS is immediately restarted or shut down after an ungraceful termination.
 	g.It("kubelet terminates kube-apiserver gracefully extended", func() {
 		var finalMessageBuilder strings.Builder
-		terminationRegexp := regexp.MustCompile(`Previous pod .* did not terminate gracefully`)
 		// klog timestamp format: W0120 22:20:50.473381
 		klogTimestampRegexp := regexp.MustCompile(`^[IWEF](\d{4}) (\d{2}:\d{2}:\d{2}\.\d+)`)
 
@@ -78,16 +76,10 @@ var _ = g.Describe("[sig-api-machinery][Feature:APIServer][Late]", func() {
 				g.By(fmt.Sprintf("Getting and processing %s file for kube-apiserver on master: %s", kasLogFileName, master.Name))
 				kasTerminationFileOutput, _, err := oc.AsAdmin().Run("adm").Args("node-logs", master.Name, fmt.Sprintf("--path=kube-apiserver/%s", kasLogFileName)).Outputs()
 				o.Expect(err).NotTo(o.HaveOccurred())
-				kasTerminationFileReader := strings.NewReader(kasTerminationFileOutput)
-				kasTerminationFileScanner := bufio.NewScanner(kasTerminationFileReader)
-				for kasTerminationFileScanner.Scan() {
-					line := kasTerminationFileScanner.Text()
-					if terminationRegexp.MatchString(line) {
-						observedAt := parseKlogTimestamp(line, klogTimestampRegexp)
-						finalMessageBuilder.WriteString(fmt.Sprintf("\n kube-apiserver on node %s wasn't gracefully terminated (observed at %s), reason: %s", master.Name, observedAt, line))
-					}
+				for _, line := range nonGracefulTerminationLines(kasTerminationFileOutput) {
+					observedAt := parseKlogTimestamp(line, klogTimestampRegexp)
+					finalMessageBuilder.WriteString(fmt.Sprintf("\n kube-apiserver on node %s wasn't gracefully terminated (observed at %s), reason: %s", master.Name, observedAt, line))
 				}
-				o.Expect(kasTerminationFileScanner.Err()).NotTo(o.HaveOccurred())
 			}
 		}
 		if len(finalMessageBuilder.String()) > 0 {
@@ -198,6 +190,19 @@ func extractAPIServerNameFromAuditFile(auditFileName string) string {
 
 func isKASTerminationLogFile(fileName string) bool {
 	return strings.Contains(fileName, "termination")
+}
+
+var nonGracefulTerminationRegexp = regexp.MustCompile(`Previous pod .* did not terminate gracefully`)
+
+func nonGracefulTerminationLines(log string) []string {
+	var matches []string
+	for line := range strings.SplitSeq(log, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if nonGracefulTerminationRegexp.MatchString(line) {
+			matches = append(matches, line)
+		}
+	}
+	return matches
 }
 
 // parseKlogTimestamp extracts and formats the klog timestamp from a log line.
