@@ -1248,6 +1248,7 @@ func EnsureNodesReady(ctx context.Context, oc *exutil.CLI) {
 // Unlike EnsureNodesReady, parallel NodeResource tests on other pool nodes
 // may temporarily leave a node NotReady without blocking this test.
 func EnsureNodeResourceNodesReady(ctx context.Context, oc *exutil.CLI, label string) {
+	g.GinkgoHelper()
 	nodes, err := GetNodeResourceNodes(ctx, oc, label)
 	o.Expect(err).NotTo(o.HaveOccurred(), "failed to get NodeResource nodes for label %s", label)
 
@@ -1271,6 +1272,28 @@ func CreatePodAndWaitForRunning(ctx context.Context, oc *exutil.CLI, pod *corev1
 
 	created, err := oc.AdminKubeClient().CoreV1().Pods(pod.Namespace).Get(ctx, pod.Name, metav1.GetOptions{})
 	o.Expect(err).NotTo(o.HaveOccurred())
+	return created
+}
+
+// createPodAndRegisterCleanup creates the pod, immediately registers deferred cleanup,
+// then waits for Running. Registering cleanup before the wait ensures the pod is deleted
+// even if the wait panics — avoiding leaks when creation succeeds but Running is never reached.
+func createPodAndRegisterCleanup(ctx context.Context, oc *exutil.CLI, pod *corev1.Pod) *corev1.Pod {
+	ns := pod.Namespace
+	name := pod.Name
+	_, err := oc.AdminKubeClient().CoreV1().Pods(ns).Create(ctx, pod, metav1.CreateOptions{})
+	o.Expect(err).NotTo(o.HaveOccurred(), fmt.Sprintf("Should create pod %s", name))
+	g.DeferCleanup(func() {
+		cleanupCtx := context.Background()
+		delErr := oc.AdminKubeClient().CoreV1().Pods(ns).Delete(cleanupCtx, name, metav1.DeleteOptions{})
+		if delErr != nil && !apierrors.IsNotFound(delErr) {
+			framework.Logf("Warning: pod %s cleanup failed: %v", name, delErr)
+		}
+	})
+	err = e2epod.WaitForPodRunningInNamespace(ctx, oc.AdminKubeClient(), pod)
+	o.Expect(err).NotTo(o.HaveOccurred(), fmt.Sprintf("Pod %s should reach Running state", name))
+	created, err := oc.AdminKubeClient().CoreV1().Pods(ns).Get(ctx, name, metav1.GetOptions{})
+	o.Expect(err).NotTo(o.HaveOccurred(), fmt.Sprintf("Should get pod %s after Running", name))
 	return created
 }
 

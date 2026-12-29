@@ -71,6 +71,8 @@ func CleanupKubeletConfig(ctx context.Context, mcClient *machineconfigclient.Cli
 }
 
 // ApplyKubeletConfigAndWaitForMCP creates or updates a KubeletConfig and waits for the MCP rollout to complete.
+// Using CreateOrUpdate makes this safe to call multiple times (for policy changes within a test) and
+// idempotent in the face of stale resources left by previously aborted test runs.
 func ApplyKubeletConfigAndWaitForMCP(ctx context.Context, mcClient *machineconfigclient.Clientset, kubeletConfig *machineconfigv1.KubeletConfig, mcpName string, rolloutTimeout time.Duration) error {
 	_, err := CreateOrUpdateKubeletConfig(ctx, mcClient, kubeletConfig)
 	if err != nil {
