@@ -88,6 +88,24 @@ spec:
         type: transport
 `
 
+// nodeIPsecTeardownManifest marks the north-south IPsec interface as absent so
+// nmstate actually removes the applied host configuration. Deleting the
+// NodeNetworkConfigurationPolicy alone does not undo the configuration it applied.
+var nodeIPsecTeardownManifest = `
+kind: NodeNetworkConfigurationPolicy
+apiVersion: nmstate.io/v1
+metadata:
+  name: %s
+spec:
+  nodeSelector:
+    kubernetes.io/hostname: %s
+  desiredState:
+    interfaces:
+    - name: hosta_conn
+      type: ipsec
+      state: absent
+`
+
 // properties of nsCertMachineConfigFile.
 var (
 	// certificate name of the left server.
@@ -273,6 +291,24 @@ var _ = g.Describe("[sig-network][Feature:IPsec]", g.Ordered, func() {
 		}
 		// The config object contains test configuration that can be leveraged by each ipsec test.
 		var config *testConfig
+		// applyNSIPsecNNCP rolls out the left and right node north-south IPsec
+		// NodeNetworkConfigurationPolicies for the two nodes selected in config.
+		// It is shared by the north-south IPsec tests so the manifest generation
+		// lives in a single place.
+		applyNSIPsecNNCP := func() {
+			g.GinkgoHelper()
+			leftConfig := fmt.Sprintf(nodeIPsecConfigManifest, leftNodeIPsecPolicyName, config.srcNodeConfig.nodeName,
+				config.srcNodeConfig.nodeIP, leftServerCertName, config.dstNodeConfig.nodeIP)
+			o.Expect(os.WriteFile(leftNodeIPsecNNCPYaml, []byte(leftConfig), 0644)).NotTo(o.HaveOccurred())
+			framework.Logf("desired left node network config policy:\n%s", leftConfig)
+			o.Expect(oc.AsAdmin().Run("apply").Args("-f", leftNodeIPsecNNCPYaml).Execute()).NotTo(o.HaveOccurred())
+
+			rightConfig := fmt.Sprintf(nodeIPsecConfigManifest, rightNodeIPsecPolicyName, config.dstNodeConfig.nodeName,
+				config.dstNodeConfig.nodeIP, rightServerCertName, config.srcNodeConfig.nodeIP)
+			o.Expect(os.WriteFile(rightNodeIPsecNNCPYaml, []byte(rightConfig), 0644)).NotTo(o.HaveOccurred())
+			framework.Logf("desired right node network config policy:\n%s", rightConfig)
+			o.Expect(oc.AsAdmin().Run("apply").Args("-f", rightNodeIPsecNNCPYaml).Execute()).NotTo(o.HaveOccurred())
+		}
 		// This function helps to generate ping traffic from src pod to dst pod and at the same time captures its
 		// node traffic on both src and dst node.
 		pingAndCheckNodeTraffic := func(src, dst *testNodeConfig, traffic trafficType) error {
@@ -483,6 +519,48 @@ var _ = g.Describe("[sig-network][Feature:IPsec]", g.Ordered, func() {
 			}
 		}
 
+		// teardownNSIPsecNNCP removes the north-south IPsec configuration. It first
+		// applies a state: absent policy so nmstate tears down the host config, then
+		// confirms the host state is actually removed by waiting until node traffic is
+		// no longer ESP encrypted, and only then deletes both policies. The traffic
+		// based confirmation is used instead of the policy "successfully configured"
+		// text, which can still report the previous successful apply before nmstate
+		// reconciles the absent update.
+		teardownNSIPsecNNCP := func() {
+			g.GinkgoHelper()
+			leftAbsent := fmt.Sprintf(nodeIPsecTeardownManifest, leftNodeIPsecPolicyName, config.srcNodeConfig.nodeName)
+			o.Expect(os.WriteFile(leftNodeIPsecNNCPYaml, []byte(leftAbsent), 0644)).NotTo(o.HaveOccurred())
+			o.Expect(oc.AsAdmin().Run("apply").Args("-f", leftNodeIPsecNNCPYaml).Execute()).NotTo(o.HaveOccurred())
+			rightAbsent := fmt.Sprintf(nodeIPsecTeardownManifest, rightNodeIPsecPolicyName, config.dstNodeConfig.nodeName)
+			o.Expect(os.WriteFile(rightNodeIPsecNNCPYaml, []byte(rightAbsent), 0644)).NotTo(o.HaveOccurred())
+			o.Expect(oc.AsAdmin().Run("apply").Args("-f", rightNodeIPsecNNCPYaml).Execute()).NotTo(o.HaveOccurred())
+
+			g.By("wait for the host IPsec state to be removed before deleting the policies")
+			err := setupTestPods(config, true)
+			o.Expect(err).NotTo(o.HaveOccurred())
+			o.Eventually(func() error {
+				if espErr := pingAndCheckNodeTraffic(config.srcNodeConfig, config.dstNodeConfig, esp); espErr == nil {
+					return fmt.Errorf("node traffic is still ESP encrypted, absent state not applied yet")
+				}
+				return nil
+			}, ipsecRolloutWaitDuration, ipsecRolloutWaitInterval).Should(o.Succeed())
+			cleanupTestPods(config)
+
+			o.Expect(oc.AsAdmin().Run("delete").Args("-f", leftNodeIPsecNNCPYaml).Execute()).NotTo(o.HaveOccurred())
+			o.Expect(oc.AsAdmin().Run("delete").Args("-f", rightNodeIPsecNNCPYaml).Execute()).NotTo(o.HaveOccurred())
+			for _, name := range []string{leftNodeIPsecPolicyName, rightNodeIPsecPolicyName} {
+				o.Eventually(func(gm o.Gomega) bool {
+					_, err := oc.AdminDynamicClient().Resource(gvrNodeNetworkConfigurationPolicy).Get(context.Background(),
+						name, metav1.GetOptions{})
+					if err != nil && apierrors.IsNotFound(err) {
+						return true
+					}
+					gm.Expect(err).NotTo(o.HaveOccurred())
+					return false
+				}, ipsecRolloutWaitDuration, ipsecRolloutWaitInterval).Should(o.BeTrue())
+			}
+		}
+
 		g.BeforeAll(func() {
 			// Set up the config object with existing IPsecConfig, setup testing config on
 			// the selected nodes.
@@ -629,21 +707,7 @@ var _ = g.Describe("[sig-network][Feature:IPsec]", g.Ordered, func() {
 			g.By("rollout IPsec configuration via nmstate")
 			err := ensureNmstateHandlerRunning(oc)
 			o.Expect(err).NotTo(o.HaveOccurred())
-			leftConfig := fmt.Sprintf(nodeIPsecConfigManifest, leftNodeIPsecPolicyName, config.srcNodeConfig.nodeName,
-				config.srcNodeConfig.nodeIP, leftServerCertName, config.dstNodeConfig.nodeIP)
-			err = os.WriteFile(leftNodeIPsecNNCPYaml, []byte(leftConfig), 0644)
-			o.Expect(err).NotTo(o.HaveOccurred())
-			framework.Logf("desired left node network config policy:\n%s", leftConfig)
-			err = oc.AsAdmin().Run("apply").Args("-f", leftNodeIPsecNNCPYaml).Execute()
-			o.Expect(err).NotTo(o.HaveOccurred())
-
-			rightConfig := fmt.Sprintf(nodeIPsecConfigManifest, rightNodeIPsecPolicyName, config.dstNodeConfig.nodeName,
-				config.dstNodeConfig.nodeIP, rightServerCertName, config.srcNodeConfig.nodeIP)
-			err = os.WriteFile(rightNodeIPsecNNCPYaml, []byte(rightConfig), 0644)
-			o.Expect(err).NotTo(o.HaveOccurred())
-			framework.Logf("desired right node network config policy:\n%s", rightConfig)
-			err = oc.AsAdmin().Run("apply").Args("-f", rightNodeIPsecNNCPYaml).Execute()
-			o.Expect(err).NotTo(o.HaveOccurred())
+			applyNSIPsecNNCP()
 
 			g.By("wait for nmstate to roll out")
 			waitForIPsecNSConfigApplied()
@@ -653,6 +717,59 @@ var _ = g.Describe("[sig-network][Feature:IPsec]", g.Ordered, func() {
 			checkPodTraffic(&ipsecConfig{mode: v1.IPsecModeFull,
 				encap: v1.Encapsulation(v1.EncapsulationAuto)})
 			checkNodeTraffic(v1.IPsecModeExternal)
+		})
+
+		g.It("check north-south IPsec tunnel is restored after node reboot [apigroup:config.openshift.io] [Suite:openshift/network/ipsec] [Serial][Disruptive]", func() {
+			o.Expect(config).NotTo(o.BeNil())
+			o.Expect(config.ipsecCfg).NotTo(o.BeNil())
+
+			// TODO: remove this skip when https://issues.redhat.com/browse/RHEL-67307 is fixed.
+			if config.ipsecCfg.mode == v1.IPsecModeFull {
+				e2eskipper.Skipf("skipping north-south IPsec reboot test with %s mode due to nmstate bug RHEL-67307", config.ipsecCfg.mode)
+			}
+
+			g.By("rollout north-south IPsec configuration via nmstate")
+			err := ensureNmstateHandlerRunning(oc)
+			o.Expect(err).NotTo(o.HaveOccurred())
+			applyNSIPsecNNCP()
+			waitForIPsecNSConfigApplied()
+
+			g.By("verify north-south traffic is ESP encrypted before reboot")
+			checkNodeTraffic(v1.IPsecModeExternal)
+
+			g.By("reboot the node with north-south IPsec configured")
+			rebootNodeAndWait(oc, config.srcNodeConfig.nodeName)
+
+			g.By("verify north-south IPsec config is re-applied and tunnel is restored")
+			waitForIPsecNSConfigApplied()
+
+			g.By("verify north-south traffic is still ESP encrypted after reboot")
+			checkNodeTraffic(v1.IPsecModeExternal)
+		})
+
+		g.It("check north-south IPsec tunnel setup and teardown via nmstate [apigroup:config.openshift.io] [Suite:openshift/network/ipsec] [Serial][Disruptive]", func() {
+			o.Expect(config).NotTo(o.BeNil())
+			o.Expect(config.ipsecCfg).NotTo(o.BeNil())
+
+			// TODO: remove this skip when https://issues.redhat.com/browse/RHEL-67307 is fixed.
+			if config.ipsecCfg.mode == v1.IPsecModeFull {
+				e2eskipper.Skipf("skipping north-south IPsec teardown test with %s mode due to nmstate bug RHEL-67307", config.ipsecCfg.mode)
+			}
+
+			g.By("rollout north-south IPsec configuration via nmstate")
+			err := ensureNmstateHandlerRunning(oc)
+			o.Expect(err).NotTo(o.HaveOccurred())
+			applyNSIPsecNNCP()
+			waitForIPsecNSConfigApplied()
+
+			g.By("verify tunnel is up and traffic is ESP encrypted")
+			checkNodeTraffic(v1.IPsecModeExternal)
+
+			g.By("tear down north-south IPsec and remove the NodeNetworkConfigurationPolicies")
+			teardownNSIPsecNNCP()
+
+			g.By("verify connectivity is intact but no longer ESP encrypted after teardown")
+			checkNodeTraffic(v1.IPsecModeDisabled)
 		})
 	})
 })
@@ -695,8 +812,96 @@ var _ = g.Describe("[sig-network][Feature:IPsec] IPsec resilience", g.Ordered, f
 				checkPodCrossConnectivity(pods)
 			}
 		})
+
+		g.It("check pod traffic is working across nodes after node reboot [apigroup:config.openshift.io] [Suite:openshift/network/ipsec] [Serial][Disruptive]", func() {
+			// The IPsec daemonset manages IPsec connections between nodes for pod's east-west traffic.
+			// The IPsec daemonset exists only in IPsec full mode, so skip this test for other IPsec modes.
+			if ipsecMode != v1.IPsecModeFull {
+				e2eskipper.Skipf("cluster is configured with IPsec %s mode, so skipping the test", ipsecMode)
+			}
+			g.By("creating test pods")
+			pods := createWebServerPods(oc, f.Namespace.Name)
+			g.By("checking crossing connectivity over the pods before reboot")
+			checkPodCrossConnectivity(pods)
+
+			g.By("rebooting one of the worker nodes hosting a test pod")
+			rebootNodeAndWait(oc, selectRebootTargetNode(oc, pods))
+
+			g.By("waiting for the IPsec daemonset to be reconciled after reboot")
+			o.Expect(ensureIPsecFullEnabled(oc)).NotTo(o.HaveOccurred())
+
+			g.By("waiting for the existing test pods to recover after reboot")
+			// The webserver DaemonSet is not removed by the reboot, so reuse it and
+			// refetch its pods instead of recreating it (which would fail on AlreadyExists).
+			pods = webServerPods(oc, f.Namespace.Name, webServerDaemonSetName)
+			g.By("checking crossing connectivity over the pods after reboot")
+			checkPodCrossConnectivity(pods)
+		})
 	})
 })
+
+// rebootNodeAndWait reboots the given node and waits for it to come back up by
+// observing a change in the node's BootID followed by the node reporting Ready.
+// selectRebootTargetNode returns the node of a pod that should be rebooted. It
+// prefers a pod running on a worker node, so that on clusters with dedicated
+// control plane nodes the worker reboot path is actually exercised. On compact or
+// single node clusters, where control plane nodes also run workloads and there is
+// no worker role, it falls back to the first pod's node, which is a node that runs
+// workloads by definition.
+func selectRebootTargetNode(oc *exutil.CLI, pods []corev1.Pod) string {
+	g.GinkgoHelper()
+	o.Expect(pods).NotTo(o.BeEmpty(), "no test pods available to pick a reboot target node")
+	for _, p := range pods {
+		node, err := oc.AdminKubeClient().CoreV1().Nodes().Get(context.Background(), p.Spec.NodeName, metav1.GetOptions{})
+		o.Expect(err).NotTo(o.HaveOccurred())
+		if _, isWorker := node.Labels["node-role.kubernetes.io/worker"]; isWorker {
+			return p.Spec.NodeName
+		}
+	}
+	return pods[0].Spec.NodeName
+}
+
+func rebootNodeAndWait(oc *exutil.CLI, nodeName string) {
+	g.GinkgoHelper()
+	node, err := oc.AdminKubeClient().CoreV1().Nodes().Get(context.Background(), nodeName, metav1.GetOptions{})
+	o.Expect(err).NotTo(o.HaveOccurred())
+	oldBootID := node.Status.NodeInfo.BootID
+
+	// Trigger the reboot. A non-nil error is expected because the debug connection
+	// drops as the node goes down, so capture it rather than discarding it. A
+	// definite launch or authorization failure means the reboot never happened, so
+	// fail fast instead of waiting for a BootID change that will never come.
+	rebootOut, rebootErr := oc.AsAdmin().Run("debug").Args("node/"+nodeName, "--", "chroot", "/host", "systemctl", "reboot").Output()
+	if rebootErr != nil {
+		combined := strings.ToLower(rebootErr.Error() + " " + rebootOut)
+		for _, fatal := range []string{"forbidden", "unauthorized", "must be logged in", "cannot create", "could not create"} {
+			if strings.Contains(combined, fatal) {
+				o.Expect(rebootErr).NotTo(o.HaveOccurred(),
+					fmt.Sprintf("failed to launch reboot on node %s: %s", nodeName, rebootOut))
+			}
+		}
+		framework.Logf("reboot of node %s returned (connection drop is expected): %v\noutput: %s", nodeName, rebootErr, rebootOut)
+	}
+
+	// A changed BootID proves the kernel actually came back up. If this never
+	// changes, the failure here surfaces together with the logged reboot output above.
+	o.Eventually(func(gm o.Gomega) string {
+		n, err := oc.AdminKubeClient().CoreV1().Nodes().Get(context.Background(), nodeName, metav1.GetOptions{})
+		gm.Expect(err).NotTo(o.HaveOccurred())
+		return n.Status.NodeInfo.BootID
+	}, ipsecRolloutWaitDuration, ipsecRolloutWaitInterval).ShouldNot(o.Equal(oldBootID))
+
+	o.Eventually(func(gm o.Gomega) bool {
+		n, err := oc.AdminKubeClient().CoreV1().Nodes().Get(context.Background(), nodeName, metav1.GetOptions{})
+		gm.Expect(err).NotTo(o.HaveOccurred())
+		for _, c := range n.Status.Conditions {
+			if c.Type == corev1.NodeReady {
+				return c.Status == corev1.ConditionTrue
+			}
+		}
+		return false
+	}, ipsecRolloutWaitDuration, ipsecRolloutWaitInterval).Should(o.BeTrue())
+}
 
 func restartIPsecDaemonSet(oc *exutil.CLI) {
 	g.GinkgoHelper()
@@ -710,12 +915,14 @@ func restartIPsecDaemonSet(oc *exutil.CLI) {
 	o.Expect(err).NotTo(o.HaveOccurred())
 }
 
+const webServerDaemonSetName = "ipsec-webserver"
+
 func createWebServerPods(oc *exutil.CLI, namespace string) []corev1.Pod {
 	g.GinkgoHelper()
 	immediate := int64(0)
 	ds := &appsv1.DaemonSet{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "ipsec-webserver",
+			Name:      webServerDaemonSetName,
 			Namespace: namespace,
 		},
 		Spec: appsv1.DaemonSetSpec{
@@ -746,16 +953,24 @@ func createWebServerPods(oc *exutil.CLI, namespace string) []corev1.Pod {
 	}
 	ds, err := oc.AdminKubeClient().AppsV1().DaemonSets(namespace).Create(context.Background(), ds, metav1.CreateOptions{})
 	o.Expect(err).NotTo(o.HaveOccurred())
-	err = wait.PollUntilContextTimeout(context.Background(), 1*time.Second,
+	return webServerPods(oc, namespace, ds.Name)
+}
+
+// webServerPods waits for the given web server DaemonSet to be fully running and
+// returns its current pods. It is used both after initial creation and after a
+// node reboot, where the DaemonSet already exists and must not be recreated.
+func webServerPods(oc *exutil.CLI, namespace, dsName string) []corev1.Pod {
+	g.GinkgoHelper()
+	err := wait.PollUntilContextTimeout(context.Background(), 1*time.Second,
 		180*time.Second, true, func(ctx context.Context) (bool, error) {
-			return isDaemonSetRunning(oc, namespace, ds.Name)
+			return isDaemonSetRunning(oc, namespace, dsName)
 		})
 	o.Expect(err).NotTo(o.HaveOccurred())
 
+	ds, err := getDaemonSet(oc, namespace, dsName)
+	o.Expect(err).NotTo(o.HaveOccurred())
 	pods, err := oc.AdminKubeClient().CoreV1().Pods(namespace).List(context.Background(),
 		metav1.ListOptions{LabelSelector: labels.Set(ds.Spec.Selector.MatchLabels).String()})
-	o.Expect(err).NotTo(o.HaveOccurred())
-	ds, err = getDaemonSet(oc, namespace, ds.Name)
 	o.Expect(err).NotTo(o.HaveOccurred())
 	o.Expect(len(pods.Items)).To(o.Equal(int(ds.Status.NumberAvailable)), fmt.Sprintf("%#v", pods.Items))
 	return pods.Items
