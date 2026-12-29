@@ -253,7 +253,7 @@ func pacemakerHealthCheckBaselineIssues(oc *exutil.CLI) []string {
 // still runs when the CRD is absent.
 //
 //	SkipIfPacemakerHealthCheckBaselineNotReady(oc)
-func SkipIfPacemakerHealthCheckBaselineNotReady(oc *exutil.CLI) {
+func SkipIfPacemakerHealthCheckBaselineNotReady(oc *exutil.CLI, baselineChecks ...func() error) {
 	framework.Logf("%s", preconditions.RecordCheck("validating PacemakerHealthCheck baseline"))
 
 	// Light PacemakerHealthCheck gate: if the health check pipeline is already
@@ -274,6 +274,11 @@ func SkipIfPacemakerHealthCheckBaselineNotReady(oc *exutil.CLI) {
 	var lastSeenReasons []string
 	if err := core.PollUntil(func() (bool, error) {
 		lastSeenReasons = pacemakerHealthCheckBaselineIssues(oc)
+		for _, check := range baselineChecks {
+			if err := check(); err != nil {
+				lastSeenReasons = append(lastSeenReasons, err.Error())
+			}
+		}
 		return len(lastSeenReasons) == 0, nil
 	}, PreconditionPHCReadyTimeout, 10*time.Second, "PacemakerHealthCheck baseline readiness"); err != nil {
 		e2eskipper.Skip(preconditions.FormatSkipMessage(strings.Join(lastSeenReasons, "; ")))

@@ -3,11 +3,14 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	e2e "k8s.io/kubernetes/test/e2e/framework"
@@ -50,6 +53,7 @@ func truncateForLog(s string, maxBytes int) (truncated string, totalBytes int) {
 const (
 	// SSH command patterns
 	sshStrictHostKeyChecking = "StrictHostKeyChecking=no"
+	sshConnectionOptions     = "-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3"
 	userKnownHostsFile       = "UserKnownHostsFile"
 	sshKeyscanCommand        = "ssh-keyscan"
 	sshConnectivityTest      = "echo 'SSH connectivity test successful'"
@@ -59,10 +63,24 @@ const (
 	remoteInfix          = "remote_"      // Infix for remote known_hosts files
 )
 
+// SSH subprocesses default to two minutes; a supplied context's deadline overrides it.
+func sshCommandContext(contexts []context.Context) (context.Context, context.CancelFunc) {
+	ctx := context.Background()
+	if len(contexts) > 0 {
+		ctx = contexts[0]
+	}
+	if _, ok := ctx.Deadline(); ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, 2*time.Minute)
+}
+
 // PrepareLocalKnownHostsFile creates a temporary known_hosts file and scans the SSH host key.
 //
 //	knownHostsPath, err := PrepareLocalKnownHostsFile(sshConfig)
-func PrepareLocalKnownHostsFile(sshConfig *SSHConfig) (string, error) {
+func PrepareLocalKnownHostsFile(sshConfig *SSHConfig, contexts ...context.Context) (string, error) {
+	ctx, cancel := sshCommandContext(contexts)
+	defer cancel()
 	e2e.Logf("Preparing local known_hosts file for %q", sshConfig.IP)
 
 	// Create a temporary known hosts file
@@ -76,8 +94,10 @@ func PrepareLocalKnownHostsFile(sshConfig *SSHConfig) (string, error) {
 	tempFile.Close()
 
 	// Use ssh-keyscan to get the host key and add it to our known hosts file
-	keyscanCmd := exec.Command(sshKeyscanCommand, "-H", sshConfig.IP)
+	keyscanCmd := exec.CommandContext(ctx, sshKeyscanCommand, "-H", sshConfig.IP)
+	keyscanCmd.WaitDelay = 5 * time.Second
 	keyscanOutput, err := keyscanCmd.Output()
+	err = errors.Join(err, ctx.Err())
 	if err != nil {
 		e2e.Logf("ERROR: Failed to scan host key for host %s: %v", sshConfig.IP, err)
 		return "", err
@@ -97,7 +117,7 @@ func PrepareLocalKnownHostsFile(sshConfig *SSHConfig) (string, error) {
 // PrepareRemoteKnownHostsFile creates a known_hosts file on the proxy node for two-hop SSH.
 //
 //	remoteKHPath, err := PrepareRemoteKnownHostsFile(nodeIP, proxySshConfig, localKHPath)
-func PrepareRemoteKnownHostsFile(remoteNodeIP string, proxyNodeSSHConfig *SSHConfig, localKnownHostsPath string) (string, error) {
+func PrepareRemoteKnownHostsFile(remoteNodeIP string, proxyNodeSSHConfig *SSHConfig, localKnownHostsPath string, contexts ...context.Context) (string, error) {
 	e2e.Logf("Preparing remote known_hosts file on proxy node %q for remote node %q", proxyNodeSSHConfig.IP, remoteNodeIP)
 
 	// Create a temporary known hosts file on the proxy node for the remote node
@@ -106,7 +126,7 @@ func PrepareRemoteKnownHostsFile(remoteNodeIP string, proxyNodeSSHConfig *SSHCon
 	// Use ssh-keyscan on the proxy node to get the remote node's host key and create the file
 	// Capture stderr for logging instead of suppressing it
 	keyscanCmd := fmt.Sprintf(`ssh-keyscan -H %s`, remoteNodeIP)
-	keyscanOutput, stderr, err := ExecuteSSHCommand(keyscanCmd, proxyNodeSSHConfig, localKnownHostsPath)
+	keyscanOutput, stderr, err := ExecuteSSHCommand(keyscanCmd, proxyNodeSSHConfig, localKnownHostsPath, contexts...)
 	if err != nil {
 		e2e.Logf("ERROR: Failed to scan host key for remote node %s (stderr: %s): %v", remoteNodeIP, stderr, err)
 		return "", err
@@ -119,7 +139,7 @@ func PrepareRemoteKnownHostsFile(remoteNodeIP string, proxyNodeSSHConfig *SSHCon
 
 	// Create the known hosts file on the proxy node with secure permissions
 	createKnownHostsCmd := fmt.Sprintf(`echo '%s' > %s && chmod 600 %s`, strings.TrimSpace(keyscanOutput), knownHostsPath, knownHostsPath)
-	_, _, err = ExecuteSSHCommand(createKnownHostsCmd, proxyNodeSSHConfig, localKnownHostsPath)
+	_, _, err = ExecuteSSHCommand(createKnownHostsCmd, proxyNodeSSHConfig, localKnownHostsPath, contexts...)
 	if err != nil {
 		e2e.Logf("ERROR: Failed to create known_hosts file on proxy node: %v", err)
 		return "", err
@@ -132,28 +152,31 @@ func PrepareRemoteKnownHostsFile(remoteNodeIP string, proxyNodeSSHConfig *SSHCon
 // ExecuteSSHCommand executes a command on a remote host via SSH.
 //
 //	stdout, stderr, err := ExecuteSSHCommand("ls /var/lib", sshConfig, knownHostsPath)
-func ExecuteSSHCommand(command string, sshConfig *SSHConfig, knownHostsPath string) (string, string, error) {
+func ExecuteSSHCommand(command string, sshConfig *SSHConfig, knownHostsPath string, contexts ...context.Context) (string, string, error) {
+	ctx, cancel := sshCommandContext(contexts)
+	defer cancel()
 	// Build the SSH command to run directly on the host
-	sshArgs := []string{
+	sshArgs := append(strings.Fields(sshConnectionOptions), []string{
 		"-i", sshConfig.PrivateKeyPath,
 		"-o", sshStrictHostKeyChecking,
 		"-o", fmt.Sprintf("%s=%s", userKnownHostsFile, knownHostsPath),
 		fmt.Sprintf("%s@%s", sshConfig.User, sshConfig.IP),
 		command,
-	}
+	}...)
 
 	// Log the SSH command being executed
 	e2e.Logf("Executing SSH command on %q: ssh %s", sshConfig.IP, strings.Join(sshArgs, " "))
 
 	// Execute SSH command directly on the host
-	cmd := exec.Command("ssh", sshArgs...)
+	cmd := exec.CommandContext(ctx, "ssh", sshArgs...)
+	cmd.WaitDelay = 5 * time.Second
 
 	// Capture stdout and stderr separately
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	err := cmd.Run()
+	err := errors.Join(cmd.Run(), ctx.Err())
 
 	// Log the output for debugging; long output is truncated at rune boundaries so the logged string stays valid UTF-8.
 	if stdout.Len() > 0 {
@@ -179,7 +202,7 @@ func ExecuteSSHCommand(command string, sshConfig *SSHConfig, knownHostsPath stri
 	// stderr may contain warnings or informational messages that don't indicate failure
 	if err != nil {
 		e2e.Logf("ERROR: SSH command failed on host %s (stderr: %s): %v", sshConfig.IP, stderr.String(), err)
-		return stdout.String(), stderr.String(), fmt.Errorf("SSH command failed: %v, stderr: %q, stdout: %q", err, stderr.String(), stdout.String())
+		return stdout.String(), stderr.String(), fmt.Errorf("SSH command failed: %w, stderr: %q, stdout: %q", err, stderr.String(), stdout.String())
 	}
 
 	e2e.Logf("SSH command completed successfully on %q", sshConfig.IP)
@@ -189,10 +212,11 @@ func ExecuteSSHCommand(command string, sshConfig *SSHConfig, knownHostsPath stri
 // ExecuteRemoteSSHCommand executes a command via two-hop SSH (local → hypervisor → node).
 //
 //	stdout, stderr, err := ExecuteRemoteSSHCommand(nodeIP, "systemctl status etcd", sshConfig, localKH, remoteKH)
-func ExecuteRemoteSSHCommand(remoteNodeIP, command string, sshConfig *SSHConfig, localKnownHostsPath, remoteKnownHostsPath string) (string, string, error) {
+func ExecuteRemoteSSHCommand(remoteNodeIP, command string, sshConfig *SSHConfig, localKnownHostsPath, remoteKnownHostsPath string, contexts ...context.Context) (string, string, error) {
 	// Build the nested SSH command that will be executed on the hypervisor to reach the node
 	// This creates: ssh -i key -o options -o UserKnownHostsFile=<remote> core@remoteNodeIP 'command'
-	nestedSSHCommand := fmt.Sprintf("ssh -o %s -o %s=%s core@%s '%s'",
+	nestedSSHCommand := fmt.Sprintf("ssh %s -o %s -o %s=%s core@%s '%s'",
+		sshConnectionOptions,
 		sshStrictHostKeyChecking,
 		userKnownHostsFile,
 		remoteKnownHostsPath,
@@ -204,7 +228,7 @@ func ExecuteRemoteSSHCommand(remoteNodeIP, command string, sshConfig *SSHConfig,
 	e2e.Logf("Executing two-hop SSH command to node %q via hypervisor %q", remoteNodeIP, sshConfig.IP)
 
 	// Execute the nested SSH command on the hypervisor (which will SSH to the node)
-	stdout, stderr, err := ExecuteSSHCommand(nestedSSHCommand, sshConfig, localKnownHostsPath)
+	stdout, stderr, err := ExecuteSSHCommand(nestedSSHCommand, sshConfig, localKnownHostsPath, contexts...)
 	if err != nil {
 		e2e.Logf("ERROR: Remote SSH command to node %s failed (stderr: %s, stdout: %s): %v", remoteNodeIP, stderr, stdout, err)
 	} else {
@@ -217,7 +241,7 @@ func ExecuteRemoteSSHCommand(remoteNodeIP, command string, sshConfig *SSHConfig,
 // CleanupRemoteKnownHostsFile removes the temporary known_hosts file from the proxy node.
 //
 //	err := CleanupRemoteKnownHostsFile(sshConfig, localKH, remoteKH)
-func CleanupRemoteKnownHostsFile(sshConfig *SSHConfig, localKnownHostsPath string, remoteKnownHostsPath string) error {
+func CleanupRemoteKnownHostsFile(sshConfig *SSHConfig, localKnownHostsPath string, remoteKnownHostsPath string, contexts ...context.Context) error {
 	// Clean up the known hosts file on the proxy node (while we still have connectivity)
 	if remoteKnownHostsPath == "" {
 		e2e.Logf("No remote known_hosts file to clean up")
@@ -227,7 +251,7 @@ func CleanupRemoteKnownHostsFile(sshConfig *SSHConfig, localKnownHostsPath strin
 	e2e.Logf("Cleaning up remote known_hosts file: %q", remoteKnownHostsPath)
 
 	// Clean up the known hosts file on the proxy node
-	_, _, err := ExecuteSSHCommand(fmt.Sprintf("rm -f %s", remoteKnownHostsPath), sshConfig, localKnownHostsPath)
+	_, _, err := ExecuteSSHCommand(fmt.Sprintf("rm -f %s", remoteKnownHostsPath), sshConfig, localKnownHostsPath, contexts...)
 	if err != nil {
 		e2e.Logf("WARNING: Failed to clean up remote known_hosts file: %v", err)
 		return err
