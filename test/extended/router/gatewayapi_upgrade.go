@@ -43,6 +43,11 @@ func (t *GatewayAPIUpgradeTest) DisplayName() string {
 // Skip checks if this upgrade test should be skipped. This is called by the
 // disruption framework before Setup.
 func (t *GatewayAPIUpgradeTest) Skip(_ upgrades.UpgradeContext) bool {
+	if gatewayAPIUnmanagedUpgradeSelected() {
+		g.By(fmt.Sprintf("skipping test: %s=true selects the Gateway API Unmanaged upgrade test instead", gatewayAPIUnmanagedUpgradeEnv))
+		return true
+	}
+
 	oc := exutil.NewCLIForMonitorTest("gateway-api-upgrade-skip").AsAdmin()
 
 	t.precheckErr = nil

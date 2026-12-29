@@ -39,9 +39,11 @@ const (
 	gwapiCRDVAPName = "openshift-ingress-operator-gatewayapi-crd-admission"
 
 	// Gateway API CRD names that should be installed
-	gatewayClassCRDName = "gatewayclasses.gateway.networking.k8s.io"
-	gatewayCRDName      = "gateways.gateway.networking.k8s.io"
-	httpRouteCRDName    = "httproutes.gateway.networking.k8s.io"
+	gatewayClassCRDName   = "gatewayclasses.gateway.networking.k8s.io"
+	gatewayCRDName        = "gateways.gateway.networking.k8s.io"
+	grpcRouteCRDName      = "grpcroutes.gateway.networking.k8s.io"
+	httpRouteCRDName      = "httproutes.gateway.networking.k8s.io"
+	referenceGrantCRDName = "referencegrants.gateway.networking.k8s.io"
 
 	// Default timeout for mode transitions (may be adjusted for slow architectures)
 	defaultModeTransitionTimeout = 3 * time.Minute
@@ -733,27 +735,37 @@ func waitForManagementModeTransition(ctx context.Context, oc *exutil.CLI, expect
 		expectedReason = "Unmanaged"
 	}
 
-	return wait.PollUntilContextTimeout(ctx, 5*time.Second, timeout, true, func(ctx context.Context) (bool, error) {
+	var lastErr error
+	err := wait.PollUntilContextTimeout(ctx, 5*time.Second, timeout, true, func(ctx context.Context) (bool, error) {
 		ingress, err := ingressClient.Get(ctx, ingressCRName, metav1.GetOptions{})
 		if err != nil {
-			return false, err
+			lastErr = fmt.Errorf("failed to get Ingress %s: %v", ingressCRName, err)
+			e2e.Logf("Error getting Ingress %s: %v, retrying...", ingressCRName, err)
+			return false, nil
 		}
 
 		managedCond := condutils.FindStatusCondition(ingress.Status.Conditions, "GatewayAPICRDsManaged")
 		if managedCond == nil {
+			lastErr = fmt.Errorf("Ingress %s has no GatewayAPICRDsManaged condition", ingressCRName)
 			return false, nil
 		}
 
 		if managedCond.Status != expectedConditionStatus {
+			lastErr = fmt.Errorf("GatewayAPICRDsManaged is %s with reason %q, expected %s (message: %s)", managedCond.Status, managedCond.Reason, expectedConditionStatus, managedCond.Message)
 			return false, nil
 		}
 
 		if expectedReason != "" && managedCond.Reason != expectedReason {
+			lastErr = fmt.Errorf("GatewayAPICRDsManaged reason is %q, expected %q (message: %s)", managedCond.Reason, expectedReason, managedCond.Message)
 			return false, nil
 		}
 
 		return true, nil
 	})
+	if err != nil && lastErr != nil {
+		return fmt.Errorf("%w: %v", err, lastErr)
+	}
+	return err
 }
 
 func checkIngressCondition(ctx context.Context, oc *exutil.CLI, conditionType string, expectedStatus metav1.ConditionStatus, expectedReason string) error {
