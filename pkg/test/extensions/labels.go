@@ -13,6 +13,18 @@ func addLabelsToSpecs(specs et.ExtensionTestSpecs) {
 		"[Serial]": {
 			"[Disruptive]",
 			"[sig-network][Feature:EgressIP]",
+
+			// Azure Disk resize volume tests block the whole VM for 2-4 minutes and random other tests time out,
+			// see https://redhat.atlassian.net/browse/OCPBUGS-137192?focusedCommentId=20354273
+			// Run all resize tests serially.
+			"External Storage [Driver: disk.csi.azure.com] [Testpattern: Dynamic PV (block volmode)(allowExpansion)] volume-expand should resize volume when PVC is edited and the pod is re-created on the same node after controller resize is finished",
+			"External Storage [Driver: disk.csi.azure.com] [Testpattern: Dynamic PV (block volmode)(allowExpansion)] volume-expand should resize volume when PVC is edited while pod is using it",
+			"External Storage [Driver: disk.csi.azure.com] [Testpattern: Dynamic PV (default fs)(allowExpansion)] volume-expand should resize volume when PVC is edited and the pod is re-created on the same node after controller resize is finished",
+			"External Storage [Driver: disk.csi.azure.com] [Testpattern: Dynamic PV (default fs)(allowExpansion)] volume-expand should resize volume when PVC is edited while pod is using it",
+			"External Storage [Driver: disk.csi.azure.com] [Testpattern: Dynamic PV (ntfs)(allowExpansion)] [Feature:Windows] volume-expand should resize volume when PVC is edited and the pod is re-created on the same node after controller resize is finished",
+			"External Storage [Driver: disk.csi.azure.com] [Testpattern: Dynamic PV (ntfs)(allowExpansion)] [Feature:Windows] volume-expand should resize volume when PVC is edited while pod is using it",
+			"External Storage [Driver: disk.csi.azure.com] [Testpattern: Dynamic PV (xfs)] [Slow] volume-expand should resize volume when PVC is edited and the pod is re-created on the same node after controller resize is finished",
+			"External Storage [Driver: disk.csi.azure.com] [Testpattern: Dynamic PV (xfs)] [Slow] volume-expand should resize volume when PVC is edited while pod is using it",
 		},
 		// tests that can't be run in parallel with a copy of itself
 		"[Serial:Self]": {
