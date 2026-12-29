@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	g "github.com/onsi/ginkgo/v2"
 	o "github.com/onsi/gomega"
@@ -364,7 +365,10 @@ var _ = g.Describe("[sig-auth][Feature:SecurityContextConstraints] ", func() {
 		// This test should use image.ShellImage but this requires having a local image
 		// registry, which not all deployment types have. Using the lightest publicly available
 		// image containing capsh.
-		pod, err := exutil.NewPodExecutor(oc, "restrictedcapsh", image.LocationFor("quay.io/redhat-developer/test-build-simples2i:1.2"))
+		// Allow four minutes for the Pod to become Ready: on slower platforms the mirrored
+		// test image pull alone can take over 90s, which can exhaust the default three-minute
+		// wait before the capability bounding set is inspected.
+		pod, err := exutil.NewPodExecutorWithTimeout(oc, "restrictedcapsh", image.LocationFor("quay.io/redhat-developer/test-build-simples2i:1.2"), 4*time.Minute)
 		o.Expect(err).NotTo(o.HaveOccurred())
 
 		// TODO: remove desiredCapabilities once restricted-v2 is the default

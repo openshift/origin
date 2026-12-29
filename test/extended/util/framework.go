@@ -1836,13 +1836,22 @@ type PodExecutor struct {
 	podName string
 }
 
-// NewPodExecutor returns an executor capable of running commands in a Pod.
+// NewPodExecutor returns an executor capable of running commands in a Pod. It
+// waits up to three minutes for the Pod to become Ready.
 func NewPodExecutor(oc *CLI, name, image string) (*PodExecutor, error) {
+	return NewPodExecutorWithTimeout(oc, name, image, 3*time.Minute)
+}
+
+// NewPodExecutorWithTimeout returns an executor capable of running commands in a
+// Pod, waiting up to readyTimeout for the Pod to become Ready. Callers that run
+// on slower platforms (for example when a large test image must be pulled) can
+// pass a longer timeout to avoid flaking on Pod startup.
+func NewPodExecutorWithTimeout(oc *CLI, name, image string, readyTimeout time.Duration) (*PodExecutor, error) {
 	out, err := oc.Run("run").Args(name, "--labels", "name="+name, "--image", image, "--restart", "Never", "--command", "--", "/bin/bash", "-c", "sleep infinity").Output()
 	if err != nil {
 		return nil, fmt.Errorf("error: %v\n(%s)", err, out)
 	}
-	_, err = WaitForPods(oc.KubeClient().CoreV1().Pods(oc.Namespace()), ParseLabelsOrDie("name="+name), CheckPodIsReady, 1, 3*time.Minute)
+	_, err = WaitForPods(oc.KubeClient().CoreV1().Pods(oc.Namespace()), ParseLabelsOrDie("name="+name), CheckPodIsReady, 1, readyTimeout)
 	if err != nil {
 		return nil, err
 	}
