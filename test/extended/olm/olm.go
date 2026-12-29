@@ -260,7 +260,7 @@ func hasRedHatOperatorsSource(oc *exutil.CLI) (bool, error) {
 }
 
 // This context will cover test case: OCP-23440, author: jiazha@redhat.com
-// Uses nfd operator
+// Uses kiali-ossm from redhat-operators
 var _ = g.Describe("[sig-operator] an end user can use OLM", func() {
 	defer g.GinkgoRecover()
 
@@ -275,6 +275,23 @@ var _ = g.Describe("[sig-operator] an end user can use OLM", func() {
 	files := []string{sub}
 	g.It("can subscribe to the operator [apigroup:config.openshift.io]", func() {
 		g.By("Cluster-admin user subscribe the operator resource")
+
+		// Share one It-body polling budget under the suite's default 15m per-test timeout
+		// so sequential Eventually waits cannot stack past the runner. Derive from the
+		// spec StartTime (before NewCLI SetupProject) and leave headroom for cleanup.
+		deadline := g.CurrentSpecReport().StartTime.Add(13 * time.Minute)
+		sharedCtx, sharedCancel := context.WithDeadline(context.Background(), deadline)
+		defer sharedCancel()
+		stage := func(max time.Duration) (time.Duration, context.Context, context.CancelFunc) {
+			remaining := time.Until(deadline)
+			o.Expect(remaining).To(o.BeNumerically(">", 0), "test budget exhausted before waiting")
+			wait := max
+			if remaining < max {
+				wait = remaining
+			}
+			stageCtx, cancel := context.WithTimeout(sharedCtx, wait)
+			return wait, stageCtx, cancel
+		}
 
 		// skip test if marketplace-operator is not enabled
 		ok, err := marketplaceEnabled(oc)
@@ -295,12 +312,14 @@ var _ = g.Describe("[sig-operator] an end user can use OLM", func() {
 		err = oc.AsAdmin().WithoutNamespace().Run("create").Args("-f", configFile).Execute()
 		o.Expect(err).NotTo(o.HaveOccurred())
 
+		ogWait, ogCtx, ogCancel := stage(5 * time.Minute)
+		defer ogCancel()
 		o.Eventually(func() []string {
 			// Using json output instead of jsonpath - oc/jsonpath bug seems to improperly decode `[""]` as `[]`
-			output, err := oc.AsAdmin().Run("get").Args("-n", oc.Namespace(), "operatorgroup", "test-operator", "-o=json").Output()
+			output, err := oc.AsAdmin().Run("get").WithContext(ogCtx).Args("-n", oc.Namespace(), "operatorgroup", "test-operator", "-o=json").Output()
 			if err != nil {
 				e2e.Logf("Failed to get valid operatorgroup, error:%v", err)
-				return []string{""}
+				return nil
 			}
 			type ogStatus struct {
 				Namespaces []string `json:"namespaces"`
@@ -315,10 +334,10 @@ var _ = g.Describe("[sig-operator] an end user can use OLM", func() {
 			}
 			if err := json.Unmarshal([]byte(output), &parsed); err != nil {
 				e2e.Logf("Failed to parse operatorgroup, error:%v", err)
-				return []string{""}
+				return nil
 			}
 			return parsed.Status.Namespaces
-		}, 5*time.Minute, time.Second).Should(o.Equal([]string{""}))
+		}, ogWait, time.Second).Should(o.Equal([]string{""}))
 
 		for _, v := range files {
 			configFile, err := oc.AsAdmin().Run("process").Args("--ignore-unknown-parameters=true", "-f", v, "-p", "NAME=test-operator", fmt.Sprintf("NAMESPACE=%s", oc.Namespace()), "SOURCENAME=redhat-operators", "SOURCENAMESPACE=openshift-marketplace", "PACKAGE=kiali-ossm", "CHANNEL=stable").OutputToFile("config.json")
@@ -328,14 +347,18 @@ var _ = g.Describe("[sig-operator] an end user can use OLM", func() {
 		}
 
 		var current string
+		// Cold image pulls for bundle unpacking can delay .status.installedCSV.
+		installedWait, installedCtx, installedCancel := stage(10 * time.Minute)
+		defer installedCancel()
 		o.Eventually(func() string {
-			var err error
-			current, err = oc.AsAdmin().Run("get").Args("-n", oc.Namespace(), "subscription", "test-operator", "-o=jsonpath={.status.installedCSV}").Output()
+			out, err := oc.AsAdmin().Run("get").WithContext(installedCtx).Args("-n", oc.Namespace(), "subscription", "test-operator", "-o=jsonpath={.status.installedCSV}").Output()
 			if err != nil {
 				e2e.Logf("Failed to check test-operator, error: %v, try next round", err)
+				return ""
 			}
+			current = out
 			return current
-		}, 5*time.Minute, time.Second).ShouldNot(o.Equal(""))
+		}, installedWait, time.Second).ShouldNot(o.Equal(""), "Subscription %s/test-operator .status.installedCSV", oc.Namespace())
 
 		defer func() {
 			// clean up so that it doesn't emit an alert when namespace is deleted
@@ -343,13 +366,16 @@ var _ = g.Describe("[sig-operator] an end user can use OLM", func() {
 			o.Expect(err).NotTo(o.HaveOccurred())
 		}()
 
+		phaseWait, phaseCtx, phaseCancel := stage(5 * time.Minute)
+		defer phaseCancel()
 		o.Eventually(func() string {
-			output, err := oc.AsAdmin().Run("get").Args("-n", oc.Namespace(), "csv", current, "-o=jsonpath={.status.phase}").Output()
+			output, err := oc.AsAdmin().Run("get").WithContext(phaseCtx).Args("-n", oc.Namespace(), "csv", current, "-o=jsonpath={.status.phase}").Output()
 			if err != nil {
 				e2e.Logf("Failed to check %s, error: %v, try next round", current, err)
+				return ""
 			}
 			return output
-		}, 5*time.Minute, time.Second).ShouldNot(o.BeEmpty())
+		}, phaseWait, time.Second).ShouldNot(o.BeEmpty(), "CSV %s/%s .status.phase", oc.Namespace(), current)
 	})
 
 	// OCP-24829 - Report `Upgradeable` in OLM ClusterOperators status
