@@ -6,14 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	g "github.com/onsi/ginkgo/v2"
 	o "github.com/onsi/gomega"
 	configv1 "github.com/openshift/api/config/v1"
+	prometheusv1 "github.com/prometheus/client_golang/api/prometheus/v1"
+	"github.com/prometheus/common/model"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -23,7 +27,9 @@ import (
 	e2eskipper "k8s.io/kubernetes/test/e2e/framework/skipper"
 	admissionapi "k8s.io/pod-security-admission/api"
 
+	promclient "github.com/openshift/origin/test/extended/prometheus/client"
 	exutil "github.com/openshift/origin/test/extended/util"
+	promhelper "github.com/openshift/origin/test/extended/util/prometheus"
 )
 
 const (
@@ -144,6 +150,85 @@ var _ = g.Describe(bgpVIPTags+" BGP VIP management", func() {
 			return nil
 		})
 		o.Expect(err).NotTo(o.HaveOccurred())
+	})
+
+	g.It("should export the BGP VIP session metrics of every control plane node and load the BGP VIP alerting rules", func(ctx context.Context) {
+		peers := bgpVIPDefaultPeers(ctx, oc)
+		var nodes, peerAddresses []string
+		for _, node := range bgpVIPMasters(ctx, oc) {
+			nodes = append(nodes, node.Name)
+		}
+		for _, peer := range peers {
+			peerAddresses = append(peerAddresses, peer.Address)
+		}
+		queries := newBGPVIPMonitoringQueries(nodes, peerAddresses)
+
+		var prom prometheusv1.API
+		err := bgpVIPEventually(ctx, time.Minute, "create a client for the platform Prometheus", func(ctx context.Context) error {
+			var err error
+			prom, err = promclient.NewE2EPrometheusRouterClient(ctx, oc)
+			return err
+		})
+		o.Expect(err).NotTo(o.HaveOccurred())
+
+		// Both waits run before the test fails, so that it reports every
+		// missing rule and metric at once.
+		g.By("checking that the platform Prometheus loaded the BGP VIP alerting rules, whatever their state")
+		rulesErr := bgpVIPEventually(ctx, bgpVIPConvergeTimeout, "see the alerting rules "+strings.Join(bgpVIPAlertingRules, ", ")+" loaded by the platform Prometheus", func(ctx context.Context) error {
+			rules, err := prom.Rules(ctx, nil)
+			if err != nil {
+				return err
+			}
+			return checkBGPVIPAlertingRules(rules, bgpVIPAlertingRules)
+		})
+
+		g.By("checking the expected sessions, their observed state and the BGP collector of every control plane node in the platform Prometheus")
+		var sessions []string
+		for _, node := range nodes {
+			for _, peer := range peerAddresses {
+				sessions = append(sessions, bgpVIPSessionKey(node, peer))
+			}
+		}
+		sessionKey := func(m model.Metric) string { return bgpVIPSessionKey(string(m["node"]), string(m["peer"])) }
+		nodeKey := func(m model.Metric) string { return string(m["node"]) }
+		checks := []struct {
+			query string
+			key   func(model.Metric) string
+			want  []string
+			check func(*model.Sample) error
+		}{
+			{query: queries.ExpectedSessions, key: sessionKey, want: sessions, check: func(s *model.Sample) error {
+				if family := addressFamily(string(s.Metric["peer"])); s.Value != 1 || string(s.Metric["family"]) != family {
+					return fmt.Errorf("value %v with family %q, want 1 with family %q", s.Value, s.Metric["family"], family)
+				}
+				return nil
+			}},
+			{query: queries.SessionUp, key: sessionKey, want: sessions},
+			{query: queries.ScrapeSuccess, key: nodeKey, want: nodes, check: func(s *model.Sample) error {
+				if s.Value != 1 {
+					return fmt.Errorf("value %v, want 1", s.Value)
+				}
+				return nil
+			}},
+		}
+		metricsErr := bgpVIPEventually(ctx, bgpVIPConvergeTimeout, "see the BGP VIP session metrics of every control plane node and peer", func(ctx context.Context) error {
+			var problems []string
+			for _, c := range checks {
+				resp, err := promhelper.RunQuery(ctx, prom, c.query)
+				if err != nil {
+					problems = append(problems, fmt.Sprintf("%s: %v", c.query, err))
+					continue
+				}
+				if p := checkBGPVIPSamples(resp.Data.Result, c.key, c.want, c.check); len(p) > 0 {
+					problems = append(problems, fmt.Sprintf("%s: %s", c.query, strings.Join(p, ", ")))
+				}
+			}
+			if len(problems) > 0 {
+				return fmt.Errorf("%s", strings.Join(problems, "; "))
+			}
+			return nil
+		})
+		o.Expect(errors.Join(rulesErr, metricsErr)).NotTo(o.HaveOccurred())
 	})
 
 	g.It("should advertise the API and ingress VIPs of every peered address family", func(ctx context.Context) {
@@ -517,6 +602,105 @@ func bgpVIPDefaultPeers(ctx context.Context, oc *exutil.CLI) []bgpVIPPeer {
 	o.Expect(err).NotTo(o.HaveOccurred())
 	o.Expect(peers).NotTo(o.BeEmpty(), "BGPVIPConfig/cluster declares no default peer")
 	return peers
+}
+
+// The BGP VIP monitoring contract of the cluster network operator: it
+// publishes the sessions it expects on its own metrics endpoint, the
+// frr-k8s-master-monitor companion of every control plane node exports
+// FRR's session state, and its PrometheusRule alerts on both.
+const (
+	bgpVIPOperatorNamespace = "openshift-network-operator"
+	bgpVIPFRRMetricsJob     = "frr-k8s-master-monitor"
+)
+
+var bgpVIPAlertingRules = []string{"BGPVIPSessionLoss", "BGPVIPMetricsCollectorFailed"}
+
+// bgpVIPMonitoringQueries holds one PromQL selector per BGP VIP monitoring
+// metric, restricted to the expected control plane nodes and peers.
+type bgpVIPMonitoringQueries struct {
+	ExpectedSessions string
+	SessionUp        string
+	ScrapeSuccess    string
+}
+
+func newBGPVIPMonitoringQueries(nodes, peers []string) bgpVIPMonitoringQueries {
+	node, peer := promQLLiteralsRegex(nodes), promQLLiteralsRegex(peers)
+	return bgpVIPMonitoringQueries{
+		ExpectedSessions: fmt.Sprintf(`openshift_network_operator_bgp_vip_expected_sessions{namespace=%q,node=~%s,peer=~%s}`, bgpVIPOperatorNamespace, node, peer),
+		SessionUp:        fmt.Sprintf(`frrk8s_bgp_session_up{job=%q,vrf="default",node=~%s,peer=~%s}`, bgpVIPFRRMetricsJob, node, peer),
+		ScrapeSuccess:    fmt.Sprintf(`frrk8s_scrape_success{job=%q,collector="bgp",node=~%s}`, bgpVIPFRRMetricsJob, node),
+	}
+}
+
+// promQLLiteralsRegex returns a PromQL string literal holding an RE2 pattern
+// that matches exactly the given non-empty values: PromQL anchors regex
+// matchers, and the values are quoted so that the dots of IPv4 addresses and
+// node names do not match any character.
+func promQLLiteralsRegex(values []string) string {
+	quoted := make([]string, 0, len(values))
+	for _, v := range sets.List(sets.New(values...)) {
+		quoted = append(quoted, regexp.QuoteMeta(v))
+	}
+	return strconv.Quote(strings.Join(quoted, "|"))
+}
+
+// checkBGPVIPSamples checks that every key of want has at least one sample
+// and, when check is set, that check accepts all of them.
+func checkBGPVIPSamples(samples model.Vector, key func(model.Metric) string, want []string, check func(*model.Sample) error) []string {
+	if len(samples) == 0 {
+		return []string{"no samples"}
+	}
+	byKey := map[string][]*model.Sample{}
+	for _, s := range samples {
+		k := key(s.Metric)
+		byKey[k] = append(byKey[k], s)
+	}
+	var problems []string
+	for _, k := range want {
+		got := byKey[k]
+		if len(got) == 0 {
+			problems = append(problems, "no sample for "+k)
+			continue
+		}
+		if check == nil {
+			continue
+		}
+		for _, s := range got {
+			if err := check(s); err != nil {
+				problems = append(problems, fmt.Sprintf("%s: %v", k, err))
+			}
+		}
+	}
+	return problems
+}
+
+// checkBGPVIPAlertingRules checks that every alerting rule of names is
+// loaded and evaluates without error. Their state is not checked: the rules
+// are inactive on a healthy cluster.
+func checkBGPVIPAlertingRules(rules prometheusv1.RulesResult, names []string) error {
+	found := map[string][]prometheusv1.AlertingRule{}
+	for _, group := range rules.Groups {
+		for _, r := range group.Rules {
+			if a, ok := r.(prometheusv1.AlertingRule); ok && slices.Contains(names, a.Name) {
+				found[a.Name] = append(found[a.Name], a)
+			}
+		}
+	}
+	var problems []string
+	for _, name := range names {
+		if len(found[name]) == 0 {
+			problems = append(problems, fmt.Sprintf("alerting rule %s is not loaded", name))
+		}
+		for _, a := range found[name] {
+			if a.Health == prometheusv1.RuleHealthBad {
+				problems = append(problems, fmt.Sprintf("alerting rule %s fails to evaluate: %s", name, a.LastError))
+			}
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("%s", strings.Join(problems, "; "))
+	}
+	return nil
 }
 
 // checkBGPVIPNeighbor compares a node's session to peer with the CR. FRR
