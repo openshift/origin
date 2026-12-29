@@ -65,12 +65,15 @@ var _ = g.Describe("[sig-auth][Suite:openshift/conformance/serial][Jira:\"Authen
 		}
 
 		g.By("Getting the actual oauth-server proxy configuration")
-		oauthServerProxyConfig, err = authproxy.DeploymentProxyConfig(ctx,
-			"openshift-authentication", "oauth-openshift", "oauth-openshift",
+		oauthServerDeployment, err := appsV1.Deployments("openshift-authentication").
+			Get(ctx, "oauth-openshift", metav1.GetOptions{})
+		o.Expect(err).NotTo(o.HaveOccurred(), "failed to read the OAuth server deployment")
+		oauthServerProxyConfig, err = authproxy.ProxyConfigFromDeployment(ctx,
+			oauthServerDeployment, "oauth-openshift",
 			v1.ConfigMapKeySelector{
 				LocalObjectReference: v1.LocalObjectReference{Name: componentProxyCAConfigMapName},
 				Key:                  "ca-bundle.crt",
-			}, appsV1, coreV1)
+			}, coreV1)
 		o.Expect(err).NotTo(o.HaveOccurred(), "failed to capture the OAuth server proxy configuration")
 
 		g.By("Deploying authentication forward proxy")

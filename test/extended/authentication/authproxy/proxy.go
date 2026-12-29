@@ -9,10 +9,10 @@ import (
 	"strconv"
 	"strings"
 
+	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
-	appsclientv1 "k8s.io/client-go/kubernetes/typed/apps/v1"
 	coreclientv1 "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
@@ -61,39 +61,35 @@ func EmptyProxyConfig() ProxyConfig {
 	}
 }
 
-// DeploymentProxyConfig reads literal values only: ValueFrom and EnvFrom are not
-// resolved, so a deployment that injects proxies indirectly reads as empty. The CA is
-// read only when a volume references the ConfigMap, since a container mount alone does
-// not prove the deployment consumes it. Optional is ignored, so a missing ConfigMap or
-// key is always an error. On error the configuration is zero.
-func DeploymentProxyConfig(
+// ProxyConfigFromDeployment derives the proxy configuration from one deployment
+// object, so a caller that reads the deployment once derives every proxy predicate
+// from the same revision. The ConfigMap read stays in the deployment's own namespace.
+// Reads literal values only: ValueFrom and EnvFrom are not resolved, so a deployment
+// that injects proxies indirectly reads as empty. The CA is read only when a volume
+// references the ConfigMap, since a container mount alone does not prove the
+// deployment consumes it. Optional is ignored, so a missing ConfigMap or key is always
+// an error. On error the configuration is zero.
+func ProxyConfigFromDeployment(
 	ctx context.Context,
-	namespace, name, containerName string,
+	deployment *appsv1.Deployment,
+	containerName string,
 	caConfigMap v1.ConfigMapKeySelector,
-	deployments appsclientv1.DeploymentsGetter,
 	configMaps coreclientv1.ConfigMapsGetter,
 ) (ProxyConfig, error) {
 	var zero ProxyConfig
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
-	if deployments == nil {
-		return zero, fmt.Errorf("deployments client must not be nil")
+	if deployment == nil {
+		return zero, fmt.Errorf("deployment must not be nil")
 	}
-	if strings.TrimSpace(namespace) == "" || strings.TrimSpace(name) == "" || strings.TrimSpace(containerName) == "" {
-		return zero, fmt.Errorf("namespace, deployment name, and container name must be non-empty")
+	if strings.TrimSpace(containerName) == "" {
+		return zero, fmt.Errorf("container name must be non-empty")
 	}
 	if caConfigMap.Name != "" || caConfigMap.Key != "" {
 		if strings.TrimSpace(caConfigMap.Name) == "" || strings.TrimSpace(caConfigMap.Key) == "" {
 			return zero, fmt.Errorf("CA ConfigMap selector must provide both name and key, or neither")
 		}
-	}
-
-	deployment, err := deployments.
-		Deployments(namespace).
-		Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return zero, err
 	}
 
 	// A cluster without a global proxy omits these variables, so the zero configuration
@@ -104,10 +100,10 @@ func DeploymentProxyConfig(
 			if configMaps == nil {
 				return zero, fmt.Errorf("configMaps client is required to read the deployment proxy CA")
 			}
-			cm, err := configMaps.ConfigMaps(namespace).
+			cm, err := configMaps.ConfigMaps(deployment.Namespace).
 				Get(ctx, caConfigMap.Name, metav1.GetOptions{})
 			if err != nil {
-				return zero, fmt.Errorf("error getting %s/%s proxy CA certificate: %w", namespace, name, err)
+				return zero, fmt.Errorf("error getting %s/%s proxy CA certificate: %w", deployment.Namespace, deployment.Name, err)
 			}
 
 			bundle := cm.Data[caConfigMap.Key]
@@ -128,7 +124,7 @@ func DeploymentProxyConfig(
 	}
 
 	if proxyContainer == nil {
-		return zero, fmt.Errorf("container %q not found in deployment %s/%s", containerName, namespace, name)
+		return zero, fmt.Errorf("container %q not found in deployment %s/%s", containerName, deployment.Namespace, deployment.Name)
 	}
 
 	for _, env := range proxyContainer.Env {
