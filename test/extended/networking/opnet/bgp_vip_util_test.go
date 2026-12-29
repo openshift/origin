@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -1502,4 +1503,135 @@ func bgpVIPSessionID(pid int) (int, error) {
 		return 0, fmt.Errorf("cannot parse %q", stat)
 	}
 	return strconv.Atoi(fields[3])
+}
+
+// TestBGPVIPMonitoringQueries parses every query of the builder as a single
+// PromQL vector selector, unquoting its string literals as PromQL does (Go
+// syntax), and evaluates its regex matchers with PromQL's anchoring: they
+// must match exactly the expected nodes and peers.
+func TestBGPVIPMonitoringQueries(t *testing.T) {
+	for _, test := range []struct {
+		name                   string
+		nodes, peers           []string
+		otherNodes, otherPeers []string
+	}{
+		{
+			name:       "dual stack with dotted node names",
+			nodes:      []string{"master-1.example.com", "master-0.example.com", "master-2.example.com"},
+			peers:      []string{"192.0.2.1", "2001:db8::1"},
+			otherNodes: []string{"master-0xexample.com", "master-0.example.co", "master-0.example.com.", "master-0", "worker-0.example.com", ""},
+			otherPeers: []string{"192x0x2x1", "192.0.2.10", "192.0.2.1:179", "10.192.0.2.1", "2001:db8::10", "2001:db8::", ""},
+		},
+		{
+			name:       "IPv4 with node names prefixing each other",
+			nodes:      []string{"master-1", "master-10"},
+			peers:      []string{"192.0.2.1", "198.51.100.1"},
+			otherNodes: []string{"master-100", "master-1|master-10", "master-"},
+			otherPeers: []string{"192.0.2.1|198.51.100.1", "198.51.100.1 "},
+		},
+		{
+			name:       "IPv6 with a duplicated peer",
+			nodes:      []string{"master-0"},
+			peers:      []string{"2001:db8::1", "2001:db8::1"},
+			otherPeers: []string{"2001:db8::1:1", "2001:DB8::1", "[2001:db8::1]"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			queries := newBGPVIPMonitoringQueries(test.nodes, test.peers)
+			for _, want := range []struct {
+				query  string
+				metric string
+				equal  map[string]string
+				peer   bool
+			}{
+				{query: queries.ExpectedSessions, metric: "openshift_network_operator_bgp_vip_expected_sessions", equal: map[string]string{"namespace": "openshift-network-operator"}, peer: true},
+				{query: queries.SessionUp, metric: "frrk8s_bgp_session_up", equal: map[string]string{"job": "frr-k8s-master-monitor", "vrf": "default"}, peer: true},
+				{query: queries.ScrapeSuccess, metric: "frrk8s_scrape_success", equal: map[string]string{"job": "frr-k8s-master-monitor", "collector": "bgp"}},
+			} {
+				metric, matchers, err := parseTestPromQLSelector(want.query)
+				if err != nil {
+					t.Errorf("%v", err)
+					continue
+				}
+				if metric != want.metric {
+					t.Errorf("%s: metric %q, want %q", want.query, metric, want.metric)
+				}
+				wantMatchers := len(want.equal) + 1
+				if want.peer {
+					wantMatchers++
+				}
+				if len(matchers) != wantMatchers {
+					t.Errorf("%s: %d matchers, want %d", want.query, len(matchers), wantMatchers)
+				}
+				for label, value := range want.equal {
+					if got := matchers[label]; got != (testPromQLMatcher{op: "=", value: value}) {
+						t.Errorf("%s: matcher of %s is %+v, want = %q", want.query, label, got, value)
+					}
+				}
+				checkTestPromQLRegex(t, want.query, "node", matchers["node"], test.nodes, test.otherNodes)
+				if want.peer {
+					checkTestPromQLRegex(t, want.query, "peer", matchers["peer"], test.peers, test.otherPeers)
+				}
+			}
+		})
+	}
+}
+
+type testPromQLMatcher struct{ op, value string }
+
+var (
+	testPromQLSelectorSyntax = regexp.MustCompile(`^([a-zA-Z_:][a-zA-Z0-9_:]*)\{(.*)\}$`)
+	testPromQLMatcherSyntax  = regexp.MustCompile(`^([a-zA-Z_][a-zA-Z0-9_]*)(=~|!~|!=|=)("(?:[^"\\]|\\.)*")(?:,|$)`)
+)
+
+// parseTestPromQLSelector parses query as exactly one PromQL vector selector
+// with double-quoted label matchers and returns its metric name and its
+// matchers by label.
+func parseTestPromQLSelector(query string) (string, map[string]testPromQLMatcher, error) {
+	m := testPromQLSelectorSyntax.FindStringSubmatch(query)
+	if m == nil {
+		return "", nil, fmt.Errorf("%s is not a single vector selector", query)
+	}
+	matchers := map[string]testPromQLMatcher{}
+	for rest := m[2]; rest != ""; {
+		mm := testPromQLMatcherSyntax.FindStringSubmatch(rest)
+		if mm == nil {
+			return "", nil, fmt.Errorf("%s: cannot parse the matchers %s", query, rest)
+		}
+		value, err := strconv.Unquote(mm[3])
+		if err != nil {
+			return "", nil, fmt.Errorf("%s: cannot unquote %s: %v", query, mm[3], err)
+		}
+		if _, ok := matchers[mm[1]]; ok {
+			return "", nil, fmt.Errorf("%s: label %s matched twice", query, mm[1])
+		}
+		matchers[mm[1]] = testPromQLMatcher{op: mm[2], value: value}
+		rest = rest[len(mm[0]):]
+	}
+	return m[1], matchers, nil
+}
+
+// checkTestPromQLRegex checks that m is a regex matcher that, anchored as
+// PromQL anchors it, matches every value of match and none of noMatch.
+func checkTestPromQLRegex(t *testing.T, query, label string, m testPromQLMatcher, match, noMatch []string) {
+	t.Helper()
+	if m.op != "=~" {
+		t.Errorf("%s: matcher of %s is %+v, want a regex matcher", query, label, m)
+		return
+	}
+	re, err := regexp.Compile("^(?s:" + m.value + ")$")
+	if err != nil {
+		t.Errorf("%s: %s regex: %v", query, label, err)
+		return
+	}
+	for _, v := range match {
+		if !re.MatchString(v) {
+			t.Errorf("%s: %s regex %q does not match %q", query, label, m.value, v)
+		}
+	}
+	for _, v := range noMatch {
+		if re.MatchString(v) {
+			t.Errorf("%s: %s regex %q matches %q", query, label, m.value, v)
+		}
+	}
 }
