@@ -15,23 +15,82 @@ import (
 	exutil "github.com/openshift/origin/test/extended/util"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/kubernetes/test/e2e/framework"
 )
 
 const (
-	netobservOperatorNamespace    = "netobserv-operator"
-	netobservNamespace            = "netobserv"
-	netobservPrivilegedNS         = "netobserv-privileged"
+	defaultNetobservOperatorNamespace = "netobserv-operator"
+	defaultNetobservNamespace         = "netobserv"
+	// The eBPF agent runs in a dedicated privileged namespace whose name is the
+	// FlowCollector namespace plus this suffix.
+	netobservPrivilegedNSSuffix = "-privileged"
+
 	netobservClusterExtensionName = "netobserv-operator"
 	netobservControllerManager    = "netobserv-controller-manager"
 	flowCollectorName             = "cluster"
 	netobservFieldManager         = "netobserv-policy-e2e"
+	flpLabelSelector              = "app=flowlogs-pipeline"
 )
 
 type flowCollectorCondition struct {
 	Type   string `json:"type"`
 	Status string `json:"status"`
+}
+
+// netobservNamespaces holds the namespaces NetObserv is deployed into. They are
+// user configurable (ClusterExtension.spec.namespace and
+// FlowCollector.spec.namespace), so they are discovered from the cluster rather
+// than hardcoded.
+type netobservNamespaces struct {
+	operator   string
+	components string
+	privileged string
+}
+
+// detectNetobservNamespaces resolves the NetObserv namespaces from the cluster,
+// falling back to the defaults when NetObserv is not (yet) installed.
+func detectNetobservNamespaces(ctx context.Context, oc *exutil.CLI) netobservNamespaces {
+	ns := netobservNamespaces{
+		operator:   detectNetobservOperatorNamespace(ctx, oc),
+		components: detectNetobservComponentsNamespace(ctx, oc),
+	}
+	ns.privileged = ns.components + netobservPrivilegedNSSuffix
+	return ns
+}
+
+func detectNetobservOperatorNamespace(ctx context.Context, oc *exutil.CLI) string {
+	// The ClusterExtension records the namespace the operator was installed into.
+	output, err := oc.AsAdmin().WithoutNamespace().Run("get").Args(
+		"clusterextension", netobservClusterExtensionName, "-o=jsonpath={.spec.namespace}",
+	).Output()
+	if err == nil {
+		if name := strings.TrimSpace(output); name != "" {
+			return name
+		}
+	}
+
+	// Otherwise locate the controller-manager deployment wherever it lives.
+	deployments, err := oc.AdminKubeClient().AppsV1().Deployments(metav1.NamespaceAll).List(ctx, metav1.ListOptions{
+		FieldSelector: "metadata.name=" + netobservControllerManager,
+	})
+	if err == nil && len(deployments.Items) > 0 {
+		return deployments.Items[0].Namespace
+	}
+
+	return defaultNetobservOperatorNamespace
+}
+
+func detectNetobservComponentsNamespace(ctx context.Context, oc *exutil.CLI) string {
+	// FlowCollector.spec.namespace drives where the pipeline components land.
+	output, err := oc.AsAdmin().WithoutNamespace().Run("get").Args(
+		"flowcollector", flowCollectorName, "-o=jsonpath={.spec.namespace}",
+	).Output()
+	if err == nil {
+		if name := strings.TrimSpace(output); name != "" {
+			return name
+		}
+	}
+	return defaultNetobservNamespace
 }
 
 var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Feature:NetObserv]", func() {
@@ -45,9 +104,10 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 		}
 
 		g.By("checking that no Network Observability pods are running on SNO")
-		pods, err := oc.AdminKubeClient().CoreV1().Pods(netobservNamespace).List(ctx, metav1.ListOptions{})
+		ns := detectNetobservNamespaces(ctx, oc)
+		pods, err := oc.AdminKubeClient().CoreV1().Pods(ns.components).List(ctx, metav1.ListOptions{})
 		if err != nil && !apierrors.IsNotFound(err) {
-			o.Expect(err).NotTo(o.HaveOccurred(), "failed to list pods in %s", netobservNamespace)
+			o.Expect(err).NotTo(o.HaveOccurred(), "failed to list pods in %s", ns.components)
 		}
 		o.Expect(pods.Items).To(o.BeEmpty(),
 			"Network Observability should not have any pods running on single node clusters")
@@ -55,6 +115,8 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 
 	// These checks require NetObserv to be installed from the default operator catalog.
 	g.Context("health checks [Skipped:Disconnected]", func() {
+		var ns netobservNamespaces
+
 		g.BeforeEach(func(ctx context.Context) {
 			isSingleNode, err := exutil.IsSingleNode(ctx, oc.AdminConfigClient())
 			o.Expect(err).NotTo(o.HaveOccurred(), "failed to determine cluster topology")
@@ -67,13 +129,17 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 			if isMicroShift {
 				g.Skip("FlowCollector API group should not be available on MicroShift clusters")
 			}
+
+			ns = detectNetobservNamespaces(ctx, oc)
+			framework.Logf("Using NetObserv namespaces: operator=%s, components=%s, privileged=%s",
+				ns.operator, ns.components, ns.privileged)
 		})
 
 		g.It("Network Observability should have FlowCollector CR in Ready state", func(ctx context.Context) {
 			g.By("verifying operator namespace exists")
-			_, err := oc.AdminKubeClient().CoreV1().Namespaces().Get(ctx, netobservOperatorNamespace, metav1.GetOptions{})
+			_, err := oc.AdminKubeClient().CoreV1().Namespaces().Get(ctx, ns.operator, metav1.GetOptions{})
 			o.Expect(err).NotTo(o.HaveOccurred(),
-				"Network observability operator namespace %q must exist", netobservOperatorNamespace)
+				"Network observability operator namespace %q must exist", ns.operator)
 
 			g.By("checking FlowCollector CR has Ready status")
 			output, err := oc.AsAdmin().WithoutNamespace().Run("get").Args(
@@ -97,9 +163,9 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 		})
 
 		g.It("Network Observability should have operator pod running", func(ctx context.Context) {
-			pods, err := oc.AdminKubeClient().CoreV1().Pods(netobservOperatorNamespace).List(ctx, metav1.ListOptions{})
-			o.Expect(err).NotTo(o.HaveOccurred(), "failed to list pods in %s", netobservOperatorNamespace)
-			o.Expect(pods.Items).NotTo(o.BeEmpty(), "expected at least one pod in %s", netobservOperatorNamespace)
+			pods, err := oc.AdminKubeClient().CoreV1().Pods(ns.operator).List(ctx, metav1.ListOptions{})
+			o.Expect(err).NotTo(o.HaveOccurred(), "failed to list pods in %s", ns.operator)
+			o.Expect(pods.Items).NotTo(o.BeEmpty(), "expected at least one pod in %s", ns.operator)
 
 			found := false
 			for _, pod := range pods.Items {
@@ -110,12 +176,12 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 					break
 				}
 			}
-			o.Expect(found).To(o.BeTrue(), "netobserv-controller-manager pod not found in %s", netobservOperatorNamespace)
+			o.Expect(found).To(o.BeTrue(), "netobserv-controller-manager pod not found in %s", ns.operator)
 		})
 
 		g.It("Network Observability should not have excessive errors in operator logs", func(ctx context.Context) {
 			logOutput, err := oc.AsAdmin().WithoutNamespace().Run("logs").Args(
-				"-n", netobservOperatorNamespace,
+				"-n", ns.operator,
 				fmt.Sprintf("deployment/%s", netobservControllerManager),
 				"--tail=50",
 			).Output()
@@ -136,24 +202,24 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 
 		g.It("Network Observability should have Prometheus scraping non-zero NetObserv metrics", func(ctx context.Context) {
 			g.By("checking ServiceMonitors exist")
-			smCount, err := countResources(oc, "servicemonitor", netobservNamespace)
-			o.Expect(err).NotTo(o.HaveOccurred(), "failed to list ServiceMonitors in %s", netobservNamespace)
+			smCount, err := countResources(oc, "servicemonitor", ns.components)
+			o.Expect(err).NotTo(o.HaveOccurred(), "failed to list ServiceMonitors in %s", ns.components)
 			o.Expect(smCount).To(o.BeNumerically(">", 0),
-				"expected at least one ServiceMonitor in %s", netobservNamespace)
-			framework.Logf("Found %d ServiceMonitor(s) in %s", smCount, netobservNamespace)
+				"expected at least one ServiceMonitor in %s", ns.components)
+			framework.Logf("Found %d ServiceMonitor(s) in %s", smCount, ns.components)
 
-			smPrivCount, err := countResources(oc, "servicemonitor", netobservPrivilegedNS)
-			o.Expect(err).NotTo(o.HaveOccurred(), "failed to list ServiceMonitors in %s", netobservPrivilegedNS)
+			smPrivCount, err := countResources(oc, "servicemonitor", ns.privileged)
+			o.Expect(err).NotTo(o.HaveOccurred(), "failed to list ServiceMonitors in %s", ns.privileged)
 			o.Expect(smPrivCount).To(o.BeNumerically(">", 0),
-				"expected at least one ServiceMonitor in %s", netobservPrivilegedNS)
-			framework.Logf("Found %d ServiceMonitor(s) in %s", smPrivCount, netobservPrivilegedNS)
+				"expected at least one ServiceMonitor in %s", ns.privileged)
+			framework.Logf("Found %d ServiceMonitor(s) in %s", smPrivCount, ns.privileged)
 
 			g.By("checking alert rules are deployed")
-			rulesCount, err := countResources(oc, "prometheusrules", netobservNamespace)
-			o.Expect(err).NotTo(o.HaveOccurred(), "failed to list PrometheusRules in %s", netobservNamespace)
+			rulesCount, err := countResources(oc, "prometheusrules", ns.components)
+			o.Expect(err).NotTo(o.HaveOccurred(), "failed to list PrometheusRules in %s", ns.components)
 			o.Expect(rulesCount).To(o.BeNumerically(">", 0),
-				"expected at least one PrometheusRule in %s", netobservNamespace)
-			framework.Logf("Found %d PrometheusRule(s) in %s", rulesCount, netobservNamespace)
+				"expected at least one PrometheusRule in %s", ns.components)
+			framework.Logf("Found %d PrometheusRule(s) in %s", rulesCount, ns.components)
 
 			g.By("querying Prometheus for non-zero flow metrics")
 			promPods, err := oc.AdminKubeClient().CoreV1().Pods("openshift-monitoring").List(ctx, metav1.ListOptions{
@@ -230,7 +296,9 @@ func countResources(oc *exutil.CLI, resource, namespace string) (int, error) {
 	return len(strings.Fields(trimmed)), nil
 }
 
-func uninstallNetObserv(ctx context.Context, oc *exutil.CLI, client kubernetes.Interface) {
+func uninstallNetObserv(ctx context.Context, oc *exutil.CLI, ns netobservNamespaces) {
+	client := oc.AdminKubeClient()
+
 	g.By("removing FlowCollector CR")
 	fcOutput, fcErr := oc.AsAdmin().WithoutNamespace().Run("delete").Args(
 		"flowcollector", flowCollectorName, "--ignore-not-found",
@@ -249,7 +317,7 @@ func uninstallNetObserv(ctx context.Context, oc *exutil.CLI, client kubernetes.I
 
 	g.By("waiting for Network Observability pods to terminate")
 	o.Eventually(func() bool {
-		pods, err := client.CoreV1().Pods(netobservNamespace).List(ctx, metav1.ListOptions{})
+		pods, err := client.CoreV1().Pods(ns.components).List(ctx, metav1.ListOptions{})
 		if err != nil {
 			if apierrors.IsNotFound(err) {
 				return true
@@ -262,7 +330,7 @@ func uninstallNetObserv(ctx context.Context, oc *exutil.CLI, client kubernetes.I
 
 	g.By("waiting for eBPF agent pods to terminate")
 	o.Eventually(func() bool {
-		pods, err := client.CoreV1().Pods(netobservPrivilegedNS).List(ctx, metav1.ListOptions{})
+		pods, err := client.CoreV1().Pods(ns.privileged).List(ctx, metav1.ListOptions{})
 		if err != nil {
 			if apierrors.IsNotFound(err) {
 				return true
@@ -274,15 +342,17 @@ func uninstallNetObserv(ctx context.Context, oc *exutil.CLI, client kubernetes.I
 		"eBPF agent pods should terminate after uninstall")
 }
 
-func verifyNetObservNotInstalled(ctx context.Context, client kubernetes.Interface) {
+func verifyNetObservNotInstalled(ctx context.Context, oc *exutil.CLI, ns netobservNamespaces) {
+	client := oc.AdminKubeClient()
+
 	g.By("confirming operator stays absent")
 	o.Consistently(func() bool {
-		pods, err := client.CoreV1().Pods(netobservOperatorNamespace).List(ctx, metav1.ListOptions{})
+		pods, err := client.CoreV1().Pods(ns.operator).List(ctx, metav1.ListOptions{})
 		if err != nil {
 			if apierrors.IsNotFound(err) {
 				return true
 			}
-			framework.Logf("failed to list pods in %s: %v", netobservOperatorNamespace, err)
+			framework.Logf("failed to list pods in %s: %v", ns.operator, err)
 			return false
 		}
 		for _, pod := range pods.Items {
@@ -291,14 +361,14 @@ func verifyNetObservNotInstalled(ctx context.Context, client kubernetes.Interfac
 				return false
 			}
 		}
-		flpPods, err := client.CoreV1().Pods(netobservNamespace).List(ctx, metav1.ListOptions{
-			LabelSelector: "app=flowlogs-pipeline",
+		flpPods, err := client.CoreV1().Pods(ns.components).List(ctx, metav1.ListOptions{
+			LabelSelector: flpLabelSelector,
 		})
 		if err != nil {
 			if apierrors.IsNotFound(err) {
 				return true
 			}
-			framework.Logf("failed to list FLP pods in %s: %v", netobservNamespace, err)
+			framework.Logf("failed to list FLP pods in %s: %v", ns.components, err)
 			return false
 		}
 		if len(flpPods.Items) > 0 {
@@ -310,17 +380,25 @@ func verifyNetObservNotInstalled(ctx context.Context, client kubernetes.Interfac
 		"NetObserv should remain uninstalled with NoAction policy")
 }
 
-func verifyNetObservHealthy(ctx context.Context, client kubernetes.Interface) {
+// verifyNetObservHealthy waits for NetObserv to come up and returns the
+// namespaces it was deployed into. Detection is re-run on every poll because the
+// namespaces only become discoverable as the install progresses.
+func verifyNetObservHealthy(ctx context.Context, oc *exutil.CLI) netobservNamespaces {
+	client := oc.AdminKubeClient()
+	var ns netobservNamespaces
+
 	g.By("checking operator namespace exists")
 	o.Eventually(func() error {
-		_, err := client.CoreV1().Namespaces().Get(ctx, netobservOperatorNamespace, metav1.GetOptions{})
+		ns = detectNetobservNamespaces(ctx, oc)
+		_, err := client.CoreV1().Namespaces().Get(ctx, ns.operator, metav1.GetOptions{})
 		return err
 	}, 5*time.Minute, 15*time.Second).Should(o.Succeed(),
-		"operator namespace %s should exist", netobservOperatorNamespace)
+		"the NetObserv operator namespace should exist")
 
 	g.By("checking operator pod is running")
 	o.Eventually(func() bool {
-		pods, err := client.CoreV1().Pods(netobservOperatorNamespace).List(ctx, metav1.ListOptions{})
+		ns = detectNetobservNamespaces(ctx, oc)
+		pods, err := client.CoreV1().Pods(ns.operator).List(ctx, metav1.ListOptions{})
 		if err != nil || len(pods.Items) == 0 {
 			return false
 		}
@@ -335,8 +413,9 @@ func verifyNetObservHealthy(ctx context.Context, client kubernetes.Interface) {
 
 	g.By("checking FLP pods are running")
 	o.Eventually(func() bool {
-		flpPods, err := client.CoreV1().Pods(netobservNamespace).List(ctx, metav1.ListOptions{
-			LabelSelector: "app=flowlogs-pipeline",
+		ns = detectNetobservNamespaces(ctx, oc)
+		flpPods, err := client.CoreV1().Pods(ns.components).List(ctx, metav1.ListOptions{
+			LabelSelector: flpLabelSelector,
 		})
 		if err != nil || len(flpPods.Items) == 0 {
 			return false
@@ -348,7 +427,11 @@ func verifyNetObservHealthy(ctx context.Context, client kubernetes.Interface) {
 		}
 		return true
 	}, 5*time.Minute, 15*time.Second).Should(o.BeTrue(),
-		"FLP pods should be Running in %s", netobservNamespace)
+		"FLP pods should be Running")
+
+	framework.Logf("Using NetObserv namespaces: operator=%s, components=%s, privileged=%s",
+		ns.operator, ns.components, ns.privileged)
+	return ns
 }
 
 // This policy test requires NetObserv to be installed from the default operator catalog.
@@ -383,12 +466,12 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 		o.Expect(err).NotTo(o.HaveOccurred())
 
 		g.By("verifying NetObserv is healthy with InstallAndEnable policy")
-		verifyNetObservHealthy(ctx, oc.AdminKubeClient())
+		ns := verifyNetObservHealthy(ctx, oc)
 
 		g.By("manually uninstalling NetObserv operator")
-		uninstallNetObserv(ctx, oc, oc.AdminKubeClient())
+		uninstallNetObserv(ctx, oc, ns)
 
 		g.By("verifying NetObserv does NOT get reinstalled")
-		verifyNetObservNotInstalled(ctx, oc.AdminKubeClient())
+		verifyNetObservNotInstalled(ctx, oc, ns)
 	})
 })
