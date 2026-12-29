@@ -156,18 +156,12 @@ func buildImageMirrorLines(destinationPrefix string, destinationRepo reference.D
 }
 
 // collectImageMappings gathers the source/destination pairs required by the
-// test suite. Images come from external binaries, or from the vendored
-// Kubernetes image list when OPENSHIFT_SKIP_EXTERNAL_TESTS is set.
+// test suite: the images reported by external binaries plus the vendored
+// Kubernetes image list, or only the vendored list when
+// OPENSHIFT_SKIP_EXTERNAL_TESTS is set.
 func collectImageMappings(ref reference.DockerImageReference) ([]imageMapping, error) {
 	if len(os.Getenv("OPENSHIFT_SKIP_EXTERNAL_TESTS")) > 0 {
-		originals := k8simage.GetOriginalImageConfigs()
-		updated := k8simage.GetMappedImageConfigs(originals, ref.Exact())
-		var mappings []imageMapping
-		for id, original := range originals {
-			mapped := updated[id]
-			mappings = append(mappings, imageMapping{source: original.GetE2EImage(), destination: mapped.GetE2EImage()})
-		}
-		return mappings, nil
+		return vendoredUpstreamMappings(ref), nil
 	}
 
 	// Extract all test binaries
@@ -190,11 +184,36 @@ func collectImageMappings(ref reference.DockerImageReference) ([]imageMapping, e
 		return nil, fmt.Errorf("no test images were reported by external binaries")
 	}
 
+	return mappingsWithVendoredImages(imagesFromBinaries, ref), nil
+}
+
+// mappingsWithVendoredImages maps the images reported by external binaries and
+// adds origin's vendored Kubernetes images. Outside a Kubernetes rebase the
+// vendored tags duplicate k8s-tests-ext's and are collapsed by
+// deduplicatedMirrorLines. During a rebase k8s-tests-ext is built from a newer
+// Kubernetes than origin vendors, so the same image can carry a different
+// index, and the vendored mappings add the tags origin's own tests request.
+func mappingsWithVendoredImages(imagesFromBinaries []extension.Image, ref reference.DockerImageReference) []imageMapping {
 	var mappings []imageMapping
 	for _, img := range imagesFromBinaries {
 		mappings = append(mappings, mappingForExtensionImage(img, ref))
 	}
-	return mappings, nil
+	return append(mappings, vendoredUpstreamMappings(ref)...)
+}
+
+// vendoredUpstreamMappings maps every image in origin's vendored Kubernetes
+// image list. Origin's own tests resolve upstream images through this list, so
+// its tags must be mirrored even when an extension reports the same image under
+// another tag.
+func vendoredUpstreamMappings(ref reference.DockerImageReference) []imageMapping {
+	originals := k8simage.GetOriginalImageConfigs()
+	updated := k8simage.GetMappedImageConfigs(originals, ref.Exact())
+	var mappings []imageMapping
+	for id, original := range originals {
+		mapped := updated[id]
+		mappings = append(mappings, imageMapping{source: original.GetE2EImage(), destination: mapped.GetE2EImage()})
+	}
+	return mappings
 }
 
 // applyExceptions drops mappings whose source matches an exception.
