@@ -45,10 +45,16 @@ func intervalsFromEvents_E2ETests(events monitorapi.Intervals, _ monitorapi.Reso
 		}
 
 		delete(testNameToLastStart, testName)
+		msg := monitorapi.NewMessage().
+			HumanMessagef("e2e test finished As %q", testStatus).
+			WithAnnotation(monitorapi.AnnotationStatus, testStatus)
+		for _, key := range []monitorapi.AnnotationKey{monitorapi.AnnotationFailure, monitorapi.AnnotationFailedAt} {
+			if value, ok := event.Message.Annotations[key]; ok {
+				msg = msg.WithAnnotation(key, value)
+			}
+		}
 		ret = append(ret, monitorapi.NewInterval(monitorapi.SourceE2ETest, level).Locator(event.Locator).
-			Message(monitorapi.NewMessage().
-				HumanMessagef("e2e test finished As %q", testStatus).
-				WithAnnotation(monitorapi.AnnotationStatus, testStatus)).
+			Message(msg).
 			Display().
 			Build(from, event.From))
 	}
