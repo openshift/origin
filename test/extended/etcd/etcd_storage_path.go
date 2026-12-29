@@ -292,6 +292,12 @@ func testEtcd3StoragePath(t g.GinkgoTInterface, oc *exutil.CLI, etcdClient3Fn fu
 			// Added etcd data.
 			// TODO: When rebase has started, add etcd storage data that has been added to
 			//       k8s.io/kubernetes/test/integration/etcd/data.go in the 1.38 release.
+			gvr("scheduling.k8s.io", "v1beta1", "compositepodgroups"): {
+				Stub:              `{"metadata": {"name": "cpg2"}, "spec": {"workloadRef": {"workloadName": "w", "templateName": "t"}, "schedulingPolicy": {"basic": {}}}}`,
+				ExpectedEtcdPath:  "/registry/compositepodgroups/" + oc.Namespace() + "/cpg2",
+				IntroducedVersion: "1.38",
+				RemovedVersion:    "1.43",
+			},
 		} {
 			if _, preexisting := etcdStorageData[k]; preexisting {
 				t.Errorf("upstream etcd storage data already has data for %v. Update current and rebase version diff to next rebase version", k)
@@ -302,10 +308,68 @@ func testEtcd3StoragePath(t g.GinkgoTInterface, oc *exutil.CLI, etcdClient3Fn fu
 		// Modified etcd data.
 		// TODO: When rebase has started, fixup etcd storage data that has been modified
 		//       in k8s.io/kubernetes/test/integration/etcd/data.go in the 1.38 release.
+		etcdStorageData[gvr("scheduling.k8s.io", "v1alpha3", "compositepodgroups")] = etcddata.StorageData{
+			Stub:              `{"metadata": {"name": "cpg1"}, "spec": {"workloadRef": {"templateName": "t", "workloadName": "w"}, "schedulingPolicy": {"basic": {}}}}`,
+			ExpectedEtcdPath:  "/registry/compositepodgroups/" + oc.Namespace() + "/cpg1",
+			ExpectedGVK:       gvkP("scheduling.k8s.io", "v1beta1", "CompositePodGroup"),
+			IntroducedVersion: "1.37",
+			RemovedVersion:    "1.42",
+		}
+		etcdStorageData[gvr("coordination.k8s.io", "v1alpha2", "leasecandidates")] = etcddata.StorageData{
+			Stub:              `{"metadata": {"name": "leasecandidatev1alpha2"}, "spec": {"leaseName": "lease", "binaryVersion": "0.1.0", "emulationVersion": "0.1.0", "strategy": "OldestEmulationVersion"}}`,
+			ExpectedEtcdPath:  "/registry/leasecandidates/" + oc.Namespace() + "/leasecandidatev1alpha2",
+			ExpectedGVK:       gvkP("coordination.k8s.io", "v1beta1", "LeaseCandidate"),
+			IntroducedVersion: "1.32",
+		}
+		etcdStorageData[gvr("lifecycle.k8s.io", "v1alpha1", "evictionrequests")] = etcddata.StorageData{
+			Stub:              `{"metadata": {"name": "pod-eviction-request"}, "spec": {"target": {"pod": {"name": "my-workload", "uid": "3d7fdff1-3fe5-48b9-b106-1ee24b0277f6"}}, "requester": "drain.foo.com/bar", "intent": "Eviction"}}`,
+			ExpectedEtcdPath:  "/registry/evictionrequests/" + oc.Namespace() + "/pod-eviction-request",
+			ExpectedGVK:       gvkP("lifecycle.k8s.io", "v1alpha1", "EvictionRequest"),
+			IntroducedVersion: "1.37",
+		}
+		etcdStorageData[gvr("lifecycle.k8s.io", "v1alpha1", "evictions")] = etcddata.StorageData{
+			Stub:              `{"metadata": {"name": "pod-1-my-workload"}, "spec": {"target": {"pod": {"name": "my-workload", "uid": "3d7fdff1-3fe5-48b9-b106-1ee24b0277f6"}}}}`,
+			ExpectedEtcdPath:  "/registry/evictions/" + oc.Namespace() + "/pod-1-my-workload",
+			ExpectedGVK:       gvkP("lifecycle.k8s.io", "v1alpha1", "Eviction"),
+			IntroducedVersion: "1.37",
+		}
+		etcdStorageData[gvr("admissionregistration.k8s.io", "v1alpha1", "mutatingadmissionpolicies")] = etcddata.StorageData{
+			Stub:              `{"metadata":{"name":"map1"},"spec":{"paramKind":{"apiVersion":"test.example.com/v1","kind":"Example"},"matchConstraints":{"resourceRules": [{"resourceNames": ["fakeName"], "apiGroups":["apps"],"apiVersions":["v1"],"operations":["CREATE", "UPDATE"], "resources":["deployments"]}]},"reinvocationPolicy": "IfNeeded","mutations":[{"applyConfiguration": {"expression":"Object{metadata: Object.metadata{labels: {'example':'true'}}}"}, "patchType":"ApplyConfiguration"}]}}`,
+			ExpectedEtcdPath:  "/registry/mutatingadmissionpolicies/map1",
+			ExpectedGVK:       gvkP("admissionregistration.k8s.io", "v1", "MutatingAdmissionPolicy"),
+			IntroducedVersion: "1.32",
+		}
+		etcdStorageData[gvr("admissionregistration.k8s.io", "v1alpha1", "mutatingadmissionpolicybindings")] = etcddata.StorageData{
+			Stub:              `{"metadata":{"name":"mpb1"},"spec":{"policyName":"replicalimit-policy.example.com","paramRef":{"name":"replica-limit-test.example.com", "parameterNotFoundAction": "Allow"}}}`,
+			ExpectedEtcdPath:  "/registry/mutatingadmissionpolicybindings/mpb1",
+			ExpectedGVK:       gvkP("admissionregistration.k8s.io", "v1", "MutatingAdmissionPolicyBinding"),
+			IntroducedVersion: "1.32",
+		}
+		etcdStorageData[gvr("resource.k8s.io", "v1alpha3", "devicetaintrules")] = etcddata.StorageData{
+			Stub:              `{"metadata": {"name": "taint1name"}, "spec": {"taint": {"key": "example.com/taintkey", "value": "taintvalue", "effect": "NoSchedule"}}}`,
+			MutatedStub:       `{"spec": {"taint": {"effect": "NoExecute"}}}`,
+			ExpectedEtcdPath:  "/registry/devicetaintrules/taint1name",
+			ExpectedGVK:       gvkP("resource.k8s.io", "v1beta2", "DeviceTaintRule"),
+			IntroducedVersion: "1.33",
+		}
+		etcdStorageData[gvr("resource.k8s.io", "v1alpha3", "resourcepoolstatusrequests")] = etcddata.StorageData{
+			Stub:              `{"metadata": {"name": "rpsr1name"}, "spec": {"driver": "test-driver.example.com"}}`,
+			ExpectedEtcdPath:  "/registry/resourcepoolstatusrequests/rpsr1name",
+			StatusStub:        `{"status": {"poolCount": 0}}`,
+			MutatedStatusStub: `{"status": {"poolCount": 1}}`,
+			IntroducedVersion: "1.36",
+		}
 
 		// Removed etcd data.
 		// TODO: When rebase has started, remove etcd storage data that has been removed
 		//       from k8s.io/kubernetes/test/integration/etcd/data.go in the 1.38 release.
+		etcdStorageData[gvr("certificates.k8s.io", "v1alpha1", "clustertrustbundles")] = etcddata.StorageData{
+			Stub:              `{"metadata": {"name": "example.com:signer:abcd"}, "spec": {"signerName":"example.com/signer", "trustBundle": "-----BEGIN CERTIFICATE-----\nMIIBBDCBt6ADAgECAgEAMAUGAytlcDAQMQ4wDAYDVQQDEwVyb290MTAiGA8wMDAx\nMDEwMTAwMDAwMFoYDzAwMDEwMTAxMDAwMDAwWjAQMQ4wDAYDVQQDEwVyb290MTAq\nMAUGAytlcAMhAF2MoFeGa97gK2NGT1h6p1/a1GlMXAXbcjI/OShyIobPozIwMDAP\nBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBTWDdK2CNQiHqRjPaAWYPPtIykQgjAF\nBgMrZXADQQCtom9WGl7m2SAa4tXM9Soo/mbInBsRhn187BMoqTAHInHchKup5/3y\nl1tYJSZZsEXnXrCvw2qLCBNif6+2YYgE\n-----END CERTIFICATE-----\n"}}`,
+			ExpectedEtcdPath:  "/registry/clustertrustbundles/example.com:signer:abcd",
+			ExpectedGVK:       gvkP("certificates.k8s.io", "v1beta1", "ClusterTrustBundle"),
+			IntroducedVersion: "1.26",
+			RemovedVersion:    "1.37",
+		}
 	}
 
 	// we use a different default path prefix for kube resources
