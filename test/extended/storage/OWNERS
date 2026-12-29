@@ -1,12 +1,9 @@
-reviewers:
-  - jsafrane
-  - tsmetana
-  - gnufied
-  - bertinatto
-  - dobsonj
 approvers:
   - jsafrane
   - tsmetana
   - gnufied
-  - bertinatto
   - dobsonj
+  - RomanBednar
+  - mpatlasov
+  - rhrmo
+  - dfajmon
