@@ -61,13 +61,20 @@ var _ = g.Describe("[sig-network][OCPFeatureGate:NetworkObservabilityInstall][Fe
 	})
 
 	g.It("Network Observability should clean up a timed out OLM installation [Timeout:30m]", func(ctx context.Context) {
-		g.By("checking that the preinstalled FlowCollector is Ready")
-		ready, err := oc.AsAdmin().WithoutNamespace().Run("get").Args(
-			"flowcollectors.flows.netobserv.io", flowCollectorName,
-			"-o=jsonpath={.status.conditions[?(@.type==\"Ready\")].status}",
-		).Output()
-		o.Expect(err).NotTo(o.HaveOccurred())
-		o.Expect(ready).To(o.Equal("True"))
+		g.By("waiting for the preinstalled FlowCollector to be Ready")
+		// NetObserv is installed on day-0 by CNO asynchronously. Ensure the
+		// FlowCollector CRD and CR exist.
+		o.Eventually(ctx, func() string {
+			ready, err := oc.AsAdmin().WithoutNamespace().Run("get").Args(
+				"flowcollectors.flows.netobserv.io", flowCollectorName,
+				"-o=jsonpath={.status.conditions[?(@.type==\"Ready\")].status}",
+			).Output()
+			if err != nil {
+				return ""
+			}
+			return ready
+		}, 15*time.Minute, 10*time.Second).Should(o.Equal("True"),
+			"preinstalled FlowCollector %q never became Ready", flowCollectorName)
 
 		g.By("setting NoAction and uninstalling NetObserv")
 		o.Expect(netobservSetPolicy(ctx, oc, configv1.NetworkObservabilityNoAction)).To(o.Succeed())
