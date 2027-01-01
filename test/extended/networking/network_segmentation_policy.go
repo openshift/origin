@@ -89,6 +89,7 @@ var _ = ginkgo.Describe("[sig-network][OCPFeatureGate:NetworkSegmentation][Featu
 				clientPodConfig podConfiguration,
 				serverPodConfig podConfiguration,
 			) {
+				//ginkgo.Skip("OCPBUGS-128289: skipping deny policy test to isolate host connection black-hole trigger")
 				ginkgo.By("Creating the attachment configuration")
 				netConfig := newNetworkAttachmentConfig(networkAttachmentConfigParams{
 					name:     nadName,
