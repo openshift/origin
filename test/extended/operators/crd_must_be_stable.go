@@ -99,10 +99,6 @@ var _ = g.Describe("[sig-arch][Early]", func() {
 			failures := []string{}
 			stableVersions := sets.NewString("v1", "v2", "v3", "v4", "v5") // if you're past v5, you're not stable or David is retired
 			for _, crd := range crdList.Items {
-				if !strings.HasSuffix(crd.Spec.Group, ".openshift.io") {
-					continue
-				}
-
 				for _, versionSpec := range crd.Spec.Versions {
 					// existing violations are enumerated and restricted to prevent further slipping
 					if legacyViolatingVersions, ok := legacyCRDSsWithUnstableVersions[crd.Name]; ok && legacyViolatingVersions.Has(versionSpec.Name) {
